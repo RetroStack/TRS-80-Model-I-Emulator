@@ -1,10 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# A bare `cargo build` or `cargo test` skips the two crates that link platform
-# libraries, so the emulator, its codecs and the whole agent surface can be built and
-# tested on a machine with no sound card, no display and no development headers. Both
-# are still workspace members: `--workspace` builds them, and CI does.
+# A bare `cargo test` leaves out the tests of the two crates that link platform libraries,
+# `trs80-gui` and `trs80-audio`. A bare `cargo build` still builds them, because the CLI's
+# default features pull them in; a machine with no sound card, no display and no
+# development headers builds with `--no-default-features`, as CI's headless job does. Both
+# are still workspace members: `--workspace` builds and tests them, and CI does.
 default-members = [
     "crates/trs80-z80",
     "crates/trs80-core",
@@ -78,8 +79,8 @@ flate2 = "1"
 # `trs80 serve` ends its session on Ctrl-C and SIGTERM. "termination" adds SIGTERM, which is
 # how systemd, docker and `kill` stop a server.
 ctrlc = { version = "3.5", features = ["termination"] }
-# The browser view mints a token per run, so a caller that is not the page it served
-# cannot drive the machine. Correlated hashes would not do; this is the OS source.
+# The browser view mints a token per run, which an upload and every request from off
+# loopback must carry. Correlated hashes would not do; this is the OS source.
 getrandom = "0.3"
 
 [profile.release]

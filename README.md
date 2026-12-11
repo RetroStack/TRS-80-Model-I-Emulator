@@ -188,6 +188,27 @@ curl, wget, or PowerShell — so no build of this emulator links a TLS stack. Wi
 fetch` prints the URL, the expected size and digest, and the `dos add` command to finish by
 hand, and the tab says so.
 
+**Writing code in the window.** The toolbar's **Code** button, or **F12**, opens the assembler
+in a window of its own beside the machine, so a program and the machine it runs on are both in
+view:
+- **New**, **Open…**, **Save** and **Save as…** work on `.asm` source.
+- **Compile** assembles it and says where it would land, without touching the machine.
+- **Load** puts it in the machine and stops at its entry point, where stepping through it
+  starts. **Compile & run** puts it there and jumps to it.
+- **Breakpoints are lines of the source,** set by clicking beside a line number. The strip
+  above the source has Resume, Pause, Step, Over and At PC, which scrolls to the line the
+  processor is on. Edit the source after compiling and the marks say the line numbers no longer
+  match, until the next build.
+- **The panel below the source:**
+  - Registers, which is what to read after every step;
+  - Errors, which says how many and flags new ones;
+  - Report, where the last build would land and on what machine;
+  - Memory and Watch;
+  - Chat.
+
+The **F9** debugger works on the machine rather than the source: disassembly, registers and
+memory, with breakpoints by address.
+
 **A chat in the assembler.** The assembler window's last tab, Chat, is a conversation with a
 language model that works the machine you are looking at. It reads the screen and memory, runs
 and steps the program, and edits the source in the editor through the same tools `trs80 mcp`
@@ -404,8 +425,8 @@ run-length encoding blank screen space (the tokeniser already merges space runs 
 order of magnitude better) and row-number prefixes on non-delta reads.
 
 The tape, assembler, BASIC and audio surfaces all arrived as new *kinds* on
-`trs80_file` and new selectors on `trs80_state` rather than as new tools, so the
-schema budget is unchanged. Two are worth calling out:
+`trs80_file` and new selectors on `trs80_state` rather than as new tools, inside a small schema
+budget a test enforces. Three are worth calling out:
 
 - `trs80_file load kind:bas` **tokenises and writes the program into memory** instead
   of typing it, which removes about 65 ms of emulated debounce per character. It types
@@ -600,7 +621,7 @@ because the specifications turned out to be wrong:
   loads — pins the pulse-edge convention against itself with no external ground truth.
   A separate test corrupts a SYSTEM checksum and asserts the loader prints `C` and
   **keeps going**, which every document says it does not.
-- **The tokenizer.** Twenty programs are typed into a real machine through the real
+- **The tokenizer.** A corpus of programs is typed into a real machine through the real
   keyboard, and `[TXTTAB, VARTAB)` is compared byte for byte with what the crate
   produces from the same text. That validates against CRUNCH itself, edge cases
   included — it found a genuine gap on its first run.

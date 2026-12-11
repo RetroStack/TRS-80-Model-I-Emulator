@@ -3,7 +3,8 @@
 A convenient place for a prebuilt `trs80` binary — this is where
 `scripts/install-binary.sh` puts one.
 
-Nothing here is checked in — a binary is per-platform and would be six binaries.
+No binary is checked in: each is for one platform, and a release builds one per platform
+plus the headless Linux builds.
 
 ## Getting one
 

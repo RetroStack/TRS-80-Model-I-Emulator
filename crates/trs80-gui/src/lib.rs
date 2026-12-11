@@ -38,6 +38,7 @@ mod theme;
 mod toolbar;
 
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
+use icons::app_icon;
 use keymap::KeyMode;
 use lamps::Drawn as _;
 use screen::TextureKey;
@@ -1146,40 +1147,6 @@ struct Kept {
     disks: bool,
 }
 
-/// The icon the window, the Dock and the taskbar show: the machine on a desk, from
-/// `trs80-icon`, on a tile with rounded corners.
-///
-/// 512 pixels a side, which stays sharp where a dock magnifies it. The tile is laid out as
-/// desktop icons are, inset 100/1024 of the side all round with corners of 184/1024, and the
-/// drawing covers the whole of it, since the drawing's square is its visible tile.
-fn app_icon() -> egui::IconData {
-    use trs80_icon::{Fill, Image, Layer, Outline, GRID, TILE};
-
-    const SIDE: u32 = 512;
-    const INSET: i32 = 100;
-    let tile = Layer {
-        colour: TILE,
-        fill: Fill::NonZero,
-        outlines: vec![Outline {
-            x: INSET,
-            y: INSET,
-            w: GRID - 2 * INSET,
-            h: GRID - 2 * INSET,
-            radii: [184; 4],
-        }],
-    };
-    let side = SIDE as f32;
-    let inset = side * INSET as f32 / GRID as f32;
-    let mut image = Image::new(SIDE);
-    image.paint(&[tile], 0.0, 0.0, side);
-    image.paint(&trs80_icon::picture(), inset, inset, side - 2.0 * inset);
-    egui::IconData {
-        rgba: image.rgba(),
-        width: SIDE,
-        height: SIDE,
-    }
-}
-
 /// What a speed key or button says it did. F1 to F4 said it and the toolbar's 1x and Max, which
 /// make the same change, said nothing. The slider, dragged through every speed, says nothing.
 fn speed_said(speed: Speed) -> Option<&'static str> {
@@ -1287,13 +1254,6 @@ mod tests {
         assert!(shown.ends_with('…'), "{shown}");
     }
 
-    /// The app icon's text is drawn in the screen's phosphor, so a change to one has to be a
-    /// change to both: `trs80-icon` is `no_std` and cannot ask the host.
-    #[test]
-    fn the_icon_is_drawn_in_the_screens_phosphor() {
-        let trs80_icon::Rgb(r, g, b) = trs80_icon::PHOSPHOR;
-        assert_eq!([r, g, b], trs80_host::screen::PHOSPHOR);
-    }
     use crate::testkit::{self, Scratch};
 
     /// A disk written back on the way out is not then named as unsaved. The list was read from
@@ -2353,77 +2313,6 @@ mod tests {
                 (5, 'ø'),
                 (8, 'ï'),
             ]
-        );
-    }
-
-    /// The icon is the machine on a tile with rounded corners, and nothing outside the tile
-    /// shows: those pixels are zero, colour included, since a dock may read them premultiplied.
-    #[test]
-    fn the_icon_is_the_machine_on_a_rounded_tile() {
-        let icon = app_icon();
-        assert_eq!((icon.width, icon.height), (512, 512));
-        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
-        let pixel = |x: usize, y: usize| {
-            let at = (y * 512 + x) * 4;
-            [
-                icon.rgba[at],
-                icon.rgba[at + 1],
-                icon.rgba[at + 2],
-                icon.rgba[at + 3],
-            ]
-        };
-        let tile = [
-            trs80_icon::TILE.0,
-            trs80_icon::TILE.1,
-            trs80_icon::TILE.2,
-            255,
-        ];
-
-        // The corners are cut away, out to well inside the square.
-        for (x, y) in [(0, 0), (511, 0), (0, 511), (511, 511), (60, 60), (451, 451)] {
-            assert_eq!(pixel(x, y), [0; 4], "({x}, {y}) is off the tile");
-        }
-        // The tile starts 50 pixels in on every side, on a pixel's edge, so sharply.
-        for (outside, inside) in [
-            ((49, 256), (50, 256)),
-            ((256, 49), (256, 50)),
-            ((462, 256), (461, 256)),
-            ((256, 462), (256, 461)),
-        ] {
-            assert_eq!(pixel(outside.0, outside.1), [0; 4], "{outside:?} is off it");
-            assert_eq!(pixel(inside.0, inside.1), tile, "{inside:?} is on it");
-        }
-        // And the machine is on it, with its screen in the middle.
-        assert_eq!(pixel(256, 256), [0, 0, 0, 255]);
-    }
-
-    /// The icon's text is the window's: the same phosphor, in dots of nearly the shape the
-    /// screen draws them.
-    #[test]
-    fn the_icons_text_is_the_screens() {
-        let ink = trs80_icon::PHOSPHOR;
-        assert_eq!(
-            (ink.0, ink.1, ink.2),
-            (
-                theme::PHOSPHOR.r(),
-                theme::PHOSPHOR.g(),
-                theme::PHOSPHOR.b()
-            )
-        );
-
-        let runs: Vec<_> = trs80_icon::picture()
-            .into_iter()
-            .filter(|l| l.colour == ink)
-            .flat_map(|l| l.outlines)
-            .collect();
-        // A run is a row of dots, so the narrowest is one dot.
-        let dot_w = runs.iter().map(|r| r.w).min().expect("the icon has text");
-        let dot_h = runs[0].h;
-        assert!(runs.iter().all(|r| r.h == dot_h && r.w % dot_w == 0));
-        let aspect = dot_w as f32 / dot_h as f32;
-        assert!(
-            (aspect - PIXEL_ASPECT).abs() < 0.03,
-            "the icon's dots are {aspect} as wide as tall, the screen's {PIXEL_ASPECT}"
         );
     }
 }

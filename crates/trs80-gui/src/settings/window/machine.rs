@@ -40,10 +40,7 @@ impl App {
             rows.staged(
                 "Start From",
                 self.model.differs(Field::Preset),
-                Some(
-                    "A machine: how much RAM and what is on the bus. Modifications like the \
-                     lowercase mod are kept.",
-                ),
+                info("Start From"),
                 |ui, _| {
                     let current = self
                         .model
@@ -78,7 +75,7 @@ impl App {
             rows.staged(
                 "RAM",
                 self.model.differs(Field::Ram),
-                Some("Everything above 0x7FFF is on the Expansion Interface bus."),
+                info("RAM"),
                 |ui, _| {
                     let now = self.model.config().ram;
                     let name = |r: RamSize| r.name().to_string();
@@ -89,15 +86,11 @@ impl App {
                     r
                 },
             );
-            let lowercase = format!(
-                "{}. Fits any machine, which is why it is not a preset.",
-                trs80_core::config::LOWERCASE_MOD_IS
-            );
             let name = "Lowercase Modification";
             rows.staged(
                 name,
                 self.model.differs(Field::Lowercase),
-                Some(&lowercase),
+                info(name),
                 |ui, _| {
                     let mut on = self.model.config().lowercase_mod;
                     let r = switch(ui, &mut on, name, focus);
@@ -114,10 +107,7 @@ impl App {
             rows.staged(
                 "RAM at Power-On",
                 self.model.differs(Field::RamFill),
-                Some(
-                    "Random is what a real machine holds at power-on, and what a program that \
-                     reads uninitialised memory will trip over.",
-                ),
+                info("RAM at Power-On"),
                 |ui, _| {
                     #[derive(Clone, Copy, PartialEq)]
                     enum Fill {
@@ -148,7 +138,7 @@ impl App {
             );
             match now {
                 RamFill::Pattern(byte) => {
-                    rows.row("Fill Byte", None, |ui, said| {
+                    rows.row("Fill Byte", info("Fill Byte"), |ui, said| {
                         let mut v = byte as u32;
                         let drag = egui::DragValue::new(&mut v)
                             .range(0..=255)
@@ -160,8 +150,7 @@ impl App {
                     });
                 }
                 RamFill::Random { seed } => {
-                    let about = "The same seed fills RAM the same way at every power-on.";
-                    rows.row("Random Seed", Some(about), |ui, said| {
+                    rows.row("Random Seed", info("Random Seed"), |ui, said| {
                         let mut v = seed;
                         let r = ui.add(egui::DragValue::new(&mut v)).labelled_by(said.id);
                         if r.changed() {
@@ -182,45 +171,28 @@ impl App {
         // own help text sends a newcomer down. Hiding them would close it.
         // No heading: the part's name says what this is, and its first row's name again.
         section(ui, None, None, focus, |rows| {
-            let carries = format!("{} all live on it.", trs80_core::config::EI_CARRIES);
             let name = "Expansion Interface";
-            rows.staged(
-                name,
-                self.model.differs(Field::Ei),
-                Some(&carries),
-                |ui, _| {
-                    let mut on = self.model.config().has_ei();
-                    let r = switch(ui, &mut on, name, focus);
-                    if r.changed() {
-                        self.model.set(Edit::Ei(on));
-                    }
-                    r
-                },
-            );
+            rows.staged(name, self.model.differs(Field::Ei), info(name), |ui, _| {
+                let mut on = self.model.config().has_ei();
+                let r = switch(ui, &mut on, name, focus);
+                if r.changed() {
+                    self.model.set(Edit::Ei(on));
+                }
+                r
+            });
             let name = "Real-Time Clock";
-            rows.staged(
-                name,
-                self.model.differs(Field::Rtc),
-                Some(
-                    "A 40 Hz interrupt. Without it, and without the floppy controller, the Z80's \
-                     INT line has no source at all.",
-                ),
-                |ui, _| {
-                    let mut on = self.model.config().ei.is_some_and(|e| e.rtc);
-                    let r = switch(ui, &mut on, name, focus);
-                    if r.changed() {
-                        self.model.set(Edit::Rtc(on));
-                    }
-                    r
-                },
-            );
-            let printers = [Printer::None, Printer::Fitted, Printer::Capturing];
-            let about = printers.map(|p| p.describe()).join("; ");
-            let about = format!("{about}. What it printed is on the Storage pane.");
+            rows.staged(name, self.model.differs(Field::Rtc), info(name), |ui, _| {
+                let mut on = self.model.config().ei.is_some_and(|e| e.rtc);
+                let r = switch(ui, &mut on, name, focus);
+                if r.changed() {
+                    self.model.set(Edit::Rtc(on));
+                }
+                r
+            });
             rows.staged(
                 "Parallel Printer",
                 self.model.differs(Field::Printer),
-                Some(&about),
+                info("Parallel Printer"),
                 |ui, _| {
                     let now = self.model.printer();
                     let mut picked = now;
@@ -240,10 +212,7 @@ impl App {
             rows.staged(
                 name,
                 self.model.differs(Field::Rs232),
-                Some(
-                    "The card itself, on ports E8–EB. What is on the other end is chosen on the \
-                     Storage pane, or with --serial on the command line.",
-                ),
+                info(name),
                 |ui, _| {
                     let mut on = self.model.config().ei.is_some_and(|e| e.rs232);
                     let r = switch(ui, &mut on, name, focus);
@@ -267,7 +236,7 @@ impl App {
             rows.staged(
                 name,
                 self.model.differs(Field::Controller),
-                None,
+                info(name),
                 |ui, _| {
                     let mut on = fitted;
                     let r = switch(ui, &mut on, name, focus);
@@ -281,7 +250,7 @@ impl App {
                 rows.staged(
                     "Doubler",
                     self.model.differs(Field::Doubler),
-                    Some("Double density, and the only route to side 1."),
+                    info("Doubler"),
                     |ui, _| {
                         let now = self.model.disk().doubler;
                         let name = |d: Doubler| d.describe().to_string();
@@ -308,7 +277,7 @@ impl App {
                     rows.staged(
                         &title,
                         self.model.differs(Field::Drive(n)),
-                        None,
+                        info(&title),
                         |ui, _| {
                             let spec = self.model.disk().drives[n];
                             let mut present = spec.present;

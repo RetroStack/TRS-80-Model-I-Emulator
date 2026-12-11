@@ -11,24 +11,15 @@ impl App {
     pub(super) fn settings_display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         let focus = crate::Focus::Takes;
         section(ui, Some("The Picture"), None, focus, |rows| {
-            rows.row(
-                "Scanline Gaps",
-                Some("Dims alternate raster lines, the way a photograph of the real tube looks."),
-                |ui, _| switch(ui, &mut self.scanlines, "Scanline Gaps", focus),
-            );
-            rows.row(
-                "Green Phosphor",
-                Some("For anyone who had a monitor rather than a television."),
-                |ui, _| switch(ui, &mut self.green, "Green Phosphor", focus),
-            );
-            rows.row(
-                "Crisp Scaling",
-                Some(
-                    "A whole number of host pixels per dot: sharper, at the cost of a border \
-                     when the window is not a multiple of the raster.",
-                ),
-                |ui, _| switch(ui, &mut self.integer_scale, "Crisp Scaling", focus),
-            );
+            rows.row("Scanline Gaps", info("Scanline Gaps"), |ui, _| {
+                switch(ui, &mut self.scanlines, "Scanline Gaps", focus)
+            });
+            rows.row("Green Phosphor", info("Green Phosphor"), |ui, _| {
+                switch(ui, &mut self.green, "Green Phosphor", focus)
+            });
+            rows.row("Crisp Scaling", info("Crisp Scaling"), |ui, _| {
+                switch(ui, &mut self.integer_scale, "Crisp Scaling", focus)
+            });
         });
 
         let footer = "Which generator is fitted, and whether the machine can switch, is on the \
@@ -72,44 +63,26 @@ impl App {
         section(ui, Some("When the Window Closes"), None, focus, |rows| {
             if save_to.is_some() {
                 let name = "Save These Settings";
-                rows.row(
-                    name,
-                    Some(
-                        "The machine, the folders, the picture, the sound and what is loaded. \
-                         A command-line flag always beats the file.",
-                    ),
-                    |ui, _| switch(ui, &mut self.save_on_exit, name, focus),
-                );
+                rows.row(name, info(name), |ui, _| {
+                    switch(ui, &mut self.save_on_exit, name, focus)
+                });
             }
             let name = "Write Disks with Unsaved Changes Back to Their Files";
-            rows.row(
-                name,
-                Some(
-                    "The same write-back the Storage pane's Write Back does, run on the way out: \
-                     what --save-disks does on the command line.",
-                ),
-                |ui, _| switch(ui, &mut self.write_back_on_exit, name, focus),
-            );
+            rows.row(name, info(name), |ui, _| {
+                switch(ui, &mut self.write_back_on_exit, name, focus)
+            });
         });
 
         // Both of them, because they are the same kind of thing and are saved together.
         section(ui, Some("Folders"), None, focus, |rows| {
-            rows.row(
-                "Disk Images",
-                Some("Searched first, in the order --disk-dir uses."),
-                |ui, said| {
-                    let hint = "$TRS80_DISK_DIR, then ./disks";
-                    folder_field(ui, &mut self.disk_dir, hint, "Disk images", said)
-                },
-            );
-            rows.row(
-                "Media",
-                Some("The tapes, disks and programs the Media pane (F8) lists: --media-dir."),
-                |ui, said| {
-                    let hint = crate::library::MEDIA_FOLDERS;
-                    folder_field(ui, &mut self.library_window.media_dir, hint, "Media", said)
-                },
-            );
+            rows.row("Disk Images", info("Disk Images"), |ui, said| {
+                let hint = "$TRS80_DISK_DIR, then ./disks";
+                folder_field(ui, &mut self.disk_dir, hint, "Disk images", said)
+            });
+            rows.row("Media", info("Media"), |ui, said| {
+                let hint = crate::library::MEDIA_FOLDERS;
+                folder_field(ui, &mut self.library_window.media_dir, hint, "Media", said)
+            });
         });
 
         let Some(path) = save_to else {
@@ -157,21 +130,13 @@ impl App {
     pub(super) fn settings_input_tab(&mut self, ui: &mut egui::Ui) {
         let focus = crate::Focus::Takes;
         section(ui, Some("Typing"), None, focus, |rows| {
-            rows.row(
-                "Key Mode",
-                Some(
-                    "Symbolic sends the character you typed, wherever it is on your keyboard. \
-                     Positional sends the matrix key in the same place, for a game that reads \
-                     the matrix directly.",
-                ),
-                |ui, _| {
-                    let modes = [
-                        (KeyMode::Positional, "Positional"),
-                        (KeyMode::Symbolic, "Symbolic"),
-                    ];
-                    crate::form::segmented(ui, &mut self.key_mode, &modes, focus)
-                },
-            );
+            rows.row("Key Mode", info("Key Mode"), |ui, _| {
+                let modes = [
+                    (KeyMode::Positional, "Positional"),
+                    (KeyMode::Symbolic, "Symbolic"),
+                ];
+                crate::form::segmented(ui, &mut self.key_mode, &modes, focus)
+            });
         });
 
         let footer = "On macOS the function keys are brightness and volume unless \"use F1, F2, \

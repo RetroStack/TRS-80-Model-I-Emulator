@@ -519,6 +519,13 @@ fn every_tab_fits_inside_the_window() {
                 Role::ComboBox,
                 Role::SpinButton,
             ];
+            let strip = |name: &str, role: Role| {
+                let pressed = role == Role::Button;
+                let tab = Tab::ALL.iter().any(|t| name.starts_with(t.title()));
+                let part =
+                    (pages().iter()).any(|(_, p)| p.is_some_and(|p| name.starts_with(p.title())));
+                name == "Search Settings" || (pressed && (tab || part))
+            };
             let edge = |role| match controls.contains(&role) {
                 true => width - 20.0 + 0.5,
                 false => width - 4.0,
@@ -529,6 +536,13 @@ fn every_tab_fits_inside_the_window() {
                 // A label, not its text run: egui places a centred label's text run half the
                 // label's width to the right of where it draws it.
                 .filter(|n| n.accesskit_node().role() != Role::TextRun)
+                // The controls in no box: the tabs and the parts, centred above the boxes, and
+                // Search's field, as wide as the boxes under it. They may run to the panel's
+                // margin, as prose does.
+                .filter(|n| {
+                    let node = n.accesskit_node();
+                    !strip(&node.label().unwrap_or_default(), node.role())
+                })
                 .filter(|n| n.rect().max.x > edge(n.accesskit_node().role()))
                 .map(|n| {
                     let r = n.rect();
@@ -633,4 +647,121 @@ fn apply_is_on_the_staged_tabs_alone() {
         assert!(said.contains("settings saved"), "{}: {said}", tab.title());
     }
     app.session.shutdown();
+}
+
+/// Every row a page draws is in the search's index, on the page it is drawn on, and no two rows
+/// share a title, since a page finds its row's ⓘ there by its title.
+#[test]
+fn the_search_index_holds_every_row() {
+    let mut app = crate::testkit::app_with(
+        MachineConfig::ei_48k_disk(),
+        Speed::Paused,
+        Vec::new(),
+        Some(std::path::PathBuf::from("/tmp/trs80-snapshot/trs80.toml")),
+    );
+    let view = (**app.session.view()).clone();
+    let mut drawn = 0;
+    for (tab, part) in pages() {
+        show(&mut app, tab, part);
+        let rows = {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(900.0, 2400.0))
+                .build_ui(|ui| app.settings_ui(ui, &view));
+            crate::form::start_recording(&harness.ctx);
+            harness.run();
+            crate::form::recorded(&harness.ctx)
+        };
+        for (title, info) in rows {
+            let entry = (search::index().iter())
+                .find(|e| e.title == title)
+                .unwrap_or_else(|| panic!("{title}, on {tab:?} {part:?}, is not in the index"));
+            assert_eq!(
+                (entry.tab, entry.part),
+                (tab, part),
+                "{title} is indexed elsewhere"
+            );
+            assert_eq!(entry.info, info, "{title}'s info");
+            drawn += 1;
+        }
+    }
+    assert!(drawn > 20, "only {drawn} rows were drawn");
+    let mut titles = std::collections::HashSet::new();
+    let every = pages();
+    for entry in search::index() {
+        assert!(
+            titles.insert(entry.title),
+            "two rows titled {}",
+            entry.title
+        );
+        assert!(
+            every.contains(&(entry.tab, entry.part)),
+            "{} is on no page",
+            entry.title
+        );
+    }
+    app.session.shutdown();
+}
+
+/// Search finds a row by its title or by what its ⓘ says, those found by their title first, and
+/// taking one shows its page. Nothing found says so.
+#[test]
+fn search_finds_a_row_and_shows_its_page() {
+    use egui_kittest::kittest::Queryable;
+    let titles = |q: &str| search::find(q).iter().map(|e| e.title).collect::<Vec<_>>();
+    assert!(titles("phosphor").contains(&"Green Phosphor"));
+    let port = titles("PORT FF");
+    assert!(
+        port.contains(&"Jumper JP4/JP5") && port.contains(&"Wide Mode"),
+        "{port:?}"
+    );
+    let ram = titles("ram");
+    assert_eq!(
+        ram[..2],
+        ["RAM", "RAM at Power-On"],
+        "by their titles first: {ram:?}"
+    );
+    assert!(ram.contains(&"Start From"), "and by what they say: {ram:?}");
+    assert!(titles("zzzz").is_empty());
+
+    let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+    let view = (**app.session.view()).clone();
+    app.tab = Tab::Search;
+    app.search.query = "zzzz".into();
+    let said = {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 900.0))
+            .build_ui(|ui| app.settings_ui(ui, &view));
+        harness.run();
+        crate::testkit::text(&harness, crate::testkit::any)
+    };
+    assert!(said.contains("No settings match."), "{said}");
+    app.search.query = "ram at".into();
+    {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 900.0))
+            .build_ui(|ui| app.settings_ui(ui, &view));
+        harness.run();
+        harness
+            .get_by_label("RAM at Power-On, Machine › Model")
+            .click();
+        // A step, not a run: the found row stays lit, asking for frames, for two seconds.
+        harness.step();
+    }
+    assert_eq!(app.tab, Tab::Machine);
+    assert_eq!(app.parts.of(Tab::Machine), Some(Part::Model));
+    app.session.shutdown();
+}
+
+/// Cmd+F in Settings' own window goes to Search, with its field to take the keyboard.
+#[test]
+fn cmd_f_in_settings_goes_to_search() {
+    let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+    app.tab = Tab::Machine;
+    let mut harness =
+        Harness::builder().build_state(|ctx, app: &mut App| app.settings_keys(ctx), app);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    harness.run();
+    assert_eq!(harness.state().tab, Tab::Search);
+    assert!(harness.state().search.focus);
+    harness.state().session.shutdown();
 }

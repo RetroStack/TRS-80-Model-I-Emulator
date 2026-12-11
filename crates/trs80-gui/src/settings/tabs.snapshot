@@ -5,6 +5,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label These take effect at once.
   Label When the Window Closes
   Label Save These Settings
@@ -32,6 +33,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label These take effect at once.
   Label The Picture
   Label Scanline Gaps
@@ -53,6 +55,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label These take effect at once.
   Label Typing
   Label Key Mode
@@ -152,6 +155,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Save checks the key or the address, then the chat uses these.
   Label Provider
   ComboBox Provider: Claude (Anthropic)
@@ -173,6 +177,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Changes wait for Apply and Restart, which builds the machine again.
   Button Model
   Button Expansion
@@ -200,6 +205,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Changes wait for Apply and Restart, which builds the machine again.
   Button Model
   Button Expansion
@@ -225,6 +231,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Changes wait for Apply and Restart, which builds the machine again.
   Button Model
   Button Expansion
@@ -254,12 +261,14 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Changes wait for Apply and Restart, which builds the machine again.
   Button ROMs
   Button Characters
   Button Options
   Label System ROM
   Label Running
+  Button About Running
   Label Level II BASIC v1.3, built in
   Label Set with --rom A B or --rom-image on the command line.
 == Video › Characters ==
@@ -269,6 +278,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Changes wait for Apply and Restart, which builds the machine again.
   Button ROMs
   Button Characters
@@ -285,6 +295,7 @@
   Button Chat
   Button Machine
   Button Video
+  Button Search
   Label Changes wait for Apply and Restart, which builds the machine again.
   Button ROMs
   Button Characters
@@ -298,3 +309,14 @@
   Label Glyph First Line
   Button About Glyph First Line
   SpinButton Glyph First Line
+== Search ==
+  Button General
+  Button Display
+  Button Input
+  Button Chat
+  Button Machine
+  Button Video
+  Button Search
+  Label Finds a setting by its name or by what it does.
+  TextInput Search Settings
+  Label Type part of a setting's name, or of what it does. Cmd+F (Ctrl+F on Windows and Linux) comes here from any tab.

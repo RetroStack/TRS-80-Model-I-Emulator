@@ -20,7 +20,10 @@ use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSiz
 use trs80_host::MachineView;
 mod general;
 mod machine;
+pub(crate) mod search;
 mod video;
+
+use search::info;
 
 /// The width Settings opens at, Lectern's.
 pub(crate) const WIDTH: f32 = 660.0;
@@ -41,6 +44,8 @@ pub enum Tab {
     Input,
     /// The chat's provider, key and model, and its skills, with a Save of its own.
     Chat,
+    /// Every row of the others, found by its title or what its ⓘ says.
+    Search,
 }
 
 impl Tab {
@@ -48,20 +53,23 @@ impl Tab {
     // spans every tab after it. Display and Input go with it, being the emulator's too, then
     // what the machine is; the tab bar puts a gap between the two. What is done to the machine
     // now is in the main window's sidebar.
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::General,
         Tab::Display,
         Tab::Input,
         Tab::Chat,
         Tab::Machine,
         Tab::Video,
+        Tab::Search,
     ];
 
-    /// Which kind the tab is: how the emulator behaves (0), or what the machine is (1).
+    /// Which kind the tab is: how the emulator behaves (0), what the machine is (1), or a way
+    /// through the rest (2).
     pub(crate) fn kind(self) -> u8 {
         match self {
             Tab::General | Tab::Display | Tab::Input | Tab::Chat => 0,
             Tab::Machine | Tab::Video => 1,
+            Tab::Search => 2,
         }
     }
 
@@ -73,6 +81,7 @@ impl Tab {
             Tab::Display => Icon::Monitor,
             Tab::Input => Icon::Keyboard,
             Tab::Chat => Icon::Bubble,
+            Tab::Search => Icon::Magnifier,
             Tab::Machine => Icon::Computer,
             Tab::Video => Icon::Glyph,
         }
@@ -84,6 +93,7 @@ impl Tab {
         match self {
             Tab::General | Tab::Display | Tab::Input => "These take effect at once.",
             Tab::Chat => "Save checks the key or the address, then the chat uses these.",
+            Tab::Search => "Finds a setting by its name or by what it does.",
             Tab::Machine | Tab::Video => {
                 "Changes wait for Apply and Restart, which builds the machine again."
             }
@@ -112,6 +122,7 @@ impl Tab {
             Tab::Input => "Input",
             Tab::General => "General",
             Tab::Chat => "Chat",
+            Tab::Search => "Search",
         }
     }
 }
@@ -251,6 +262,7 @@ impl App {
             if class != egui::ViewportClass::Embedded {
                 // An edit chosen from a menu with this window in front, to its focused field.
                 self.take_edit(ctx, id);
+                self.settings_keys(ctx);
             }
             if class == egui::ViewportClass::Embedded {
                 // No multi-window backend. A floating window is worse — it covers the
@@ -327,6 +339,7 @@ impl App {
             Tab::General => self.settings_general_tab(ui),
             Tab::Input => self.settings_input_tab(ui),
             Tab::Chat => self.chat_settings_tab(ui),
+            Tab::Search => self.settings_search_tab(ui),
         });
     }
 
@@ -336,11 +349,16 @@ impl App {
     fn settings_tabs(&mut self, ui: &mut egui::Ui) {
         let tile = crate::form::TILE;
         let gap = 4.0;
-        // A wider gap between the emulator's tabs and the machine's, as the old row's rule
-        // was: the kinds sat together with nothing to show where one stopped.
-        let apart = 16.0;
+        // A wider gap between kinds, the emulator's tabs, the machine's and Search, as the old
+        // row's rule was: the kinds sat together with nothing to show where one stopped. Narrow
+        // enough that the strip fits the smallest window.
+        let apart = 10.0;
         let n = Tab::ALL.len() as f32;
-        let width = tile.x * n + gap * (n - 1.0) + apart;
+        let kinds = Tab::ALL
+            .windows(2)
+            .filter(|w| w[0].kind() != w[1].kind())
+            .count() as f32;
+        let width = tile.x * n + gap * (n - 1.0) + apart * kinds;
         ui.vertical_centered(|ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(width, tile.y),
@@ -369,6 +387,8 @@ impl App {
                         }
                         if tile.clicked() {
                             self.tab = tab;
+                            // Its field takes the keyboard, so typing searches at once.
+                            self.search.focus |= tab == Tab::Search;
                         }
                     }
                 },
@@ -421,6 +441,16 @@ impl App {
         }
         self.tab = tab;
         self.show_settings = true;
+    }
+
+    /// The keys Settings' own window answers: Cmd+F (Ctrl+F elsewhere) goes to Search, with its
+    /// field taking the keyboard. No menu item has the key, so the window sees it.
+    pub(crate) fn settings_keys(&mut self, ctx: &egui::Context) {
+        let find = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
+        if ctx.input_mut(|i| i.consume_shortcut(&find)) {
+            self.tab = Tab::Search;
+            self.search.focus = true;
+        }
     }
 
     /// Open Settings on `tab`, as "Chat Settings…" and the pane links do.

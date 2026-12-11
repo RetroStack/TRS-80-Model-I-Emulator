@@ -199,6 +199,8 @@ pub(crate) struct App {
     pub(crate) tab: settings::window::Tab,
     /// The part each Settings tab with parts shows.
     pub(crate) parts: settings::window::Parts,
+    /// What Settings' Search tab holds.
+    pub(crate) search: settings::window::search::Search,
     /// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
     /// the system picked to boot, and the two questions that wait for an answer.
     pub(crate) storage: storage::Storage,
@@ -424,6 +426,7 @@ impl App {
             show_licences: false,
             tab: settings::window::Tab::default(),
             parts: settings::window::Parts::default(),
+            search: Default::default(),
             storage: storage::Storage::default(),
             disk_dir,
             program: program::Program::default(),
@@ -1888,6 +1891,7 @@ mod tests {
         own!("settings/window/general.rs"),
         own!("settings/window/machine.rs"),
         own!("settings/window/mod.rs"),
+        own!("settings/window/search.rs"),
         own!("settings/window/tests.rs"),
         own!("settings/window/video.rs"),
         own!("widgets.rs"),

@@ -87,7 +87,12 @@ impl Rows<'_> {
         self.rule();
         let focus = self.focus;
         let ui = &mut *self.ui;
-        ui.horizontal(|ui| {
+        #[cfg(test)]
+        record(ui.ctx(), label, info);
+        let found = ui.ctx().data(|d| d.get_temp::<Found>(found_id()));
+        let found = found.filter(|f| f.title == label);
+        let behind = found.as_ref().map(|_| ui.painter().add(egui::Shape::Noop));
+        let row = ui.horizontal(|ui| {
             ui.set_min_height(ROW_HEIGHT);
             if changed {
                 changed_dot(ui);
@@ -98,8 +103,11 @@ impl Rows<'_> {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| add(ui, &said))
                 .inner
-        })
-        .inner
+        });
+        if let (Some(found), Some(behind)) = (found, behind) {
+            light(ui, found, behind, row.response.rect);
+        }
+        row.inner
     }
 
     /// A row that is all one thing: a note, a list, a button standing alone.
@@ -130,6 +138,86 @@ impl Rows<'_> {
         }
         self.rows += 1;
     }
+}
+
+/// How long a row a search found stays lit, in seconds.
+const FOUND_FOR: f64 = 2.0;
+
+/// The row a search found: its title, until when it is lit, and whether it has been brought
+/// into view yet.
+#[derive(Clone)]
+struct Found {
+    title: String,
+    until: f64,
+    shown: bool,
+}
+
+fn found_id() -> egui::Id {
+    egui::Id::new("form::found")
+}
+
+/// Light the row titled `title` for a moment, and bring it into view, as Settings' Search shows
+/// the page it is on.
+pub(crate) fn find_row(ctx: &egui::Context, title: &str) {
+    let until = ctx.input(|i| i.time) + FOUND_FOR;
+    let title = title.to_owned();
+    let found = Found {
+        title,
+        until,
+        shown: false,
+    };
+    ctx.data_mut(|d| d.insert_temp(found_id(), found));
+}
+
+/// The found row's light, fading as its moment passes, painted at `behind` under the row at
+/// `rect`; and the row brought into view the first time it is drawn.
+fn light(ui: &Ui, found: Found, behind: egui::layers::ShapeIdx, rect: Rect) {
+    let now = ui.input(|i| i.time);
+    let left = ((found.until - now) / FOUND_FOR).clamp(0.0, 1.0) as f32;
+    if left <= 0.0 {
+        return;
+    }
+    let ink = Palette::of(ui.visuals()).accent.gamma_multiply(0.25 * left);
+    let lit = egui::Shape::rect_filled(rect.expand2(vec2(6.0, 1.0)), 6, ink);
+    ui.painter().set(behind, lit);
+    if !found.shown {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+        let found = Found {
+            shown: true,
+            ..found
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(found_id(), found));
+    }
+    ui.ctx().request_repaint();
+}
+
+/// The rows drawn since [`start_recording`], each its title and its ⓘ: what a test holds the
+/// search's index to.
+#[cfg(test)]
+pub(crate) fn recorded(ctx: &egui::Context) -> Vec<(String, Option<String>)> {
+    ctx.data(|d| d.get_temp(recorded_id())).unwrap_or_default()
+}
+
+/// Record every row drawn from now on.
+#[cfg(test)]
+pub(crate) fn start_recording(ctx: &egui::Context) {
+    let none: Vec<(String, Option<String>)> = Vec::new();
+    ctx.data_mut(|d| d.insert_temp(recorded_id(), none));
+}
+
+#[cfg(test)]
+fn recorded_id() -> egui::Id {
+    egui::Id::new("form::recorded")
+}
+
+#[cfg(test)]
+fn record(ctx: &egui::Context, label: &str, info: Option<&str>) {
+    ctx.data_mut(|d| {
+        if let Some(mut rows) = d.get_temp::<Vec<(String, Option<String>)>>(recorded_id()) {
+            rows.push((label.to_owned(), info.map(str::to_owned)));
+            d.insert_temp(recorded_id(), rows);
+        }
+    });
 }
 
 /// The dot before a changed row: in the warning colour, read out as "Changed", and what that

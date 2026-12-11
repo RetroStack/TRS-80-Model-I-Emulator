@@ -34,12 +34,12 @@ impl App {
             _ => self.rom_named().to_string(),
         };
         section(ui, Some("System ROM"), Some(footer), focus, |rows| {
-            rows.row("Running", None, |ui, _| {
+            rows.row("Running", info("Running"), |ui, _| {
                 ui.add(egui::Label::new(running).truncate())
             });
             let path = |rows: &mut crate::form::Rows<'_>, title: &str, p: &std::path::Path| {
                 let shown = p.display().to_string();
-                rows.row(title, None, |ui, _| {
+                rows.row(title, info(title), |ui, _| {
                     ui.add(egui::Label::new(&shown).truncate())
                         .on_hover_text(&shown)
                 });
@@ -60,13 +60,19 @@ impl App {
         let focus = crate::Focus::Takes;
         section(ui, Some("Character Generators"), None, focus, |rows| {
             let changed = self.model.differs(Field::CharSet);
-            rows.staged("Character Generator", changed, None, |ui, _| {
-                self.settings_charset_row(ui, "charset", false)
-            });
+            rows.staged(
+                "Character Generator",
+                changed,
+                info("Character Generator"),
+                |ui, _| self.settings_charset_row(ui, "charset", false),
+            );
             let changed = self.model.differs(Field::CharSetB);
-            rows.staged("Second Generator", changed, None, |ui, _| {
-                self.settings_charset_row(ui, "charset-b", true)
-            });
+            rows.staged(
+                "Second Generator",
+                changed,
+                info("Second Generator"),
+                |ui, _| self.settings_charset_row(ui, "charset-b", true),
+            );
         });
     }
 
@@ -77,7 +83,7 @@ impl App {
             rows.staged(
                 "Jumper JP4/JP5",
                 self.model.differs(Field::Chargen),
-                Some("Which generator is wired up, or whether port FF chooses."),
+                info("Jumper JP4/JP5"),
                 |ui, _| {
                     let now = self.model.config().video.chargen;
                     let name = |j: CharGenJumper| j.describe().to_string();
@@ -93,10 +99,7 @@ impl App {
             rows.staged(
                 name,
                 self.model.differs(Field::AllowWide),
-                Some(
-                    "32 double-width columns, which some programs switch to: port FF bit 3 is \
-                     honoured.",
-                ),
+                info(name),
                 |ui, _| {
                     let mut on = self.model.config().video.allow_wide;
                     let r = switch(ui, &mut on, name, focus);
@@ -109,10 +112,7 @@ impl App {
             rows.staged(
                 "Glyph First Line",
                 self.model.differs(Field::GlyphLine),
-                Some(
-                    "Which of the twelve scanlines of a cell the eight glyph rows start on. 0 is \
-                     top-aligned, which leaves the inter-line gap real hardware shows.",
-                ),
+                info("Glyph First Line"),
                 |ui, said| {
                     let mut first = self.model.config().video.glyph_first_line as u32;
                     let lines = trs80_core::GLYPH_FIRST_LINES;

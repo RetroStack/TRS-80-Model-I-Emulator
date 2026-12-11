@@ -237,6 +237,11 @@ fn rebuilt(plan: &trs80_host::restart::RestartPlan, unread: usize) -> String {
 /// What the settings call the skills' kept copy when it cannot be read or written.
 const KEPT_COPY: &str = "the kept copy";
 
+/// The provider with the id `id`, or why there is none.
+fn provider_of(id: &str) -> Result<Provider, String> {
+    Provider::from_id(id).ok_or_else(|| crate::said::no_provider(id))
+}
+
 impl Emu {
     /// Start a machine.
     ///
@@ -1883,8 +1888,7 @@ impl Emu {
     /// Talk to `provider` (its id), with `model`, and find Ollama at `address`. The first call
     /// starts the conversation.
     pub fn chat_setup(&mut self, provider: &str, model: &str, address: &str) -> Result<(), String> {
-        let provider =
-            Provider::from_id(provider).ok_or_else(|| crate::said::no_provider(provider))?;
+        let provider = provider_of(provider)?;
         let setup = Setup {
             provider,
             model: model.trim().to_string(),
@@ -2081,21 +2085,31 @@ impl Emu {
         Some(json.to_string())
     }
 
+    /// The chat, which must have begun for what is asked of it.
+    fn chat_mut(&mut self) -> Result<&mut Chat, String> {
+        self.chat
+            .as_mut()
+            .ok_or_else(|| "the chat has not begun".to_string())
+    }
+
+    /// Do `f` to the chat, if it has begun: before it has, there is nothing to do it to.
+    fn with_chat(&mut self, f: impl FnOnce(&mut Chat)) {
+        if let Some(chat) = &mut self.chat {
+            f(chat);
+        }
+    }
+
     /// A request has been carried: `Ok` with its status and body, whatever the status, or `Err`
     /// with why no answer came.
     pub fn chat_done(&mut self, ticket: u64, answer: Result<(u16, Vec<u8>), String>) {
-        if let Some(chat) = &mut self.chat {
-            chat.done(ticket, answer);
-        }
+        self.with_chat(|chat| chat.done(ticket, answer));
         self.keep_skills();
     }
 
     /// A request could not be sent, because the key it needed could not be had: said as that,
     /// not as no answer coming.
     pub fn chat_unsent(&mut self, ticket: u64, trouble: KeyTrouble) {
-        if let Some(chat) = &mut self.chat {
-            chat.not_sent(ticket, trouble);
-        }
+        self.with_chat(|chat| chat.not_sent(ticket, trouble));
     }
 
     /// Answer the editor's job with the source as it is now. The new source comes back when the
@@ -2111,51 +2125,41 @@ impl Emu {
 
     /// The person has typed in the editor, so the model's edits before it are theirs now.
     pub fn chat_edited(&mut self) {
-        if let Some(chat) = &mut self.chat {
-            chat.edited();
-        }
+        self.with_chat(|chat| chat.edited());
     }
 
     pub fn chat_stop(&mut self) {
-        if let Some(chat) = &mut self.chat {
-            chat.stop();
-        }
+        self.with_chat(|chat| chat.stop());
     }
 
     /// Start a new conversation. The skills stay.
     pub fn chat_clear(&mut self) {
-        if let Some(chat) = &mut self.chat {
-            chat.clear();
-        }
+        self.with_chat(|chat| chat.clear());
     }
 
     /// Ask GitHub whether there are newer skills than the ones kept. Nothing is downloaded.
     pub fn chat_skills_check(&mut self) {
-        if let Some(chat) = &mut self.chat {
-            chat.skills_check();
-        }
+        self.with_chat(|chat| chat.skills_check());
     }
 
     /// Download the skills the settings offer, to be used and kept.
     pub fn chat_skills_download(&mut self) {
-        if let Some(chat) = &mut self.chat {
-            chat.skills_download();
-        }
+        self.with_chat(|chat| chat.skills_download());
     }
 
     /// Check the key just typed for `provider`, before it is kept; for Ollama, that it answers at
     /// `address`.
     pub fn chat_check(&mut self, provider: &str, address: &str) -> Result<(), String> {
-        let p = Provider::from_id(provider).ok_or_else(|| crate::said::no_provider(provider))?;
-        let chat = self.chat.as_mut().ok_or("the chat has not begun")?;
+        let p = provider_of(provider)?;
+        let chat = self.chat_mut()?;
         chat.check(p, address.trim());
         Ok(())
     }
 
     /// List the models `provider` offers that can call tools.
     pub fn chat_list(&mut self, provider: &str, address: &str) -> Result<(), String> {
-        let p = Provider::from_id(provider).ok_or_else(|| crate::said::no_provider(provider))?;
-        let chat = self.chat.as_mut().ok_or("the chat has not begun")?;
+        let p = provider_of(provider)?;
+        let chat = self.chat_mut()?;
         chat.list(p, address.trim());
         Ok(())
     }

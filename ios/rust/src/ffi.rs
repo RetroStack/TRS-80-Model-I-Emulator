@@ -252,13 +252,7 @@ pub unsafe extern "C" fn trs80_reconfigure(
             return std::ptr::null_mut();
         };
         // What to tell the person: that it was rebuilt, what went back in and what did not.
-        match emu.reconfigure_spec(text) {
-            Ok(said) => hand_over(said),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(emu.reconfigure_spec(text))
     })
 }
 
@@ -474,13 +468,7 @@ pub unsafe extern "C" fn trs80_read_source(
             remember(said::NO_FILE);
             return std::ptr::null_mut();
         };
-        match emu.read_source(name) {
-            Ok(text) => hand_over(text),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(emu.read_source(name))
     })
 }
 
@@ -501,13 +489,7 @@ pub unsafe extern "C" fn trs80_write_source(
             remember(said::NAME_AND_TEXT);
             return false;
         };
-        match emu.write_source(name, text) {
-            Ok(()) => true,
-            Err(e) => {
-                remember(e);
-                false
-            }
-        }
+        told(emu.write_source(name, text))
     })
 }
 
@@ -609,13 +591,7 @@ pub unsafe extern "C" fn trs80_type(handle: *mut c_void, text: *const c_char) ->
             remember(said::NO_TEXT);
             return std::ptr::null_mut();
         };
-        match emu.type_text(text) {
-            Ok(said) => hand_over(said),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(emu.type_text(text))
     })
 }
 
@@ -759,13 +735,7 @@ pub unsafe extern "C" fn trs80_file(
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let name = borrow(name).unwrap_or("");
-        match emu.file_op(op, index, name) {
-            Ok(said) => hand_over(said),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(emu.file_op(op, index, name))
     })
 }
 
@@ -851,13 +821,7 @@ pub unsafe extern "C" fn trs80_edit_config(
             remember("no machine or no control was given");
             return std::ptr::null_mut();
         };
-        match trs80_mobile::setup::edit_config(config, edit) {
-            Ok(json) => hand_over(json),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(trs80_mobile::setup::edit_config(config, edit))
     })
 }
 
@@ -913,13 +877,7 @@ pub extern "C" fn trs80_text(
             return hand_over(text);
         }
         let emu = emu!(handle, std::ptr::null_mut());
-        match emu.readout(what, addr, count) {
-            Ok(text) => hand_over(text),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(emu.readout(what, addr, count))
     })
 }
 
@@ -1201,13 +1159,7 @@ unsafe fn said(
             remember(said::NO_TITLE);
             return std::ptr::null_mut();
         };
-        match act(emu, id) {
-            Ok(said) => hand_over(said),
-            Err(e) => {
-                remember(e);
-                std::ptr::null_mut()
-            }
-        }
+        handed(act(emu, id))
     })
 }
 
@@ -1427,6 +1379,17 @@ fn told(done: Result<(), String>) -> bool {
         Err(e) => {
             remember(e);
             false
+        }
+    }
+}
+
+/// A string handed over, or null with the reason remembered.
+fn handed(answer: Result<String, String>) -> *mut c_char {
+    match answer {
+        Ok(s) => hand_over(s),
+        Err(e) => {
+            remember(e);
+            std::ptr::null_mut()
         }
     }
 }

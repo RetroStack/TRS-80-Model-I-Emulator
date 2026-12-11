@@ -112,8 +112,26 @@ fn java_string<'a>(env: &mut JNIEnv<'a>, s: &str) -> JString<'a> {
         Ok(j) => j,
         // Out of memory in the JVM's string table. Null is the honest answer and the
         // pending exception the JVM raised is left in place.
-        Err(_) => JString::from(JObject::null()),
+        Err(_) => null_string(),
     }
+}
+
+/// A string to Java, or null for none.
+fn opt_string<'a>(env: &mut JNIEnv<'a>, s: Option<String>) -> JString<'a> {
+    match s {
+        Some(s) => java_string(env, &s),
+        None => null_string(),
+    }
+}
+
+/// Java's null, as a string: the answer for nothing, and beside a thrown exception.
+fn null_string<'a>() -> JString<'a> {
+    JString::from(JObject::null())
+}
+
+/// Java's null, as a byte array.
+fn null_bytes<'a>() -> JByteArray<'a> {
+    JByteArray::from(JObject::null())
 }
 
 // ---- lifetime -----------------------------------------------------------------------
@@ -189,14 +207,14 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure<'a>(
     config: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let Some(text) = rust_string(env, &config) else {
-            return throw(env, said::NO_MACHINE, JString::from(JObject::null()));
+            return throw(env, said::NO_MACHINE, null_string());
         };
         // What to tell the person: that it was rebuilt, what went back in and what did not.
         match emu.reconfigure_spec(&text) {
             Ok(said) => java_string(env, &said),
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -284,7 +302,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLamps<'a>(
     handle: jlong,
 ) -> JByteArray<'a> {
     guarded(&mut env, |env| {
-        let empty = JByteArray::from(JObject::null());
+        let empty = null_bytes();
         let emu = emu!(handle, empty);
         let row = emu.lamps();
         let signed: [jbyte; 7] = std::array::from_fn(|i| row[i] as jbyte);
@@ -295,10 +313,10 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLamps<'a>(
                 Err(e) => throw(
                     env,
                     &format!("the lamps could not be handed over: {e}"),
-                    JByteArray::from(JObject::null()),
+                    null_bytes(),
                 ),
             },
-            Err(_) => JByteArray::from(JObject::null()),
+            Err(_) => null_bytes(),
         }
     })
 }
@@ -383,7 +401,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAssemble<'a>(
             Ok(s) => String::from(s),
             Err(_) => String::new(),
         };
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let json = emu.assemble(
             &text,
             origin.clamp(0, 0xFFFF) as u16,
@@ -432,12 +450,12 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReadSource<'a>(
     guarded(&mut env, |env| {
         let name = match env.get_string(&name) {
             Ok(s) => String::from(s),
-            Err(_) => return throw(env, said::NO_FILE, JString::from(JObject::null())),
+            Err(_) => return throw(env, said::NO_FILE, null_string()),
         };
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         match emu.read_source(&name) {
             Ok(text) => java_string(env, &text),
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -480,7 +498,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetPad<'a>(
             Ok(s) => String::from(s),
             Err(_) => String::new(),
         };
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         java_string(env, &emu.set_pad(&text).join("\n"))
     })
 }
@@ -493,7 +511,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadJson<'a>(
     handle: jlong,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let json = emu.pad().to_json();
         java_string(env, &json)
     })
@@ -568,13 +586,13 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeType<'a>(
     text: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let Some(text) = rust_string(env, &text) else {
-            return throw(env, said::NO_TEXT, JString::from(JObject::null()));
+            return throw(env, said::NO_TEXT, null_string());
         };
         match emu.type_text(&text) {
             Ok(said) => java_string(env, &said),
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -750,7 +768,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFile<'a>(
     name: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let null = JString::from(JObject::null());
+        let null = null_string();
         let emu = emu!(handle, null);
         let name = rust_string(env, &name).unwrap_or_default();
         match emu.file_op(op, index, &name) {
@@ -769,17 +787,17 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLoadProgram<'a>(
     name: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let null = JString::from(JObject::null());
+        let null = null_string();
         let emu = emu!(handle, null);
         let Some(name) = rust_string(env, &name) else {
-            return throw(env, said::NO_PROGRAM, JString::from(JObject::null()));
+            return throw(env, said::NO_PROGRAM, null_string());
         };
         match emu.load_program(&name) {
             Ok((said, entry)) => {
                 let json = serde_json::json!({ "said": said, "entry": entry }).to_string();
                 java_string(env, &json)
             }
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -795,16 +813,16 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAddToLibrary<'a>(
     bytes: JByteArray,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let null = JString::from(JObject::null());
+        let null = null_string();
         let emu = emu!(handle, null);
         let Some(name) = rust_string(env, &name) else {
-            return throw(env, said::NO_FILE, JString::from(JObject::null()));
+            return throw(env, said::NO_FILE, null_string());
         };
         let bytes = match env.convert_byte_array(&bytes) {
             Ok(bytes) => bytes,
             Err(e) => {
                 let why = format!("{name} could not be read: {e}");
-                return throw(env, &why, JString::from(JObject::null()));
+                return throw(env, &why, null_string());
             }
         };
         match emu.add_to_library(&name, &bytes) {
@@ -812,7 +830,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAddToLibrary<'a>(
                 let json = serde_json::json!({ "path": path, "said": said }).to_string();
                 java_string(env, &json)
             }
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -829,15 +847,11 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeEditConfig<'a>(
     guarded(&mut env, |env| {
         let (Some(config), Some(edit)) = (rust_string(env, &config), rust_string(env, &edit))
         else {
-            return throw(
-                env,
-                "no machine or no control was given",
-                JString::from(JObject::null()),
-            );
+            return throw(env, "no machine or no control was given", null_string());
         };
         match trs80_mobile::setup::edit_config(&config, &edit) {
             Ok(json) => java_string(env, &json),
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -866,14 +880,14 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeScreenshot<'a>(
     name: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let null = JString::from(JObject::null());
+        let null = null_string();
         let emu = emu!(handle, null);
         let Some(name) = rust_string(env, &name) else {
-            return throw(env, said::NO_FILE, JString::from(JObject::null()));
+            return throw(env, said::NO_FILE, null_string());
         };
         match emu.screenshot(&name) {
             Ok(p) => java_string(env, &p.display().to_string()),
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -893,7 +907,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInspect<'a>(
             Ok(s) => String::from(s),
             Err(_) => String::new(),
         };
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let json = emu.inspect(&text, at.max(0) as usize);
         java_string(env, &json)
     })
@@ -915,10 +929,10 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
         if let Some(text) = abi::static_readout(what) {
             return java_string(env, &text);
         }
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         match emu.readout(what, addr, count) {
             Ok(text) => java_string(env, &text),
-            Err(e) => throw(env, &e, JString::from(JObject::null())),
+            Err(e) => throw(env, &e, null_string()),
         }
     })
 }
@@ -986,11 +1000,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatNext<'a>(
     handle: jlong,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
-        match emu.chat_next() {
-            Some(json) => java_string(env, &json),
-            None => JString::from(JObject::null()),
-        }
+        let emu = emu!(handle, null_string());
+        opt_string(env, emu.chat_next())
     })
 }
 
@@ -1037,12 +1048,9 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatEditor<'a>(
     source: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let source = rust_string(env, &source).unwrap_or_default();
-        match emu.chat_editor(ticket as u64, &source) {
-            Some(text) => java_string(env, &text),
-            None => JString::from(JObject::null()),
-        }
+        opt_string(env, emu.chat_editor(ticket as u64, &source))
     })
 }
 
@@ -1054,11 +1062,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatUndo<'a>(
     handle: jlong,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
-        match emu.chat_undo() {
-            Some(text) => java_string(env, &text),
-            None => JString::from(JObject::null()),
-        }
+        let emu = emu!(handle, null_string());
+        opt_string(env, emu.chat_undo())
     })
 }
 
@@ -1071,11 +1076,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeTakeNote<'a>(
     handle: jlong,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
-        match emu.take_note() {
-            Some(text) => java_string(env, &text),
-            None => JString::from(JObject::null()),
-        }
+        let emu = emu!(handle, null_string());
+        opt_string(env, emu.take_note())
     })
 }
 
@@ -1227,7 +1229,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeMemory<'a>(
     cursor: jint,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let json = emu.memory(
             at as u16,
             rows.clamp(1, 0xFFFF) as u16,
@@ -1289,11 +1291,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreNext<'a>(
     handle: jlong,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
-        match emu.store_next() {
-            Some(json) => java_string(env, &json),
-            None => JString::from(JObject::null()),
-        }
+        let emu = emu!(handle, null_string());
+        opt_string(env, emu.store_next())
     })
 }
 
@@ -1334,7 +1333,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreRows<'a>(
     handle: jlong,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let json = emu.store_rows();
         java_string(env, &json)
     })
@@ -1349,11 +1348,11 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStorePicture<'a>(
     id: JString,
 ) -> JByteArray<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JByteArray::from(JObject::null()));
+        let emu = emu!(handle, null_bytes());
         let picture = rust_string(env, &id).and_then(|id| emu.store_picture(&id));
         match picture.map(|png| env.byte_array_from_slice(&png)) {
             Some(Ok(arr)) => arr,
-            _ => JByteArray::from(JObject::null()),
+            _ => null_bytes(),
         }
     })
 }
@@ -1367,7 +1366,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreLoad<'a>(
     id: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let done = rust_string(env, &id)
             .ok_or_else(|| String::from("no title was named"))
             .and_then(|id| emu.store_load(&id));
@@ -1385,7 +1384,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreSwitch<'a>(
     id: JString,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JString::from(JObject::null()));
+        let emu = emu!(handle, null_string());
         let done = rust_string(env, &id)
             .ok_or_else(|| String::from("no title was named"))
             .and_then(|id| emu.store_switch(&id));
@@ -1397,7 +1396,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreSwitch<'a>(
 fn said<'a>(env: &mut JNIEnv<'a>, done: Result<String, String>) -> JString<'a> {
     match done {
         Ok(said) => java_string(env, &said),
-        Err(e) => throw(env, &e, JString::from(JObject::null())),
+        Err(e) => throw(env, &e, null_string()),
     }
 }
 

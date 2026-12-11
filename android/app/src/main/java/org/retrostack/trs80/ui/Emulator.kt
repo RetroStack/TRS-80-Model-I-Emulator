@@ -262,27 +262,63 @@ internal fun Emulator(
         mutableStateOf(File(machine.root, QUICK_SLOT).exists())
     }
 
-    // A hardware keyboard's function keys and Ctrl+P, doing what the toolbar's buttons do, by
-    // the desktop's keys.
-    LaunchedEffect(machine) {
-        shortcuts.collect { key ->
-            when (key) {
-                Shortcut.QUARTER_SPEED -> machine.setSpeed(0.25)
-                Shortcut.AUTHENTIC_SPEED -> machine.setSpeed(1.0)
-                Shortcut.FOUR_TIMES -> machine.setSpeed(4.0)
-                Shortcut.MAX_SPEED -> machine.setSpeed(0.0)
-                Shortcut.RESET -> machine.reset(hard = false)
-                Shortcut.QUICK_SAVE -> if (machine.saveState(QUICK_SLOT)) quickSaved = true
-                // The toolbar's Load waits for a save; the key says why it did nothing.
-                Shortcut.QUICK_LOAD -> if (quickSaved) {
-                    machine.loadState(QUICK_SLOT)
-                } else {
-                    machine.fail("nothing has been saved to load yet: F6 saves")
-                }
-                Shortcut.PAUSE_RESUME ->
-                    if (machine.status.value.paused) machine.resume() else machine.pause()
-            }
+    var showReference by remember { mutableStateOf(false) }
+    if (showReference) KeyboardReference { showReference = false }
+    /** Handed straight to the app the person chooses: the picture is otherwise in private storage. */
+    fun screenshot() {
+        machine.screenshot()?.let { path ->
+            val shot = File(path).let { if (it.isAbsolute) it else File(machine.root, path) }
+            runCatching { share(context, shot) }
+                .onFailure { machine.fail("the screenshot could not be shared: ${it.message}") }
         }
+    }
+    fun toggleKeyboard() {
+        keyboardOpen = !keyboardOpen
+        onKeyboardChanged(keyboardOpen)
+    }
+    /**
+     * A command, from the More menu or a hardware keyboard's key by the desktop's binding: one
+     * place, so a key and its menu item cannot do different things.
+     */
+    fun run(command: Shortcut) {
+        when (command) {
+            Shortcut.QUARTER_SPEED -> machine.setSpeed(0.25)
+            Shortcut.AUTHENTIC_SPEED -> machine.setSpeed(1.0)
+            Shortcut.FOUR_TIMES -> machine.setSpeed(4.0)
+            Shortcut.MAX_SPEED -> machine.setSpeed(0.0)
+            Shortcut.RESET -> machine.reset(hard = false)
+            Shortcut.POWER_CYCLE -> machine.reset(hard = true)
+            Shortcut.QUICK_SAVE -> if (machine.saveState(QUICK_SLOT)) quickSaved = true
+            // The toolbar's Load waits for a save; the key says why it did nothing.
+            Shortcut.QUICK_LOAD -> if (quickSaved) {
+                machine.loadState(QUICK_SLOT)
+            } else {
+                machine.fail("nothing has been saved to load yet: F6 saves")
+            }
+            Shortcut.PAUSE_RESUME ->
+                if (machine.status.value.paused) machine.resume() else machine.pause()
+            Shortcut.WRITE_DISKS -> machine.flushDisks()
+            Shortcut.SCREENSHOT -> screenshot()
+            Shortcut.SETTINGS -> openSettings(null)
+            Shortcut.KEYBOARD -> toggleKeyboard()
+            Shortcut.PAD -> {
+                machine.setPad(pad.copy(on = !pad.on).toJson())
+                pad = Pad.of(machine.padJson())
+                onPadChanged(machine.padJson())
+            }
+            Shortcut.MEDIA -> inspect(InspectorPane.MEDIA, toggle = true)
+            Shortcut.STORAGE -> inspect(InspectorPane.STORAGE, toggle = true)
+            Shortcut.DEBUGGER -> inspect(InspectorPane.DEBUGGER, toggle = true)
+            Shortcut.ASSEMBLER -> sheet = Sheet.EDITOR
+            Shortcut.SHORTCUTS -> showReference = true
+            Shortcut.COPY_DIAGNOSTICS -> machine.say(copyDiagnostics(context, machine))
+            Shortcut.REPORT -> reportProblem(context)?.let { machine.fail(it) }
+            Shortcut.ABOUT -> openSettings(SettingsPage.ABOUT)
+        }
+    }
+    // A hardware keyboard's keys, doing what the More menu's items do, by the desktop's keys.
+    LaunchedEffect(machine) {
+        shortcuts.collect { run(it) }
     }
 
     /** What each of the inspector's panes holds. */
@@ -334,19 +370,8 @@ internal fun Emulator(
                 onSaveState = { if (machine.saveState(QUICK_SLOT)) quickSaved = true },
                 onLoadState = { machine.loadState(QUICK_SLOT) },
                 onWriteDisks = { machine.flushDisks() },
-                // Handed straight to the app the person chooses: the picture is otherwise in the
-            // app's private storage, where nothing else can reach it.
-            onScreenshot = {
-                machine.screenshot()?.let { path ->
-                    val shot = File(path).let { if (it.isAbsolute) it else File(machine.root, path) }
-                    runCatching { share(context, shot) }
-                        .onFailure { machine.fail("the screenshot could not be shared: ${it.message}") }
-                }
-            },
-                onKeyboard = {
-                    keyboardOpen = !keyboardOpen
-                    onKeyboardChanged(keyboardOpen)
-                },
+                onScreenshot = ::screenshot,
+                onKeyboard = ::toggleKeyboard,
                 onPad = { openSettings(SettingsPage.CONTROLS) },
                 onEditor = { sheet = Sheet.EDITOR },
                 onDebug = { inspect(InspectorPane.DEBUGGER, toggle = true) },
@@ -355,6 +380,28 @@ internal fun Emulator(
                     setupLamp = null
                     openSettings(null)
                 },
+                ticked = { c ->
+                    when (c) {
+                        Shortcut.KEYBOARD -> keyboardOpen
+                        Shortcut.PAD -> pad.on
+                        Shortcut.MEDIA -> inspector == InspectorPane.MEDIA
+                        Shortcut.STORAGE -> inspector == InspectorPane.STORAGE
+                        Shortcut.DEBUGGER -> inspector == InspectorPane.DEBUGGER
+                        Shortcut.QUARTER_SPEED -> status.speed == 0.25
+                        Shortcut.AUTHENTIC_SPEED -> status.speed == 1.0
+                        Shortcut.FOUR_TIMES -> status.speed == 4.0
+                        Shortcut.MAX_SPEED -> status.speed <= 0.0
+                        else -> false
+                    }
+                },
+                commandEnabled = { c ->
+                    when (c) {
+                        Shortcut.WRITE_DISKS -> disksDirty
+                        Shortcut.QUICK_LOAD -> quickSaved
+                        else -> true
+                    }
+                },
+                onCommand = ::run,
             )
             BarRule()
 

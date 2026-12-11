@@ -3,6 +3,9 @@ package org.retrostack.trs80
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.KeyboardShortcutInfo
+import android.view.KeyboardShortcutGroup
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -278,6 +281,26 @@ class MainActivity : ComponentActivity() {
         val keys = hostKeys ?: m.hostKeys()?.also { hostKeys = it } ?: return false
         val typed = event.getUnicodeChar(event.metaState)
         return keyboard.down(keys, event.keyCode, if (typed in 0x20..0x7E) typed.toChar() else null)
+    }
+
+    /**
+     * The keys this app answers to, for the system's list of shortcuts (Meta+/ on most keyboards):
+     * the command table's, by its groups, as the More menu and Keyboard Reference list them.
+     */
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>,
+        menu: Menu?,
+        deviceId: Int,
+    ) {
+        for (group in MenuGroup.entries) {
+            val keys = Shortcut.entries.filter { it.group == group && it.keyCode != 0 }.map {
+                val modifiers = (if (it.ctrl) KeyEvent.META_CTRL_ON else 0) or
+                    (if (it.shift) KeyEvent.META_SHIFT_ON else 0)
+                KeyboardShortcutInfo(getString(it.label), it.keyCode, modifiers)
+            }
+            if (keys.isNotEmpty()) data.add(KeyboardShortcutGroup(getString(group.title), keys))
+        }
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
     }
 
     /** A controller's hat and left stick, as the pad's stick. */

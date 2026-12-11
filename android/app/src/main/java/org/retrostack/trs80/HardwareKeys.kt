@@ -1,6 +1,7 @@
 package org.retrostack.trs80
 
 import android.view.InputDevice
+import androidx.annotation.StringRes
 import android.view.KeyEvent
 import org.json.JSONObject
 import kotlin.math.abs
@@ -117,32 +118,73 @@ class HardwareKeyboard(private val press: (code: Int, down: Boolean) -> Unit) {
     }
 }
 
+/** Where a command sits in the More menu and the shortcut list, as the desktop's menus group them. */
+enum class MenuGroup(@StringRes val title: Int) {
+    FILE(R.string.menu_file),
+    MACHINE(R.string.machine),
+    VIEW(R.string.menu_view),
+    HELP(R.string.menu_help),
+}
+
 /**
- * What a key does beyond the machine's own keys, from the desktop's table: its function keys,
- * and the one Ctrl shortcut the main screen has. Kept to the desktop's keys so that no key means
- * one thing here and another there.
+ * Every command the More menu, a hardware keyboard and the shortcut list share: its name in the
+ * desktop's words, where it sits, and its key by the desktop's Windows and Linux binding, Ctrl
+ * standing for ⌘, or none. One table, so that no key means one thing here and another there, and
+ * none is listed that does nothing.
  */
-enum class Shortcut { QUARTER_SPEED, AUTHENTIC_SPEED, FOUR_TIMES, MAX_SPEED, RESET, QUICK_SAVE, QUICK_LOAD, PAUSE_RESUME }
+enum class Shortcut(
+    @StringRes val label: Int,
+    val group: MenuGroup,
+    val keyCode: Int = 0,
+    val ctrl: Boolean = false,
+    val shift: Boolean = false,
+) {
+    QUICK_SAVE(R.string.save_state, MenuGroup.FILE, KeyEvent.KEYCODE_F6),
+    QUICK_LOAD(R.string.load_state, MenuGroup.FILE, KeyEvent.KEYCODE_F7),
+    WRITE_DISKS(R.string.write_disks_back, MenuGroup.FILE, KeyEvent.KEYCODE_D, ctrl = true, shift = true),
+    SCREENSHOT(R.string.share_screenshot, MenuGroup.FILE, KeyEvent.KEYCODE_E, ctrl = true),
+    SETTINGS(R.string.settings_more, MenuGroup.FILE, KeyEvent.KEYCODE_COMMA, ctrl = true),
+    PAUSE_RESUME(R.string.pause, MenuGroup.MACHINE, KeyEvent.KEYCODE_P, ctrl = true),
+    RESET(R.string.reset, MenuGroup.MACHINE, KeyEvent.KEYCODE_F5),
+    POWER_CYCLE(R.string.power_cycle, MenuGroup.MACHINE),
+    QUARTER_SPEED(R.string.quarter_speed, MenuGroup.MACHINE, KeyEvent.KEYCODE_F1),
+    AUTHENTIC_SPEED(R.string.authentic_speed, MenuGroup.MACHINE, KeyEvent.KEYCODE_F2),
+    FOUR_TIMES(R.string.four_times, MenuGroup.MACHINE, KeyEvent.KEYCODE_F3),
+    MAX_SPEED(R.string.unthrottled, MenuGroup.MACHINE, KeyEvent.KEYCODE_F4),
+    KEYBOARD(R.string.drawn_keyboard, MenuGroup.VIEW),
+    PAD(R.string.game_pad, MenuGroup.VIEW),
+    MEDIA(R.string.media, MenuGroup.VIEW, KeyEvent.KEYCODE_1, ctrl = true),
+    STORAGE(R.string.storage, MenuGroup.VIEW, KeyEvent.KEYCODE_2, ctrl = true),
+    DEBUGGER(R.string.debugger, MenuGroup.VIEW, KeyEvent.KEYCODE_4, ctrl = true),
+    ASSEMBLER(R.string.assembler, MenuGroup.VIEW, KeyEvent.KEYCODE_F12),
+    SHORTCUTS(R.string.keyboard_reference, MenuGroup.HELP, KeyEvent.KEYCODE_SLASH, ctrl = true),
+    COPY_DIAGNOSTICS(R.string.copy_diagnostics, MenuGroup.HELP),
+    REPORT(R.string.report_a_problem, MenuGroup.HELP),
+    ABOUT(R.string.about_trs80, MenuGroup.HELP),
+}
 
 /**
  * The shortcut [keyCode] is with these modifiers, or null. Ctrl and Meta both stand for the
  * desktop's ⌘: a Chromebook's keyboard has the one, a Mac keyboard on a tablet the other.
  */
 fun shortcutOf(keyCode: Int, command: Boolean, shift: Boolean): Shortcut? =
-    if (command) {
-        if (keyCode == KeyEvent.KEYCODE_P && !shift) Shortcut.PAUSE_RESUME else null
-    } else {
-        when (keyCode) {
-            KeyEvent.KEYCODE_F1 -> Shortcut.QUARTER_SPEED
-            KeyEvent.KEYCODE_F2 -> Shortcut.AUTHENTIC_SPEED
-            KeyEvent.KEYCODE_F3 -> Shortcut.FOUR_TIMES
-            KeyEvent.KEYCODE_F4 -> Shortcut.MAX_SPEED
-            KeyEvent.KEYCODE_F5 -> Shortcut.RESET
-            KeyEvent.KEYCODE_F6 -> Shortcut.QUICK_SAVE
-            KeyEvent.KEYCODE_F7 -> Shortcut.QUICK_LOAD
-            else -> null
-        }
+    Shortcut.entries.firstOrNull {
+        it.keyCode != 0 && it.keyCode == keyCode && it.ctrl == command && it.shift == shift
     }
+
+/** A shortcut's key as the desktop's menus write it, "Ctrl+Shift+D" or "F6"; null for none. */
+fun keyText(s: Shortcut): String? {
+    if (s.keyCode == 0) return null
+    val key = when (s.keyCode) {
+        in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> "F${s.keyCode - KeyEvent.KEYCODE_F1 + 1}"
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> "${s.keyCode - KeyEvent.KEYCODE_0}"
+        in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> "${'A' + (s.keyCode - KeyEvent.KEYCODE_A)}"
+        KeyEvent.KEYCODE_COMMA -> ","
+        KeyEvent.KEYCODE_SLASH -> "/"
+        else -> return null
+    }
+    return listOfNotNull("Ctrl".takeIf { s.ctrl }, "Shift".takeIf { s.shift }, key).joinToString("+")
+}
 
 /** The assembler's shortcuts, by the desktop's keys. */
 enum class EditorKey { SAVE, COMPILE, LOAD, RUN }

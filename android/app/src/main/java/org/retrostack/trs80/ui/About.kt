@@ -134,30 +134,13 @@ fun AboutPage(machine: Machine) {
             SettingRow(
                 stringResource(R.string.copy_diagnostics),
                 info = "",
-                modifier = Modifier.clickable(role = Role.Button) {
-                    val text = diagnosticsText(app, machine.diagnostics())
-                    val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    said = if (board == null) {
-                        "there is no clipboard to copy to"
-                    } else {
-                        board.setPrimaryClip(ClipData.newPlainText("TRS-80 diagnostics", text))
-                        "copied ${text.lines().size} lines: the app, the engine and this machine"
-                    }
-                },
+                modifier = Modifier.clickable(role = Role.Button) { said = copyDiagnostics(context, machine) },
             )
             RowRule()
             SettingRow(
                 stringResource(R.string.report_a_problem),
                 info = "",
-                modifier = Modifier.clickable(role = Role.Button) {
-                    val report = about?.report.orEmpty()
-                    said = try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(report)))
-                        null
-                    } catch (e: ActivityNotFoundException) {
-                        "there is no browser to open $report in"
-                    }
-                },
+                modifier = Modifier.clickable(role = Role.Button) { said = reportProblem(context) },
             )
         }
         said?.let { Note(it) }
@@ -178,5 +161,25 @@ private fun Licences(onBack: () -> Unit) {
             )
             Text(text, style = Mono.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize))
         }
+    }
+}
+
+/** Copy Diagnostics: the app's lines and the engine's on the clipboard, and what to say of it. */
+fun copyDiagnostics(context: Context, machine: Machine): String {
+    val text = diagnosticsText(thisApp(), machine.diagnostics())
+    val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        ?: return "there is no clipboard to copy to"
+    board.setPrimaryClip(ClipData.newPlainText("TRS-80 diagnostics", text))
+    return "copied ${text.lines().size} lines: the app, the engine and this machine"
+}
+
+/** Report a Problem: the issues page in the browser, or why it could not be opened. */
+fun reportProblem(context: Context): String? {
+    val report = runCatching { Machine.about().report }.getOrDefault("")
+    return try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(report)))
+        null
+    } catch (e: ActivityNotFoundException) {
+        "there is no browser to open $report in"
     }
 }

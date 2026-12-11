@@ -178,4 +178,23 @@
     <string name="write_back">Write Back</string>
     <string name="speaker">Speaker</string>
     <string name="cassette">Cassette</string>
+    <string name="menu_file">File</string>
+    <string name="menu_view">View</string>
+    <string name="menu_help">Help</string>
+    <string name="save_state">Save State</string>
+    <string name="load_state">Load State</string>
+    <string name="write_disks_back">Write Disks Back</string>
+    <string name="share_screenshot">Share Screenshot…</string>
+    <string name="settings_more">Settings…</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="power_cycle">Power Cycle</string>
+    <string name="quarter_speed">Quarter Speed</string>
+    <string name="authentic_speed">Authentic Speed</string>
+    <string name="four_times">Four Times</string>
+    <string name="unthrottled">Unthrottled</string>
+    <string name="drawn_keyboard">Drawn Keyboard</string>
+    <string name="keyboard_reference">Keyboard Reference</string>
+    <string name="about_trs80">About TRS-80</string>
+    <string name="ticked">ticked</string>
 </resources>

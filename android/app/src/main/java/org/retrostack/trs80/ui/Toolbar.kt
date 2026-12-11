@@ -44,6 +44,7 @@ import kotlin.math.roundToInt
 import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import org.retrostack.trs80.R
+import org.retrostack.trs80.Shortcut
 
 /**
  * The bar of things that do something.
@@ -99,7 +100,8 @@ private const val ALWAYS = 4
 
 /** The width [plan] needs, in dp. */
 internal fun toolbarWidth(plan: ToolbarPlan): Float {
-    val buttons = ALWAYS + Tool.entries.size - plan.more.size + if (plan.more.isEmpty()) 0 else 1
+    // More is always on the bar.
+    val buttons = ALWAYS + 1 + Tool.entries.size - plan.more.size
     return EDGES + GAPS + buttons * BUTTON + if (plan.compactSpeed) SPEED_CHIP else SPEED_FULL
 }
 
@@ -166,6 +168,9 @@ fun Toolbar(
     onDebug: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    ticked: (Shortcut) -> Boolean = { false },
+    commandEnabled: (Shortcut) -> Boolean = { true },
+    onCommand: (Shortcut) -> Unit = {},
 ) {
     fun action(tool: Tool): () -> Unit = when (tool) {
         Tool.SHOT -> onScreenshot
@@ -220,37 +225,9 @@ fun Toolbar(
             Spacer(Modifier.weight(1f))
 
             listOf(Tool.KEYS, Tool.PAD, Tool.CODE, Tool.DEBUG).forEach { Shown(it) }
-            if (plan.more.isNotEmpty()) {
-                MoreMenu(plan.more.reversed(), ::action, ::enabled)
-            }
+            // Always there: every command is in it, those the bar has no room for included.
+            MoreMenu(paused, ticked, commandEnabled, onCommand)
             IconButton(Icon.GEAR, stringResource(R.string.settings), onSettings)
-        }
-    }
-}
-
-/** The actions that did not fit, behind one button, each still at a finger's size. */
-@Composable
-private fun MoreMenu(tools: List<Tool>, action: (Tool) -> () -> Unit, enabled: (Tool) -> Boolean) {
-    var open by remember { mutableStateOf(false) }
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant
-    Box {
-        IconButton(Icon.MORE, stringResource(R.string.more), { open = true })
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            tools.forEach { tool ->
-                DropdownMenuItem(
-                    text = { Text(tool.label) },
-                    leadingIcon = {
-                        Canvas(Modifier.size(22.dp)) {
-                            drawIcon(tool.icon, Rect(0f, 0f, size.width, size.height), ink)
-                        }
-                    },
-                    enabled = enabled(tool),
-                    onClick = {
-                        open = false
-                        action(tool)()
-                    },
-                )
-            }
         }
     }
 }

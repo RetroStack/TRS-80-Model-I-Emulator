@@ -18,14 +18,15 @@ class ToolbarPlanTest {
 
     @Test
     fun `a wide screen keeps everything on the bar`() {
-        val plan = toolbarPlan(1000f)
+        val plan = toolbarPlan(1040f)
         assertFalse(plan.compactSpeed)
         assertTrue(plan.more.isEmpty())
     }
 
     @Test
     fun `the speed gives way first, then the least used actions move to More`() {
-        val plan = toolbarPlan(780f)
+        // More is always on the bar now, so the slider gives way below about 1010 dp.
+        val plan = toolbarPlan(900f)
         assertTrue(plan.compactSpeed)
         assertTrue(plan.more.isEmpty())
 

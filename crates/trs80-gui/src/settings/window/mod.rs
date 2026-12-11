@@ -77,7 +77,8 @@ impl Tab {
     fn icon(self) -> crate::icons::Icon {
         use crate::icons::Icon;
         match self {
-            Tab::General => Icon::Gear,
+            // Sliders, how the emulator behaves: the gear is the Settings window itself.
+            Tab::General => Icon::Sliders,
             Tab::Display => Icon::Monitor,
             Tab::Input => Icon::Keyboard,
             Tab::Chat => Icon::Bubble,

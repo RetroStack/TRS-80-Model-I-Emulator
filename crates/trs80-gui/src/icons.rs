@@ -28,16 +28,6 @@ pub(crate) const STROKE: f32 = 1.5;
 /// [`Icon::Floppy`] a 3.5-inch disk, [`Icon::Chip`] a 14-pin IC and [`Icon::Serial`] the
 /// D-shell of an RS-232 plug.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-// The icons from `Sidebar` on are drawn ahead of the inspector and the Settings window, which put
-// them on the toolbar, the pane switcher and the tab strip. `expect` rather than `allow`, so the
-// build fails once all of them are used and this line is due to go.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the sidebar's, panes' and Settings tabs' icons arrive with them"
-    )
-)]
 pub(crate) enum Icon {
     Pause,
     Play,

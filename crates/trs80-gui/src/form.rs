@@ -17,17 +17,6 @@
 //! Ported from Arduino_Workbench's `theme/form.rs`, its translation of Lectern into this same
 //! egui.
 
-// Nothing draws with these yet: the inspector's panes and the Settings window are built on them
-// in the steps after this one. `expect` rather than `allow`, so the build fails once every piece
-// has a caller and this line is due to go.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the form kit's callers arrive with the inspector and Settings"
-    )
-)]
-
 use crate::icons::{self, Icon};
 use crate::theme::Palette;
 use crate::Focus;
@@ -279,15 +268,10 @@ pub(crate) fn info_button(ui: &mut Ui, about: &str, text: &str, focus: Focus) ->
         } else {
             p.secondary
         };
-        let painter = ui.painter();
-        let c = rect.center();
-        painter.circle_stroke(c, 6.5, Stroke::new(1.2_f32, ink));
-        // The "i" drawn, so no font has to carry a circled letter.
-        painter.circle_filled(pos2(c.x, c.y - 3.2), 1.0, ink);
-        painter.line_segment(
-            [pos2(c.x, c.y - 1.0), pos2(c.x, c.y + 3.8)],
-            Stroke::new(1.4_f32, ink),
-        );
+        // The "i" drawn, so no font has to carry a circled letter: the icon set's.
+        let bg = ui.visuals().panel_fill;
+        ui.painter()
+            .extend(icons::shapes(rect, ink, bg, Icon::Info));
     }
     let response = response.on_hover_text(text);
     egui::Popup::from_toggle_button_response(&response)
@@ -566,22 +550,6 @@ pub(crate) fn tile_named(
     response
 }
 
-/// One tile and its options, as Lectern's TileRow has them: the options sit beside the tile they
-/// change and nowhere else, so a setting is never a row away from what it sets. The tile's
-/// response and what `options` returned.
-pub(crate) fn tile_row<R>(
-    ui: &mut Ui,
-    tile: impl FnOnce(&mut Ui) -> Response,
-    options: impl FnOnce(&mut Ui) -> R,
-) -> (Response, R) {
-    ui.horizontal(|ui| {
-        let pressed = tile(ui);
-        let set = ui.vertical(options).inner;
-        (pressed, set)
-    })
-    .inner
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,13 +681,7 @@ mod tests {
                         if drawn.is_some() {
                             s.opened += 1;
                         }
-                        let (pressed, ()) = tile_row(
-                            ui,
-                            |ui| tile(ui, Icon::Speaker, "Speaker", s.speaker, Focus::Never),
-                            |ui| {
-                                ui.label("Volume");
-                            },
-                        );
+                        let pressed = tile(ui, Icon::Speaker, "Speaker", s.speaker, Focus::Never);
                         if pressed.clicked() {
                             s.speaker = !s.speaker;
                             s.presses += 1;
@@ -784,10 +746,9 @@ mod tests {
         h.get_by_label("Track 17");
     }
 
-    /// A tile is a button named by its caption, read out as pressed while it is on, with its
-    /// option beside it.
+    /// A tile is a button named by its caption, read out as pressed while it is on.
     #[test]
-    fn a_tile_reads_out_its_state_and_keeps_its_options_beside_it() {
+    fn a_tile_reads_out_its_state() {
         let mut h = pane();
         h.run();
         let pressed = |h: &Harness<'_, Pane>| {
@@ -798,10 +759,6 @@ mod tests {
         h.run();
         assert_eq!(h.state().presses, 1);
         assert!(pressed(&h));
-        let tile = h.get_by_label("Speaker").rect();
-        let option = h.get_by_label("Volume").rect();
-        assert!(option.left() >= tile.right(), "{option:?} beside {tile:?}");
-        assert!(option.top() < tile.bottom(), "{option:?} on the tile's row");
     }
 
     /// In the machine's window Tab lands on neither a fold nor a tile.

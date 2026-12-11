@@ -1068,10 +1068,8 @@ impl Agent {
             // The same PC the registers above were read with. Asking again took a
             // second mailbox turn, and the machine runs between the two — so the
             // annotation regularly named a different routine than the PC it sat under.
-            if let Some((base, name, off)) = self.symbols.nearest(pc) {
-                if off < 0x200 {
-                    out.push_str(&format!("\n  at {base:04X}+{off:X}  {name}"));
-                }
+            if let Some(context) = self.symbols.context(pc) {
+                out.push_str(&format!("\n  at {context}"));
             }
             out.push('\n');
         }

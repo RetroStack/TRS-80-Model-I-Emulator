@@ -302,7 +302,7 @@ fn character(b: u8) -> String {
 }
 
 /// Where an address is, in a few words.
-fn whereabouts(r: Region) -> &'static str {
+pub(crate) fn whereabouts(r: Region) -> &'static str {
     match r {
         Region::Rom => "in the ROM",
         Region::Ram => "in RAM",

@@ -108,9 +108,9 @@ pub enum Needle {
     /// That is what makes searching for `SCORE` find it on the screen and in a message table, and
     /// what finds the arrows at `5B`-`5F` that an ASCII search cannot. Comparing forwards through
     /// the same function the video code uses also means there is no reverse table to keep in step.
+    /// Matched without regard to case: a case-sensitive find would be a syntax of its own.
     Text {
         text: String,
-        ignore_case: bool,
     },
     /// A 16-bit value, little-endian — how an address is stored.
     Word(u16),
@@ -136,7 +136,6 @@ impl Needle {
             }
             return Some(Needle::Text {
                 text: text.to_owned(),
-                ignore_case: true,
             });
         }
         if let Some(rest) = s.strip_prefix('=') {
@@ -175,13 +174,9 @@ impl Needle {
                 let [lo, hi] = w.to_le_bytes();
                 peek(addr) == lo && peek(addr.wrapping_add(1)) == hi
             }
-            Needle::Text { text, ignore_case } => text.chars().enumerate().all(|(i, want)| {
-                let got = code_to_char(peek(addr.wrapping_add(i as u16)), TextEncoding::Ascii);
-                if *ignore_case {
-                    got.eq_ignore_ascii_case(&want)
-                } else {
-                    got == want
-                }
+            Needle::Text { text } => text.chars().enumerate().all(|(i, want)| {
+                code_to_char(peek(addr.wrapping_add(i as u16)), TextEncoding::Ascii)
+                    .eq_ignore_ascii_case(&want)
             }),
         }
     }

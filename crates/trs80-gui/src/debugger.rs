@@ -189,10 +189,8 @@ impl App {
                 // names, as the agent overlays its own after assembling.
                 let mut syms = trs80_agent::symbols::Overlay::default();
                 syms.set(self.editor.live_labels().iter().cloned());
-                if let Some((base, name, off)) = syms.nearest(view.pc) {
-                    if off < 0x200 {
-                        ui.small(format!("{base:04X}+{off:X}  {name}"));
-                    }
+                if let Some(context) = syms.context(view.pc) {
+                    ui.small(context);
                 }
 
                 ui.separator();

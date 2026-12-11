@@ -154,6 +154,13 @@ impl Overlay {
         }
     }
 
+    /// The nearest name to `addr`, as `7D00+10  START`, when it is close enough to be the routine
+    /// `addr` is in: within 200h. The agent's cpu readout and the window's debugger print it.
+    pub fn context(&self, addr: u16) -> Option<String> {
+        let (base, name, off) = self.nearest(addr)?;
+        (off < 0x200).then(|| format!("{base:04X}+{off:X}  {name}"))
+    }
+
     pub fn nearest(&self, addr: u16) -> Option<(u16, &str, u16)> {
         let user = match self.user.binary_search_by_key(&addr, |(a, _)| *a) {
             Ok(i) => Some(i),
@@ -182,6 +189,17 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The nearest name to an address, as the agent's cpu readout and the window's debugger
+    /// print it, and only within 200h of it: each wrote the line and the window.
+    #[test]
+    fn an_address_is_named_by_the_nearest_symbol_close_enough() {
+        let mut o = Overlay::default();
+        o.set([(0x7D00, "START".to_string())]);
+        assert_eq!(o.context(0x7D00).as_deref(), Some("7D00+0  START"));
+        assert_eq!(o.context(0x7D10).as_deref(), Some("7D00+10  START"));
+        assert_eq!(o.context(0x7F00), None, "too far past it to be inside it");
+    }
 
     #[test]
     fn the_table_is_sorted_so_binary_search_works() {

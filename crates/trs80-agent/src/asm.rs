@@ -172,17 +172,8 @@ impl LineMap {
             .map(|&(_, _, line)| line)
     }
 
-    /// Every line that can hold a breakpoint, with its address, for a gutter to mark.
-    pub fn emitting(&self) -> impl Iterator<Item = (u32, u16)> + '_ {
-        self.rows.iter().map(|r| (r.line, r.pc))
-    }
-
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.rows.len()
     }
 }
 
@@ -282,7 +273,7 @@ impl Here {
         let why = match self {
             Here::Running => return "running".to_owned(),
             Here::Line(line) => return format!("{head} (line {line})"),
-            Here::Outside(region) => whereabouts(region),
+            Here::Outside(region) => return format!("{head} — {}", whereabouts(region)),
             Here::NotLoaded => "compiled but not loaded, so there is no line to show — Load it",
             Here::Edited => "edited since it was built, so there is no line to show — Load it",
             Here::NoMap => {
@@ -296,15 +287,12 @@ impl Here {
 /// Where an address is, as the end of a sentence about where the processor is.
 ///
 /// Not [`Region::describe`]: that one is advice for somebody about to put bytes there.
-fn whereabouts(region: Region) -> &'static str {
+/// The part of memory, as the tip names it ([`crate::inspect`]), and that it is not in this
+/// source. The two were copies of one table.
+fn whereabouts(region: Region) -> String {
     match region {
-        Region::Rom => "in the ROM, not in this source",
-        Region::Ram => "in RAM, but not in this source",
-        Region::Video => "in video RAM, not in this source",
-        Region::Unmapped => "in unmapped memory, not in this source",
-        Region::EiLatch => "in the Expansion Interface latches, not in this source",
-        Region::Keyboard => "in the keyboard matrix, not in this source",
-        Region::AboveRam => "past the top of RAM, not in this source",
+        Region::Ram => "in RAM, but not in this source".to_owned(),
+        r => format!("{}, not in this source", crate::inspect::whereabouts(r)),
     }
 }
 
@@ -484,17 +472,6 @@ impl SourceBreaks {
 
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
-    }
-
-    /// The line the processor is about to execute, when this source is what is in the machine.
-    ///
-    /// Only when the map is live. With a stale one the line numbers no longer describe the buffer,
-    /// and a confident highlight on the wrong line is worse than none.
-    pub fn line_at(&self, pc: u16) -> Option<u32> {
-        match self.state() {
-            MapState::Live => self.map.line_at(pc),
-            _ => None,
-        }
     }
 
     /// Where the processor is, as far as this source can say. See [`Here`].
@@ -1764,28 +1741,40 @@ mod tests {
         assert!(!armed(&s, 0x7D02), "the next load takes it back");
     }
 
-    /// The current line is only claimed when the map describes what is in the machine.
+    /// The current line is only claimed when the map describes what is in the machine. Asked of
+    /// `here`, the one rule: `SourceBreaks::line_at` was a second.
     #[test]
     fn the_current_line_is_only_known_while_the_map_is_live() {
         let s = session(RamSize::K16);
         let mut marks = SourceBreaks::default();
-        assert_eq!(marks.line_at(0x7D02), None, "no map");
+        let at = |m: &SourceBreaks, pc| m.here(true, pc, 0x7FFF);
+        assert_eq!(at(&marks, 0x7D02), Here::NoMap, "no map");
 
         let b = built(LOOP, 0x7D00, K16);
         marks.built(&b.report);
-        assert_eq!(marks.line_at(0x7D02), None, "compiled, not loaded");
+        assert_eq!(at(&marks, 0x7D02), Here::NotLoaded, "compiled, not loaded");
 
         load(&s, &b, Start::Leave);
         marks.loaded(&s);
-        assert_eq!(marks.line_at(0x7D02), Some(4));
+        assert_eq!(at(&marks, 0x7D02), Here::Line(4));
         assert_eq!(
-            marks.line_at(0x7D04),
-            Some(5),
+            at(&marks, 0x7D04),
+            Here::Line(5),
             "inside the JR's second byte"
         );
 
         marks.edited();
-        assert_eq!(marks.line_at(0x7D02), None, "edited since");
+        assert_eq!(at(&marks, 0x7D02), Here::Edited, "edited since");
+        // Outside the source, the part of memory is named as the tip names it, and said not to
+        // be in this source: the two tables were copies.
+        assert_eq!(
+            Here::Outside(Region::Rom).note(0x0049, None),
+            "paused at 0049 — in the ROM, not in this source"
+        );
+        assert_eq!(
+            Here::Outside(Region::Ram).note(0x9000, None),
+            "paused at 9000 — in RAM, but not in this source"
+        );
     }
 
     /// Where the processor is follows the map: a line only while the map is live, the part of

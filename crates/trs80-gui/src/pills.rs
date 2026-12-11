@@ -5,7 +5,6 @@
 //! debugger window, so the two cannot come to draw them differently. The groups, the values and
 //! which of them changed are all decided in `trs80-core`; this file only lays them out.
 
-use eframe::egui;
 use std::time::{Duration, Instant};
 use trs80_asm::hl::Kind;
 use trs80_core::{Cell, Changes, Registers, FLASH_MS};

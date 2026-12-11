@@ -16,7 +16,6 @@
 use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer};
 use crate::{App, Pick, Request};
-use eframe::egui;
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
 

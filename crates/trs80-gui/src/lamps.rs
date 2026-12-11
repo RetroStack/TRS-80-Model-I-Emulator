@@ -51,7 +51,7 @@
 use crate::icons::Icon;
 use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
-use eframe::egui::{Color32, Visuals};
+use egui::{Color32, Visuals};
 use trs80_core::MachineConfig;
 use trs80_host::{CassetteView, DiskView, EndpointKind, PrinterView, SerialView};
 

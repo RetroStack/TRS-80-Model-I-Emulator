@@ -25,7 +25,7 @@
 //! wanted — an image of the entire 384x192 screen costs about as much as two text
 //! reads.
 
-use trs80_core::video::{Bitmap, CellRect, TextEncoding, Video, ROWS};
+use trs80_core::{Bitmap, CellRect, TextEncoding, Video, ROWS};
 
 /// Base64, written out rather than pulled in, since it is twenty lines and this
 /// crate has no other use for a dependency.
@@ -452,8 +452,8 @@ mod tests {
         assert_eq!(byte_char(0x80), None);
         assert_eq!(byte_char(0x1F), None);
     }
-    use trs80_core::video::COLS;
     use trs80_core::VideoConfig;
+    use trs80_core::COLS;
 
     #[test]
     fn base64_matches_the_standard() {

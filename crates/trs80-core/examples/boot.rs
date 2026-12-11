@@ -4,7 +4,7 @@
 //! cargo run --release -p trs80-core --example boot
 //! ```
 
-use trs80_core::keyboard::InputSource;
+use trs80_core::InputSource;
 use trs80_core::{
     CellRect, Machine, MachineConfig, Roms, Stop, StopSet, TextEncoding, TypingTiming,
 };

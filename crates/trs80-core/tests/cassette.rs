@@ -5,7 +5,7 @@
 //! exactly the sort of thing that is wrong by 4% and stays wrong for a week.
 
 use std::sync::Arc;
-use trs80_core::cassette::CasEvent;
+use trs80_core::CasEvent;
 mod common;
 use common::{booted, command, machine, screen, wait_for};
 use trs80_core::{Machine, MachineConfig, MachineEvent, PrinterConfig, TapeImage};

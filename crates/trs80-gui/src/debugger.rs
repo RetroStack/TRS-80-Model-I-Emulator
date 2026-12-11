@@ -5,7 +5,6 @@
 
 use crate::icons::Icon;
 use crate::App;
-use eframe::egui;
 use trs80_agent::browse::parse_hex_addr;
 use trs80_host::MachineView;
 

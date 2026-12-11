@@ -3,7 +3,7 @@
 //! These are the tests that prove the memory map, the video path and the keyboard
 //! timing all work together, because the ROM exercises every one of them.
 
-use trs80_core::keyboard::InputSource;
+use trs80_core::InputSource;
 mod common;
 use common::{booted, command, machine, screen, wait_for};
 use trs80_core::{

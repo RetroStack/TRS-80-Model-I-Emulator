@@ -3,7 +3,6 @@
 //! The chat tab and the store tab each held this: a switch for tests, a channel pair, and a
 //! thread that sends its result and asks for a frame. Only what travels differs.
 
-use eframe::egui;
 use std::sync::mpsc;
 
 /// Runs work off the frame and brings its results back to it.

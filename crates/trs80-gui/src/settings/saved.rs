@@ -126,7 +126,7 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trs80_core::roms::CharSet;
+    use trs80_core::CharSet;
 
     fn snapshot() -> Snapshot {
         Snapshot {

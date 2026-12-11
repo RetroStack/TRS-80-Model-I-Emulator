@@ -1057,7 +1057,7 @@ pub fn constants(built: &Built) -> &[(i64, String)] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trs80_core::config::RamSize;
+    use trs80_core::RamSize;
     use trs80_core::{MachineConfig, Roms};
     use trs80_host::Speed;
 

@@ -6,7 +6,7 @@
 //! this file, which is the only way to find out whether the timing is right.
 
 use std::sync::Arc;
-use trs80_core::keyboard::InputSource;
+use trs80_core::InputSource;
 mod common;
 use common::{machine, screen};
 use trs80_core::{

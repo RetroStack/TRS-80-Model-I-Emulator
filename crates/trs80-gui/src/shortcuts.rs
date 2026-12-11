@@ -13,7 +13,7 @@
 
 use crate::debugger::DebugAction;
 use crate::toolbar::Action;
-use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
+use egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
 
 /// What a shortcut does: a toolbar button's action, a debugger button's or the assembler's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

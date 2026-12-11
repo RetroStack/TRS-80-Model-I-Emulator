@@ -20,7 +20,7 @@
 //! debounces it, and a synthesised shift that arrived in the same scan as its letter
 //! would be seen as neither.
 
-use trs80_core::keyboard::Key;
+use trs80_core::Key;
 
 /// Which control is pressing a key.
 ///
@@ -761,7 +761,7 @@ mod tests {
     /// drawn keyboard's own UP, and the pad must still be holding it.
     #[test]
     fn the_pad_and_the_keyboard_do_not_release_each_other() {
-        use trs80_core::keyboard::{Key, Keyboard};
+        use trs80_core::{Key, Keyboard};
 
         let mut k = Keyboard::default();
         k.set(Source::Pad.input(), Key::Up, true);
@@ -785,7 +785,7 @@ mod tests {
     /// still believing it is holding something.
     #[test]
     fn releasing_everything_clears_both_planes() {
-        use trs80_core::keyboard::{Key, Keyboard};
+        use trs80_core::{Key, Keyboard};
 
         let mut k = Keyboard::default();
         k.set(Source::Keyboard.input(), Key::A, true);

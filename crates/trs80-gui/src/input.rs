@@ -6,7 +6,6 @@
 
 use crate::keymap::{self, KeyMode};
 use crate::{browser, shortcuts, speed_said, App};
-use eframe::egui;
 use trs80_core::{InputKind, InputSource, Key, TypingTiming};
 use trs80_host::{MachineView, Speed};
 

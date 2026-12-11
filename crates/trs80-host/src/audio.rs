@@ -33,7 +33,7 @@
 //! the behaviour you want when a run of two emulated minutes finishes in 30 ms.
 
 use crate::pacer::Speed;
-use trs80_core::cassette::CasEvent;
+use trs80_core::CasEvent;
 use trs80_core::{CPU_HZ, LEVEL_MV, REST_MV};
 
 /// Where generated PCM goes. Implemented outside this crate so no platform audio

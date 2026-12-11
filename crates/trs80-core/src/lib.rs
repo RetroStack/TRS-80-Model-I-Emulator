@@ -47,6 +47,9 @@ pub mod sha1;
 pub mod sha256;
 pub mod video;
 
+// Everything re-exported here is imported from the crate root, `trs80_core::Key`, and not
+// through its module, `trs80_core::keyboard::Key`: one path per item. What is not re-exported is
+// reached through its module.
 pub use bus::{region, Activity, DroppedEvents, MachineEvent, Region};
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{

@@ -11,7 +11,7 @@
 //! source would be testing the keyboard rather than the tokenizer.
 
 use trs80_basic::{detokenize_body, tokenize, Program, Tokens, TXTTAB, VARTAB};
-use trs80_core::keyboard::InputSource;
+use trs80_core::InputSource;
 use trs80_core::{
     CellRect, Machine, MachineConfig, Roms, Stop, StopSet, TextEncoding, TypingTiming,
 };

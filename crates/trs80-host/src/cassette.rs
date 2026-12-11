@@ -6,7 +6,7 @@
 //! summary read from.
 
 use std::path::{Path, PathBuf};
-use trs80_core::cassette::CasEvent;
+use trs80_core::CasEvent;
 use trs80_core::{Machine, TapeImage};
 use trs80_tape::{Geometry, Pulses, LEAD_IN};
 

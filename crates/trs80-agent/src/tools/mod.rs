@@ -27,8 +27,8 @@ use crate::root::Root;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use trs80_core::keyboard::InputSource;
-use trs80_core::video::ROWS;
+use trs80_core::InputSource;
+use trs80_core::ROWS;
 use trs80_core::{
     CellRect, CharGen, Cpu, Key, Machine, Roms, Stop, StopReason, StopSet, TextEncoding,
     TypingTiming, CYCLES_PER_FRAME,

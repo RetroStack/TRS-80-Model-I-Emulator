@@ -25,8 +25,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use trs80_core::config::{EiConfig, PrinterConfig, RamFill, RamSize, VideoConfig};
 use trs80_core::MachineConfig;
+use trs80_core::{EiConfig, PrinterConfig, RamFill, RamSize, VideoConfig};
 
 /// The name looked for in the working directory.
 pub const SETTINGS_FILE: &str = "trs80.toml";
@@ -495,7 +495,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trs80_core::config::Doubler;
+    use trs80_core::Doubler;
 
     /// A path that cannot be written as TOML is an error, not a panic.
     ///

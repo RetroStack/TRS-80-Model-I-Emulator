@@ -8,7 +8,6 @@
 
 use crate::icons::Icon;
 use crate::App;
-use eframe::egui;
 use trs80_agent::browse::{self, Needle};
 use trs80_host::MachineView;
 

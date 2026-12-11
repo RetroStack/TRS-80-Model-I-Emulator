@@ -31,11 +31,11 @@ mod text;
 mod theme;
 mod toolbar;
 
-use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
 use lamps::Drawn as _;
-use trs80_core::video::{Bitmap, SCREEN_H, SCREEN_W};
+use trs80_core::video::{SCREEN_H, SCREEN_W};
+use trs80_core::Bitmap;
 use trs80_core::{CellRect, CharGen, Dos, InputSource, Key, Roms, TypingTiming};
 
 use std::path::PathBuf;
@@ -3495,7 +3495,7 @@ mod tests {
         assert_eq!([r, g, b], screen::PHOSPHOR);
     }
     use crate::testkit::{self, said, Scratch};
-    use trs80_core::video::VRAM_LEN;
+    use trs80_core::VRAM_LEN;
 
     /// A screenshot carries the phosphor colour and the scanline dimming.
     ///

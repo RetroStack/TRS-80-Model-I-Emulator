@@ -15,7 +15,8 @@ mod paint;
 
 pub use paint::Image;
 
-use trs80_core::video::{cell_pixel, CharRom, CELL_H, CELL_W};
+use trs80_core::video::{cell_pixel, CELL_H, CELL_W};
+use trs80_core::CharRom;
 use trs80_core::{CharSet, VideoConfig};
 
 /// The side of the square the drawing is laid out on, in grid units.

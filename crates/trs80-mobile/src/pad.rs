@@ -21,7 +21,7 @@
 
 use crate::keys;
 use std::ops::RangeInclusive;
-use trs80_core::keyboard::Key;
+use trs80_core::Key;
 
 /// Which four keys the joystick posts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

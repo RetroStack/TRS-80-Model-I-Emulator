@@ -29,13 +29,15 @@ pub enum Request {
     Trs80Key(KeyReq),
     /// Read the screen as text, block graphics, or pixels.
     Trs80Screen(ScreenReq),
-    /// Read or write memory.
+    /// Read or write memory, or search it.
     Trs80Mem(MemReq),
-    /// CPU registers, cursor, BASIC pointers, configuration.
+    /// CPU registers, BASIC pointers, the screen and keyboard, the configuration, what was
+    /// played, the tape decks, the disk drives, the serial line and the machine's events.
     Trs80State(StateReq),
-    /// Breakpoints, stepping, tracing.
+    /// Breakpoints, stepping, tracing and memory watchpoints.
     Trs80Debug(DebugReq),
-    /// Programs, snapshots and checkpoints.
+    /// Checkpoints and snapshots, BASIC and assembly source, `/CMD` programs, tapes, disks
+    /// and the media library.
     Trs80File(FileReq),
 }
 
@@ -76,9 +78,6 @@ impl RegionSpec {
     /// which is the right behaviour once a region has been accepted but the wrong
     /// answer to give a caller who asked for something else — they get a screenful of
     /// text and no indication that the region they named was ignored.
-    /// `ToolError`, like the fifty-eight other refusals in this crate. It was the lone
-    /// `Result<_, String>`, and both call sites papered over that with `.map_err(bad)?`
-    /// — while `parse_reg` in this same file already returns a `ToolError`.
     pub fn validate(&self) -> Result<(), ToolError> {
         match self {
             RegionSpec::Named(n) if !Self::NAMES.contains(&n.to_ascii_lowercase().as_str()) => {
@@ -247,7 +246,8 @@ pub struct ScreenReq {
     /// Strip trailing blanks. On by default.
     #[serde(default = "yes")]
     pub trim: bool,
-    /// For `pixels`: `"png"` (default), `"ascii"` or `"braille"`.
+    /// `"png"`, `"ascii"` or `"braille"`, for `pixels` (PNG by default) and `blocks` (ASCII
+    /// by default).
     #[serde(default)]
     pub style: Option<PixelStyle>,
     /// Integer upscale for PNG output, 1-4. Defaults to 4 for `blocks` (the 128x48
@@ -268,6 +268,8 @@ pub(super) fn yes() -> bool {
 pub struct MemReq {
     /// Decimal, `0x3C00`, `&H3C00`, `3C00h` or `$3C00`.
     pub addr: String,
+    /// How many bytes to read: 16 by default, at most 4096. With `find`, how far to search; a
+    /// write takes its length from `data`.
     #[serde(default)]
     pub len: Option<u16>,
     /// Hex bytes to write. Present means write, absent means read.
@@ -305,8 +307,11 @@ pub struct DebugReq {
     pub addr: Option<String>,
     #[serde(default)]
     pub end: Option<String>,
+    /// For `step`, how many instructions: 1 by default, at most 10,000. For `trace`, how many
+    /// to keep, at most 100,000; 0 or none prints what was kept and stops tracing.
     #[serde(default)]
     pub count: Option<u32>,
+    /// For `watch` and `unwatch`: writes (the default) or, with `false`, reads.
     #[serde(default)]
     pub write: Option<bool>,
 }
@@ -319,7 +324,8 @@ pub struct FileReq {
     pub op: String,
     /// `"checkpoint"` (default) or `"snapshot"` for machine state; `"bas"` for a BASIC
     /// program, tokenised and written straight into memory; `"asm"` for Z80 source,
-    /// assembled into memory at its `ORG`; `"cas"`, `"wav"` or `"cpt"` for a tape, with
+    /// assembled into memory at its `ORG`; `"cmd"` for a `/CMD` program, loaded at its own
+    /// addresses or written from memory; `"cas"`, `"wav"` or `"cpt"` for a tape, with
     /// `"tape"` accepted as a synonym that picks the container from the path; `"disk"`
     /// for a floppy image, whose container is always read from its contents; `"media"` for
     /// the media library, listed with `list` and loaded by label with `load`.
@@ -339,8 +345,8 @@ pub struct FileReq {
     /// floppy drives do.
     #[serde(default)]
     pub deck: Option<usize>,
-    /// For `save asm`: how many bytes to disassemble. For `save cmd` with a start: how many
-    /// to write.
+    /// For `save asm`: how many bytes to disassemble, 64 by default and at most 8192. For
+    /// `save cmd` with a start: how many to write, which must end inside the address space.
     #[serde(default)]
     pub len: Option<u16>,
     /// Which floppy drive, 0 to 3. Deliberately not `deck`: a tape deck and a disk

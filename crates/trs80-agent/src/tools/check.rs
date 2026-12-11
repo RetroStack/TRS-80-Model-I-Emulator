@@ -102,10 +102,7 @@ pub(super) fn check_container(kind: &str, path: &std::path::Path) -> Result<(), 
     Ok(())
 }
 
-/// A machine has two cassette decks, so `deck` is 0 or 1.
-///
-/// This used to be `.min(1)`, which quietly turned every out-of-range deck into deck 1
-/// — so `{"deck": 2}` ejected a tape the caller had not named.
+/// The cable carries four drives, so `drive` is 0 to 3.
 pub(super) fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
     match drive.unwrap_or(0) {
         d if d < 4 => Ok(d),
@@ -115,11 +112,6 @@ pub(super) fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
     }
 }
 
-/// The path a file request names, or a message saying which request wanted one.
-///
-/// Six arms of the file dispatcher opened with the same four lines and the same
-/// `"{what} needs a path"` wording; this is those, once, beside the other request-field
-/// validators.
 /// A load's source: `source` when given, else the file at `path`, and a load given neither says
 /// so. `load bas` and `load asm` each wrote the match.
 pub(super) fn source_or_path(r: &FileReq, what: &str) -> Result<String, ToolError> {
@@ -135,12 +127,21 @@ pub(super) fn entry_note(entry: Option<u16>) -> String {
     entry.map(|e| format!(" entry={e:04X}")).unwrap_or_default()
 }
 
+/// The path a file request names, or a message saying which request wanted one.
+///
+/// Six arms of the file dispatcher opened with the same four lines and the same
+/// `"{what} needs a path"` wording; this is those, once, beside the other request-field
+/// validators.
 pub(super) fn need_path(r: &FileReq, what: &str) -> Result<std::path::PathBuf, ToolError> {
     r.path
         .clone()
         .ok_or_else(|| bad(format!("{what} needs a path")))
 }
 
+/// A machine has two cassette decks, so `deck` is 0 or 1.
+///
+/// This used to be `.min(1)`, which quietly turned every out-of-range deck into deck 1
+/// — so `{"deck": 2}` ejected a tape the caller had not named.
 pub(super) fn check_deck(deck: Option<usize>) -> Result<usize, ToolError> {
     match deck.unwrap_or(0) {
         d @ (0 | 1) => Ok(d),

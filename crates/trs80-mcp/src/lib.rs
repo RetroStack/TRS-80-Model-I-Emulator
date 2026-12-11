@@ -115,7 +115,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "trs80_state",
-            "description": "CPU registers (with the ROM routine the PC is inside), BASIC pointers, screen, keyboard, config, cassette decks, and what the machine has been playing (audio: it has no sound chip, games toggle the cassette port).",
+            "description": "CPU registers (with the ROM routine the PC is inside), BASIC pointers, screen, keyboard, config, cassette decks, disks, serial, events, and what the machine has been playing (audio: it has no sound chip, games toggle the cassette port).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -141,7 +141,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "trs80_file",
-            "description": "Checkpoint/restore state (a millisecond, against seconds to reboot), snapshots, BASIC programs (injected, not typed), assembly source, cassettes, and floppy disks.",
+            "description": "Checkpoint/restore state (a millisecond, against seconds to reboot), snapshots, BASIC programs (injected, not typed), assembly source, /CMD, cassettes, floppy disks and the media library.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

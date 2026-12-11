@@ -23,6 +23,9 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
 import org.retrostack.trs80.R
 
+/** A dot's width over its height: the core's `PIXEL_ASPECT`, held to it by a contract test. */
+private const val PIXEL_ASPECT = 0.52f
+
 /**
  * The tube.
  *
@@ -47,8 +50,6 @@ import org.retrostack.trs80.R
  * writes into it. Building an `ImageBitmap` per frame is 590 KB of allocation sixty times
  * a second; on a phone that is a battery cost before it is a stutter.
  */
-private const val PIXEL_ASPECT = 0.52f
-
 @Composable
 fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
     val bitmap = remember {

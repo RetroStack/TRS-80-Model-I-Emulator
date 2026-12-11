@@ -5,15 +5,11 @@
 //! any of them. There is deliberately no second run loop for headless operation —
 //! that is how the two would drift apart.
 
-use crate::cassette::TapeHost;
-use crate::disk::DiskHost;
-use crate::pacer::{Pacer, Speed};
-use crate::serial::SerialHost;
+use crate::pacer::Speed;
 use crate::view::{build_view, cassette_view, disk_view};
 use crate::{Around, Ctx, Envelope, Job, MachineView, Pace, RunRequest};
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use trs80_core::{Machine, RunOutcome, StopReason, StopSet};
 
@@ -69,27 +65,7 @@ pub(crate) fn run(
     view: Arc<ArcSwap<MachineView>>,
     setup: Option<Job>,
 ) {
-    let cycles = machine.cycles();
-    let mut ctx = Ctx {
-        machine,
-        pacer: Pacer::new(speed, cycles),
-        checkpoints: BTreeMap::new(),
-        events: Vec::new(),
-        tape: TapeHost::default(),
-        disk: DiskHost::default(),
-        serial: SerialHost::default(),
-        printer: crate::printer::PrinterHost::default(),
-        events_dropped: 0,
-        audio: None,
-        resume_speed: if speed == Speed::Paused {
-            Speed::AUTHENTIC
-        } else {
-            speed
-        },
-        overriding: None,
-        last_stop: None,
-        once: Vec::new(),
-    };
+    let mut ctx = Ctx::new(machine, speed);
     // Before the first slice, not merely before the first message: anything that has
     // to be true at power-on cannot be posted through the mailbox.
     if let Some(job) = setup {

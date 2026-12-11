@@ -229,8 +229,9 @@ pub(crate) struct App {
     pub(crate) messages: messages::Messages,
     /// Whether the window has been checked against its monitor, which is done once.
     fitted: bool,
-    pub(crate) disasm_at: u16,
-    pub(crate) mem_at: u16,
+    /// What the debugger window keeps between frames: where its listing and its memory dump are, the
+    /// addresses typed for them, the breakpoint being typed, and whether it follows the program counter.
+    pub(crate) debugger: debugger::Debugger,
     /// Where a recording is written, edited in the cassette panel: typed, or chosen with
     /// its Save as… dialog.
     record_to: String,
@@ -285,22 +286,6 @@ pub(crate) struct App {
     /// asks before discarding them. One flag rather than a modal: the panel is already
     /// on screen, and a modal over a live emulator is worse than a second button.
     pub(crate) confirm_restart: bool,
-    /// What is actually in the debugger's two address fields.
-    ///
-    /// Held here rather than rebuilt from the parsed value each frame. Rebuilding meant
-    /// the text was overwritten under the caret on every repaint: selecting all and
-    /// retyping was impossible, clearing the field refilled it immediately, and a
-    /// half-typed or invalid entry silently reverted with nothing said.
-    pub(crate) disasm_text: String,
-    pub(crate) mem_text: String,
-    /// The debugger's breakpoint address, as typed.
-    pub(crate) break_text: String,
-    /// Whether the debugger's listing moves to where the machine stops.
-    pub(crate) follow_pc: bool,
-    /// Where the machine last stopped, as the listing last followed it: a new stop is a PC
-    /// different from this, and only a new stop moves the listing, so an address typed
-    /// while stopped is not taken back on the next frame.
-    pub(crate) followed: Option<u16>,
     /// The media search path this window was started with — `--media-dir`, then the
     /// environment, then `./media`.
     ///
@@ -468,13 +453,7 @@ impl App {
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
             // select-all and Backspace put the old address back under the caret.
-            disasm_text: "0000".into(),
-            mem_text: "3C00".into(),
-            break_text: String::new(),
-            follow_pc: true,
-            followed: None,
-            disasm_at: 0,
-            mem_at: 0x3C00,
+            debugger: debugger::Debugger::default(),
             media,
             media_dir,
             media_filter: String::new(),

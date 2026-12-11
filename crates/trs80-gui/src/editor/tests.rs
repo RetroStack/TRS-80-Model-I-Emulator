@@ -1165,12 +1165,12 @@ fn the_debugger_lists_the_editors_labels() {
     app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
     assert_eq!(app.editor.breaks.state(), trs80_agent::asm::MapState::Live);
     app.show_debugger = true;
-    app.disasm_at = 0x7D00;
-    app.disasm_text = "7D00".into();
+    app.debugger.disasm_at = 0x7D00;
+    app.debugger.disasm_text = "7D00".into();
     // Kept where it was put. The published view can still carry the PC from before the
     // compile, a slice behind, and Follow PC then moved the listing to it, away from the
     // label: the test failed now and then under load.
-    app.follow_pc = false;
+    app.debugger.follow_pc = false;
     let view = (**app.session.view()).clone();
     let mut harness = egui_kittest::Harness::new_state(
         move |ctx, app: &mut crate::App| app.debugger_window(ctx, &view),

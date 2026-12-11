@@ -8,6 +8,43 @@ use crate::App;
 use trs80_agent::browse::parse_hex_addr;
 use trs80_host::MachineView;
 
+/// What the debugger window keeps between frames: where its listing and its memory dump are, the
+/// addresses typed for them, the breakpoint being typed, and whether it follows the program counter.
+pub(crate) struct Debugger {
+    pub(crate) disasm_at: u16,
+    pub(crate) mem_at: u16,
+    /// What is actually in the debugger's two address fields.
+    ///
+    /// Held here rather than rebuilt from the parsed value each frame. Rebuilding meant
+    /// the text was overwritten under the caret on every repaint: selecting all and
+    /// retyping was impossible, clearing the field refilled it immediately, and a
+    /// half-typed or invalid entry silently reverted with nothing said.
+    pub(crate) disasm_text: String,
+    pub(crate) mem_text: String,
+    /// The debugger's breakpoint address, as typed.
+    pub(crate) break_text: String,
+    /// Whether the debugger's listing moves to where the machine stops.
+    pub(crate) follow_pc: bool,
+    /// Where the machine last stopped, as the listing last followed it: a new stop is a PC
+    /// different from this, and only a new stop moves the listing, so an address typed
+    /// while stopped is not taken back on the next frame.
+    pub(crate) followed: Option<u16>,
+}
+
+impl Default for Debugger {
+    fn default() -> Self {
+        Debugger {
+            disasm_at: 0,
+            mem_at: 0x3C00,
+            disasm_text: "0000".into(),
+            mem_text: "3C00".into(),
+            break_text: String::new(),
+            follow_pc: true,
+            followed: None,
+        }
+    }
+}
+
 /// How many bytes of code the listing shows from where it starts.
 const LISTED: u16 = 48;
 
@@ -160,11 +197,11 @@ impl App {
                         // from inside it.
                         match pressed {
                             Some(DebugAction::AtPc) => {
-                                self.disasm_at = view.pc;
+                                self.debugger.disasm_at = view.pc;
                                 // The field is the user's text now, so a button that moves
                                 // the address has to write it — otherwise the box goes on
                                 // showing where the view used to be.
-                                self.disasm_text = format!("{:04X}", view.pc);
+                                self.debugger.disasm_text = format!("{:04X}", view.pc);
                             }
                             Some(action) => action.act(&self.session),
                             None => {}
@@ -197,22 +234,22 @@ impl App {
                 // stop, so an address typed while stopped stays put; and only while stopped,
                 // since a running machine's PC moves every frame. Step and Over used to leave
                 // the listing where it was, so stepping walked off the bottom of it.
-                if self.follow_pc && view.paused && self.followed != Some(view.pc) {
-                    self.followed = Some(view.pc);
-                    if view.pc.wrapping_sub(self.disasm_at) >= LISTED {
-                        self.disasm_at = view.pc;
-                        self.disasm_text = format!("{:04X}", view.pc);
+                if self.debugger.follow_pc && view.paused && self.debugger.followed != Some(view.pc) {
+                    self.debugger.followed = Some(view.pc);
+                    if view.pc.wrapping_sub(self.debugger.disasm_at) >= LISTED {
+                        self.debugger.disasm_at = view.pc;
+                        self.debugger.disasm_text = format!("{:04X}", view.pc);
                     }
                 }
                 ui.horizontal(|ui| {
                     ui.label("Disassemble at");
-                    crate::addr::addr_field(ui, &mut self.disasm_text, &mut self.disasm_at, 80.0);
-                    ui.checkbox(&mut self.follow_pc, "Follow PC").on_hover_text(
+                    crate::addr::addr_field(ui, &mut self.debugger.disasm_text, &mut self.debugger.disasm_at, 80.0);
+                    ui.checkbox(&mut self.debugger.follow_pc, "Follow PC").on_hover_text(
                         "when the machine stops somewhere the listing does not show, move the \
                          listing there",
                     );
                 });
-                let at = self.disasm_at;
+                let at = self.debugger.disasm_at;
                 let listed = syms.clone();
                 let (listing, next) = self.session.with(move |c| {
                     let read = |a| c.machine.peek(a);
@@ -251,8 +288,8 @@ impl App {
                         to = Some(next);
                     }
                     if let Some(to) = to {
-                        self.disasm_at = to;
-                        self.disasm_text = format!("{to:04X}");
+                        self.debugger.disasm_at = to;
+                        self.debugger.disasm_text = format!("{to:04X}");
                     }
                 });
 
@@ -264,13 +301,13 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Breakpoint at");
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.break_text)
+                        egui::TextEdit::singleline(&mut self.debugger.break_text)
                             .desired_width(80.0)
                             .font(egui::TextStyle::Monospace)
                             .hint_text("0049"),
                     );
-                    crate::addr::unread_mark(ui, &self.break_text);
-                    let ready = parse_hex_addr(&self.break_text).is_some();
+                    crate::addr::unread_mark(ui, &self.debugger.break_text);
+                    let ready = parse_hex_addr(&self.debugger.break_text).is_some();
                     add = ui
                         .add_enabled(ready, egui::Button::new("Add").small())
                         .on_hover_text("stop the machine when it is about to run this address")
@@ -308,9 +345,9 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Memory at");
-                    crate::addr::addr_field(ui, &mut self.mem_text, &mut self.mem_at, 80.0);
+                    crate::addr::addr_field(ui, &mut self.debugger.mem_text, &mut self.debugger.mem_at, 80.0);
                 });
-                let at = self.mem_at;
+                let at = self.debugger.mem_at;
                 let dump = self.session.with(move |c| {
                     trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128))
                 });
@@ -324,10 +361,10 @@ impl App {
 
     /// Arm a breakpoint at the address typed in the debugger.
     pub(crate) fn debugger_add_break(&mut self) {
-        let Some(at) = parse_hex_addr(&self.break_text) else {
+        let Some(at) = parse_hex_addr(&self.debugger.break_text) else {
             return self.fail(format!(
                 "breakpoint at {:?}: {}",
-                self.break_text.trim(),
+                self.debugger.break_text.trim(),
                 crate::addr::NOT_AN_ADDRESS
             ));
         };
@@ -417,19 +454,22 @@ mod tests {
         let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
         app.show_debugger = true;
         assert_eq!(
-            (app.disasm_text.as_str(), app.mem_text.as_str()),
+            (
+                app.debugger.disasm_text.as_str(),
+                app.debugger.mem_text.as_str()
+            ),
             ("0000", "3C00")
         );
-        app.disasm_text.clear();
-        app.mem_text.clear();
+        app.debugger.disasm_text.clear();
+        app.debugger.mem_text.clear();
         let view = (**app.session.view()).clone();
         let mut harness = Harness::new_state(
             move |ctx, app: &mut crate::App| app.debugger_window(ctx, &view),
             app,
         );
         harness.run();
-        assert_eq!(harness.state().disasm_text, "");
-        assert_eq!(harness.state().mem_text, "");
+        assert_eq!(harness.state().debugger.disasm_text, "");
+        assert_eq!(harness.state().debugger.mem_text, "");
         harness.state().session.shutdown();
     }
 
@@ -450,7 +490,7 @@ mod tests {
     #[test]
     fn breakpoints_are_armed_listed_and_removed_by_address() {
         let mut app = testkit::app(trs80_core::MachineConfig::ei_48k(), Speed::Paused);
-        app.break_text = "0049".into();
+        app.debugger.break_text = "0049".into();
         app.debugger_add_break();
         assert!(testkit::said(&app).contains("armed at 0049"));
         app.session.with(|c| c.machine.breakpoints.add(0x1234));
@@ -503,13 +543,17 @@ mod tests {
             harness.run();
             let said = testkit::text(&harness, testkit::any);
             assert!(said.contains(&format!(">  {want:04X}")), "{said}");
-            assert_eq!(harness.state().disasm_at, 0x0000, "still in sight");
+            assert_eq!(harness.state().debugger.disasm_at, 0x0000, "still in sight");
         }
         harness.state().session.step();
         published(harness.state(), |v| v.pc == 0x0674);
         harness.run();
         harness.run();
-        assert_eq!(harness.state().disasm_at, 0x0674, "the listing followed");
+        assert_eq!(
+            harness.state().debugger.disasm_at,
+            0x0674,
+            "the listing followed"
+        );
         let said = testkit::text(&harness, testkit::any);
         assert!(said.contains(">  0674"), "{said}");
         harness.state().session.shutdown();

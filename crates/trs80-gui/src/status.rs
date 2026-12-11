@@ -27,6 +27,23 @@ pub(crate) enum Severity {
 }
 
 impl Status {
+    /// The message as the window draws it, under a tab's controls or on the bar. A failure says
+    /// so in words as well as colour, for a reader who cannot tell them apart, and a warning is in
+    /// the warning colour.
+    pub(crate) fn shown(&self, visuals: &egui::Visuals) -> egui::RichText {
+        let shown = if self.failed() {
+            format!("Error: {}", self.text)
+        } else {
+            self.text.clone()
+        };
+        let text = egui::RichText::new(shown);
+        match self.level {
+            Severity::Fail => text.color(crate::theme::error(visuals)),
+            Severity::Warn => text.color(crate::theme::warn(visuals)),
+            Severity::Ok => text,
+        }
+    }
+
     /// Whether this one says something failed.
     pub(crate) fn failed(&self) -> bool {
         self.level == Severity::Fail
@@ -188,19 +205,7 @@ impl App {
             // on its length: an error naming four drives would otherwise push the
             // lamps off the edge of the window. The whole of it is in the
             // tooltip.
-            // A failure says so in words as well as colour, for a reader who cannot tell them
-            // apart.
-            let shown = if s.failed() {
-                format!("Error: {}", s.text)
-            } else {
-                s.text.clone()
-            };
-            let text = egui::RichText::new(&shown);
-            let text = match s.level {
-                Severity::Fail => text.color(crate::theme::error(ui.visuals())),
-                Severity::Warn => text.color(crate::theme::warn(ui.visuals())),
-                Severity::Ok => text,
-            };
+            let text = s.shown(ui.visuals());
             // Cut to the room the lamps leave, not the room left on the row: a label
             // truncates at whatever width it is offered, and offered the rest of the row it
             // took all of it and drew the lamps past the edge.
@@ -339,6 +344,14 @@ impl App {
         if let Some(tab) = open {
             self.tab = tab;
             self.show_setup = true;
+        }
+    }
+
+    /// The window sits over the status bar, so anything said down there while it is open is
+    /// behind it. Repeat it here.
+    pub(crate) fn status_line(&self, ui: &mut egui::Ui) {
+        if let Some(status) = &self.status {
+            ui.label(status.shown(ui.visuals()));
         }
     }
 }

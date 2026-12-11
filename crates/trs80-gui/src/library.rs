@@ -201,28 +201,6 @@ impl App {
         self.show_media = open;
     }
 
-    /// The window sits over the status bar, so anything said down there while it is open is
-    /// behind it. Repeat it here.
-    pub(crate) fn status_line(&self, ui: &mut egui::Ui) {
-        if let Some(status) = &self.status {
-            // In words as well as colour, as the status bar says it.
-            match status.level {
-                crate::Severity::Fail => {
-                    ui.colored_label(
-                        crate::theme::error(ui.visuals()),
-                        format!("Error: {}", status.text),
-                    );
-                }
-                crate::Severity::Warn => {
-                    ui.colored_label(crate::theme::warn(ui.visuals()), &status.text);
-                }
-                crate::Severity::Ok => {
-                    ui.label(&status.text);
-                }
-            }
-        }
-    }
-
     /// The folder, a filter, and every file with its own button.
     /// What is in the machine: each drive and deck holding something, with Eject, and Rewind for
     /// a tape. The window put media in and never showed what was there or took it out: Eject

@@ -30,11 +30,17 @@ class NativeContractTest {
         file.readText()
     }
 
+    /** A file of one of the workspace's crates, by its path under `crates/`. */
+    private fun crate(path: String) = File("../../crates/$path").readText()
+
+    /** One of the app's own sources, by its path under the package. */
+    private fun app(path: String) = File("src/main/java/org/retrostack/trs80/$path").readText()
+
     private val lib: String by lazy { File("../rust/src/lib.rs").readText() }
-    private val keys: String by lazy { File("../../crates/trs80-mobile/src/keys.rs").readText() }
+    private val keys: String by lazy { crate("trs80-mobile/src/keys.rs") }
 
     /** The numbers both bindings take from the mobile crate. */
-    private val abi: String by lazy { File("../../crates/trs80-mobile/src/abi.rs").readText() }
+    private val abi: String by lazy { crate("trs80-mobile/src/abi.rs") }
 
     /** `pub const NAME: i32 = 7;`, in the mobile crate's `abi.rs`. */
     /**
@@ -43,7 +49,7 @@ class NativeContractTest {
      */
     @Test
     fun `the quick slot is the one the library names`() {
-        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
+        val emu = crate("trs80-mobile/src/emu.rs")
         val m = Regex("""pub const QUICK_SLOT: &str = "([^"]+)";""").find(emu)
         assertTrue("QUICK_SLOT is not declared in emu.rs", m != null)
         assertEquals(m!!.groupValues[1], QUICK_SLOT)
@@ -130,7 +136,7 @@ class NativeContractTest {
      */
     @Test
     fun `every syntax kind has a number the palette can hold`() {
-        val syntax = File("../../crates/trs80-mobile/src/syntax.rs").readText()
+        val syntax = crate("trs80-mobile/src/syntax.rs")
         val m = Regex("""pub const KINDS: usize = (\d+);""").find(syntax)
         assertTrue("KINDS is not declared in syntax.rs", m != null)
         val kinds = m!!.groupValues[1].toInt()
@@ -170,7 +176,7 @@ class NativeContractTest {
      */
     @Test
     fun `the keyboard's colours are read by the names Rust writes`() {
-        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
+        val emu = crate("trs80-mobile/src/emu.rs")
         val from = emu.indexOf("\"palette\": {")
         assertTrue("the keyboard's palette has moved in emu.rs", from >= 0)
         val written = Regex(""""(\w+)": PALETTE\.""")
@@ -178,7 +184,7 @@ class NativeContractTest {
             .map { it.groupValues[1] }
             .toSet()
         val read = Regex("""colour\("(\w+)"\)""")
-            .findAll(File("src/main/java/org/retrostack/trs80/Machine.kt").readText())
+            .findAll(app("Machine.kt"))
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no colours were found to check", written.size >= 8)
@@ -216,7 +222,7 @@ class NativeContractTest {
     @Test
     fun `every declared method exists in the Rust bridge`() {
         val declared = Regex("""external fun (\w+)\(""")
-            .findAll(File("src/main/java/org/retrostack/trs80/Native.kt").readText())
+            .findAll(app("Native.kt"))
             .map { it.groupValues[1] }
             .toList()
 
@@ -231,7 +237,7 @@ class NativeContractTest {
 
     /** The part of `emu.rs` that answers for the RetroStore: its requests and its rows. */
     private val store: String by lazy {
-        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
+        val emu = crate("trs80-mobile/src/emu.rs")
         val from = emu.indexOf("// ---- the RetroStore")
         val to = emu.indexOf("// ---- the chat", from)
         assertTrue("the RetroStore section of emu.rs has moved", from >= 0 && to > from)
@@ -240,7 +246,7 @@ class NativeContractTest {
 
     /** The part of `emu.rs` that answers for the chat: its jobs, its state and its providers. */
     private val chat: String by lazy {
-        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
+        val emu = crate("trs80-mobile/src/emu.rs")
         val from = emu.indexOf("// ---- the chat")
         val to = emu.indexOf("/// Everything a panel needs", from)
         assertTrue("the chat section of emu.rs has moved", from >= 0 && to > from)
@@ -257,7 +263,7 @@ class NativeContractTest {
     fun `the chat's JSON is read by the keys Rust writes`() {
         val written = Regex(""""(\w+)":""").findAll(chat).map { it.groupValues[1] }.toSet()
         val read = Regex("""\b(?:opt\w+|get\w+|isNull)\("(\w+)"""")
-            .findAll(File("src/main/java/org/retrostack/trs80/Chat.kt").readText())
+            .findAll(app("Chat.kt"))
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no keys were found to check", read.size > 20)
@@ -272,7 +278,7 @@ class NativeContractTest {
      */
     @Test
     fun `the chat tab's rows and states are ones Rust reports`() {
-        val tab = File("src/main/java/org/retrostack/trs80/ui/ChatTab.kt").readText()
+        val tab = app("ui/ChatTab.kt")
         val drawn = Regex("""(?:"(\w+)" ->|== "(\w+)")""")
             .findAll(tab)
             .map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }
@@ -293,7 +299,7 @@ class NativeContractTest {
     fun `the store's JSON is read by the keys Rust writes`() {
         val written = Regex(""""(\w+)":""").findAll(store).map { it.groupValues[1] }.toSet()
         val read = Regex("""\b(?:opt\w+|get\w+|isNull|text)\("(\w+)"""")
-            .findAll(File("src/main/java/org/retrostack/trs80/Store.kt").readText())
+            .findAll(app("Store.kt"))
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no keys were found to check", read.size > 10)
@@ -309,12 +315,12 @@ class NativeContractTest {
      */
     @Test
     fun `the register pills and a tap's tip are read by the keys Rust writes`() {
-        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
-        val regs = File("../../crates/trs80-core/src/regs.rs").readText()
+        val emu = crate("trs80-mobile/src/emu.rs")
+        val regs = crate("trs80-core/src/regs.rs")
         val written = Regex(""""(\w+)":""").findAll(emu).map { it.groupValues[1] }.toSet() +
             Regex("""pub (\w+):""").findAll(regs).map { it.groupValues[1] }.toSet()
         val read = Regex("""\b(?:opt\w+|get\w+|isNull)\("(\w+)"""")
-            .findAll(File("src/main/java/org/retrostack/trs80/Registers.kt").readText())
+            .findAll(app("Registers.kt"))
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no keys were found to check", read.size >= 10)
@@ -326,7 +332,7 @@ class NativeContractTest {
     /** Every state the tab draws differently is one Rust can report. */
     @Test
     fun `the store tab's states are ones Rust reports`() {
-        val tab = File("src/main/java/org/retrostack/trs80/ui/StoreTab.kt").readText()
+        val tab = app("ui/StoreTab.kt")
         val drawn = Regex("""(?:"(\w+)" ->|== "(\w+)")""")
             .findAll(tab)
             .map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }
@@ -346,9 +352,9 @@ class NativeContractTest {
      */
     @Test
     fun `the frame buffer is the size Rust will write`() {
-        val frame = File("../../crates/trs80-mobile/src/frame.rs").readText()
+        val frame = crate("trs80-mobile/src/frame.rs")
         // The rows per dot are the host's, shared with the desktop window.
-        val screen = File("../../crates/trs80-host/src/screen.rs").readText()
+        val screen = crate("trs80-host/src/screen.rs")
         fun constant(name: String, source: String = frame): Int {
             val m = Regex("""const $name: usize = ([^;]+);""").find(source)
             assertTrue("$name is not declared", m != null)
@@ -373,7 +379,7 @@ class NativeContractTest {
      */
     @Test
     fun `the lamps are in the same order on both sides`() {
-        val lamps = File("../../crates/trs80-host/src/lamps.rs").readText()
+        val lamps = crate("trs80-host/src/lamps.rs")
         val body = Regex("""pub enum Which \{(.*?)\n\}""", RegexOption.DOT_MATCHES_ALL)
             .find(lamps)!!
             .groupValues[1]
@@ -428,7 +434,7 @@ class NativeContractTest {
             }
         }
         val read = Regex("""\b(?:opt\w+|get\w+|isNull|has)\("(\w+)"""")
-            .findAll(File("src/main/java/org/retrostack/trs80/Machine.kt").readText())
+            .findAll(app("Machine.kt"))
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no keys were found to check", read.size > 40)
@@ -441,9 +447,9 @@ class NativeContractTest {
      */
     @Test
     fun `the pad's fallbacks are the pad's defaults`() {
-        val defaults = File("../../crates/trs80-mobile/src/pad.rs").readText()
+        val defaults = crate("trs80-mobile/src/pad.rs")
             .substringAfter("impl Default for Pad")
-        val machine = File("src/main/java/org/retrostack/trs80/Machine.kt").readText()
+        val machine = app("Machine.kt")
         for ((rust, kotlin) in listOf("opacity" to "opacity", "scale" to "scale", "dead_zone" to "deadZone")) {
             val want = Regex("""\b$rust: (\d+),""").find(defaults)!!.groupValues[1]
             assertTrue("$kotlin falls back to other than $want", machine.contains("""optInt("$kotlin", $want)"""))
@@ -453,7 +459,7 @@ class NativeContractTest {
     /** Ollama's address on this machine is the chat crate's, sent with the providers. */
     @Test
     fun `ollama's default address comes from the bridge`() {
-        val tab = File("src/main/java/org/retrostack/trs80/ui/ChatTab.kt").readText()
+        val tab = app("ui/ChatTab.kt")
         assertTrue("the app keeps its own copy", !tab.contains("localhost:11434"))
         assertTrue("the providers do not carry it", chat.contains(""""address":"""))
     }
@@ -466,9 +472,9 @@ class NativeContractTest {
      */
     @Test
     fun `the pad's ranges and the shift code are Rust's`() {
-        val pad = File("../../crates/trs80-mobile/src/pad.rs").readText()
-        val sheet = File("src/main/java/org/retrostack/trs80/ui/Sheets.kt").readText()
-        val drawn = File("src/main/java/org/retrostack/trs80/ui/GamePad.kt").readText()
+        val pad = crate("trs80-mobile/src/pad.rs")
+        val sheet = app("ui/Sheets.kt")
+        val drawn = app("ui/GamePad.kt")
         for (name in listOf("OPACITY", "SCALE", "DEAD_ZONE")) {
             val m = Regex("""pub const $name: RangeInclusive<u8> = (\d+)..=(\d+);""").find(pad)
             assertTrue("pad.rs names no $name", m != null)
@@ -476,9 +482,9 @@ class NativeContractTest {
             assertTrue("the sheet's $name slider is not $lo..$hi", sheet.contains("$lo..$hi)"))
             assertTrue("the drawn pad clamps $name to other than $lo, $hi", drawn.contains("coerceIn($lo, $hi)"))
         }
-        val core = File("../../crates/trs80-core/src/keyboard.rs").readText()
+        val core = crate("trs80-core/src/keyboard.rs")
         val shift = Regex("""\bShift = (\d+),""").find(core)!!.groupValues[1]
-        val keyboard = File("src/main/java/org/retrostack/trs80/ui/Keyboard.kt").readText()
+        val keyboard = app("ui/Keyboard.kt")
         assertTrue("SHIFT_CODE is not $shift", keyboard.contains("const val SHIFT_CODE = $shift"))
     }
 
@@ -488,94 +494,13 @@ class NativeContractTest {
      */
     @Test
     fun `the pixel aspect and the sample rate are Rust's`() {
-        val video = File("../../crates/trs80-core/src/video.rs").readText()
+        val video = crate("trs80-core/src/video.rs")
         val aspect = Regex("""pub const PIXEL_ASPECT: f32 = ([0-9.]+);""").find(video)!!.groupValues[1]
-        val screen = File("src/main/java/org/retrostack/trs80/ui/Screen.kt").readText()
+        val screen = app("ui/Screen.kt")
         assertTrue("the screen's aspect is not $aspect", screen.contains("PIXEL_ASPECT = ${aspect}f"))
-        val audio = File("../../crates/trs80-mobile/src/audio.rs").readText()
+        val audio = crate("trs80-mobile/src/audio.rs")
         val rate = Regex("""pub const SAMPLE_RATE: u32 = ([0-9_]+);""").find(audio)!!.groupValues[1]
-        val app = File("src/main/java/org/retrostack/trs80/Audio.kt").readText()
+        val app = app("Audio.kt")
         assertTrue("the sound's rate is not $rate", app.contains("val rate = $rate"))
     }
-}
-
-/**
- * The parts of [Lamp] that need no device.
- */
-class LampTest {
-
-    /** Level in the low two bits, flashing in bit 2 — the two channels do not mix. */
-    @Test
-    fun `unpacking keeps presence and activity apart`() {
-        val packed = byteArrayOf(
-            (Lamp.Level.ATTENTION.ordinal or 0b100).toByte(), // floppy: dirty *and* busy
-            Lamp.Level.IDLE.ordinal.toByte(),
-            Lamp.Level.ABSENT.ordinal.toByte(),
-            Lamp.Level.ABSENT.ordinal.toByte(),
-            (Lamp.Level.IDLE.ordinal or 0b100).toByte(),      // the clock, mid-blink
-            Lamp.Level.ABSENT.ordinal.toByte(),
-            Lamp.Level.LIVE.ordinal.toByte(),
-        )
-        val row = Lamp.unpack(packed)
-
-        assertEquals(Lamp.Level.ATTENTION, row[Lamp.FLOPPY.ordinal].level)
-        assertTrue(
-            "a busy disk must still say it is unsaved",
-            row[Lamp.FLOPPY.ordinal].flashing,
-        )
-        assertEquals(Lamp.Level.IDLE, row[Lamp.CLOCK.ordinal].level)
-        assertTrue(row[Lamp.CLOCK.ordinal].flashing)
-        assertEquals(false, row[Lamp.SOUND.ordinal].flashing)
-        assertEquals(Lamp.Level.LIVE, row[Lamp.SOUND.ordinal].level)
-    }
-
-    /** Write is lit by the floppy lamp, which is read every frame, and by nothing else. */
-    @Test
-    fun `the disks are dirty when the floppy lamp says so`() {
-        fun row(floppy: Lamp.Level) = Lamp.unpack(
-            byteArrayOf(floppy.ordinal.toByte(), 1, 0, 0, 1, 0, 1),
-        )
-        assertTrue(Lamp.disksDirty(row(Lamp.Level.ATTENTION)))
-        assertEquals(false, Lamp.disksDirty(row(Lamp.Level.LIVE)))
-        assertEquals(false, Lamp.disksDirty(row(Lamp.Level.IDLE)))
-        assertEquals(false, Lamp.disksDirty(Lamp.unpack(null)))
-    }
-
-    /**
-     * A short or absent reply gives a full row rather than an exception.
-     *
-     * `nativeLamps` returns null when the machine has been closed, and the status bar is
-     * composed on the frame after that happens — during `onDestroy`, every time. Throwing
-     * there would turn every ordinary exit into a crash report.
-     */
-    @Test
-    fun `a missing reply still produces a full row`() {
-        assertEquals(Lamp.entries.size, Lamp.unpack(null).size)
-        assertEquals(Lamp.entries.size, Lamp.unpack(ByteArray(2)).size)
-        assertTrue(Lamp.unpack(null).none { it.flashing })
-    }
-
-    /** A lamp opens the part of the settings that configures it. */
-    @Test
-    fun `tapping a lamp lands somewhere that can change it`() {
-        assertEquals(Lamp.Section.STORAGE, Lamp.FLOPPY.section)
-        assertEquals(Lamp.Section.STORAGE, Lamp.CASSETTE.section)
-        assertEquals(Lamp.Section.STORAGE, Lamp.SOUND.section)
-        assertEquals(Lamp.Section.MACHINE, Lamp.RS232.section)
-        assertEquals(Lamp.Section.MACHINE, Lamp.LOWERCASE.section)
-    }
-
-    /**
-     * The speed slider runs between the host's two ends, which the desktop's slider uses too.
-     * Both apps and the window each wrote 0.1 and 20 out.
-     */
-    @Test
-    fun `the speed slider runs between the host's ends`() {
-        val pacer = File("../../crates/trs80-host/src/pacer.rs").readText()
-        fun end(name: String): Double =
-            Regex("""pub const $name: f64 = ([0-9.]+);""").find(pacer)!!.groupValues[1].toDouble()
-        assertEquals(end("SLIDER_LOW"), org.retrostack.trs80.ui.SLIDER_LOW, 0.0)
-        assertEquals(end("SLIDER_HIGH"), org.retrostack.trs80.ui.SLIDER_HIGH, 0.0)
-    }
-
 }

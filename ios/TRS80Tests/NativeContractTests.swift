@@ -19,8 +19,8 @@ import TRS80Core
 ///
 /// **Run them on the simulator, not on a device.** They open the Rust sources at the path
 /// `#filePath` records, which is the build machine's — reachable from the simulator, which
-/// shares that filesystem, and not from a phone. `LampTests` and `LibraryTests` below run
-/// anywhere; only the ones that read sources have this constraint, and a device run of them
+/// shares that filesystem, and not from a phone. `LampTests` and `LibraryTests`, in their own
+/// files, run anywhere; only the ones that read sources have this constraint, and a device run of them
 /// fails by not finding the file rather than by claiming the contract is broken.
 struct NativeContractTests {
 
@@ -322,13 +322,7 @@ struct NativeContractTests {
     @Test("The register pills and a tap's tip are read by the keys the library writes")
     func registerKeys() throws {
         let emu = try Self.shared("src/emu.rs")
-        let regs = try String(
-            contentsOf: Self.rustDirectory
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent("crates/trs80-core/src/regs.rs"),
-            encoding: .utf8
-        )
+        let regs = try Self.crate("trs80-core/src/regs.rs")
         let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: emu, group: 1))
             .union(try Regex(#"pub (\w+):"#).matchesAsStrings(in: regs, group: 1))
         let read = Set(
@@ -359,6 +353,12 @@ struct NativeContractTests {
             return ""
         }
         return String(emu[from.lowerBound..<to.lowerBound])
+    }
+
+    /// A file of one of the workspace's crates, by its path under `crates/`.
+    static func crate(_ path: String) throws -> String {
+        let url = sharedDirectory.deletingLastPathComponent().appendingPathComponent(path)
+        return try String(contentsOf: url, encoding: .utf8)
     }
 
     /// One of the app's own Swift files, beside the Rust directory.
@@ -394,7 +394,7 @@ struct NativeContractTests {
             "trs80-mobile/src/pad.rs", "trs80-agent/src/browse.rs",
         ]
         for path in typed {
-            let text = try String(contentsOf: crates.appendingPathComponent(path), encoding: .utf8)
+            let text = try Self.crate(path)
             for field in try Regex(#"(?m)^\s*pub (\w+):"#).matchesAsStrings(in: text, group: 1) {
                 written.insert(field)
                 let parts = field.split(separator: "_")
@@ -441,10 +441,7 @@ struct NativeContractTests {
             #expect(sheet.contains("\(lo)...\(hi))"), "the sheet's \(name) slider is not \(lo)...\(hi)")
             #expect(drawn.contains(", \(lo)), \(hi))"), "the drawn pad clamps \(name) to other than \(lo), \(hi)")
         }
-        let core = try String(
-            contentsOf: Self.sharedDirectory.deletingLastPathComponent()
-                .appendingPathComponent("trs80-core/src/keyboard.rs"),
-            encoding: .utf8)
+        let core = try Self.crate("trs80-core/src/keyboard.rs")
         let shift = try #require(try Regex(#"\bShift = (\d+),"#).matchesAsStrings(in: core, group: 1).first)
         #expect(try Self.app("KeyboardView.swift").contains("let shiftCode: Int32 = \(shift)"))
     }
@@ -453,8 +450,7 @@ struct NativeContractTests {
     /// differed would play every note at the wrong pitch, with nothing said.
     @Test("The pixel aspect and the sample rate are the library's")
     func aspectAndRate() throws {
-        let crates = Self.sharedDirectory.deletingLastPathComponent()
-        let video = try String(contentsOf: crates.appendingPathComponent("trs80-core/src/video.rs"), encoding: .utf8)
+        let video = try Self.crate("trs80-core/src/video.rs")
         let aspect = try #require(try Regex(#"pub const PIXEL_ASPECT: f32 = ([0-9.]+);"#).matchesAsStrings(in: video, group: 1).first)
         #expect(try Self.app("Native.swift").contains("static let pixelAspect: CGFloat = \(aspect)"))
         let audio = try Self.shared("src/audio.rs")
@@ -523,11 +519,7 @@ struct NativeContractTests {
     @Test("The lamps are in the same order on both sides")
     func lampOrder() throws {
         // Decided in `trs80-host`, for the desktop as well as the phones.
-        let lamps = try String(
-            contentsOf: Self.sharedDirectory.deletingLastPathComponent()
-                .appendingPathComponent("trs80-host/src/lamps.rs"),
-            encoding: .utf8
-        )
+        let lamps = try Self.crate("trs80-host/src/lamps.rs")
         guard let body = try Regex(#"pub enum Which \{([\s\S]*?)\n\}"#)
             .firstMatch(in: lamps)?[1].range.map({ String(lamps[$0]) })
         else {
@@ -539,289 +531,6 @@ struct NativeContractTests {
             .map { $0.lowercased() }
 
         #expect(order == Lamp.allCases.map { "\($0)".lowercased() })
-    }
-}
-
-/// The store's rows, read as the tab reads them.
-struct StoreRowsTests {
-
-    /// A JSON null is nil, not the word "null", and a title that has no reason has none.
-    @Test("The rows read nulls as nothing")
-    func nulls() {
-        let rows = StoreRows.of(
-            #"{"status":"ready","why":null,"retry":false,"titles":[{"id":"g","name":"Game","#
-                + #""version":"","author":"Someone","year":null,"description":"","size":10,"#
-                + #""picture":true,"state":"ready","why":null,"button":"Load and start","#
-                + #""switch":null}]}"#
-        )
-        #expect(rows.status == "ready")
-        #expect(rows.why == "")
-        let title = rows.titles.first
-        #expect(title?.year == nil)
-        #expect(title?.size == 10)
-        #expect(title?.why == nil)
-        #expect(title?.button == "Load and start")
-        #expect(title?.switchLabel == nil)
-    }
-
-    /// A store request is read as the chat's are, its body back to the bytes Rust wrote, and a GET
-    /// has none.
-    @Test("A store request is read as a chat request")
-    func request() throws {
-        let post = try #require(ChatJob.of(
-            #"{"ticket":3,"kind":"fetch","method":"POST","url":"https://retrostore.org/api/listApps","#
-                + #""headers":[["content-type","application/octet-stream"]],"body":"EOgH","timeout":30,"#
-                + #""follow":true,"cleartext":false,"max_bytes":67108864,"auth":null,"key":"none","provider":null}"#
-        ))
-        guard case .fetch(let fetch) = post else {
-            Issue.record("read as \(post)")
-            return
-        }
-        #expect(fetch.ticket == 3 && fetch.method == "POST" && fetch.key == "none")
-        #expect(fetch.body == Data([0x10, 0xE8, 0x07]))
-    }
-}
-
-/// The chat's jobs and state, read as the tab reads them.
-struct ChatModelTests {
-
-    /// A request keeps what Rust wrote: its headers in order, its body's bytes, whose key goes
-    /// in which header, and whether it may follow a redirect.
-    @Test("A request is decoded with its key's header and no key")
-    func fetch() throws {
-        let json = #"{"ticket":4,"kind":"fetch","method":"POST","url":"https://api.anthropic.com/v1/messages","#
-            + #""headers":[["content-type","application/json"],["anthropic-version","2023-06-01"]],"#
-            + #""body":"e30=","timeout":300,"max_bytes":4096,"follow":false,"cleartext":false,"#
-            + #""auth":{"header":"x-api-key","prefix":""},"key":"kept","provider":"anthropic"}"#
-        guard case .fetch(let f) = try #require(ChatJob.of(json)) else {
-            Issue.record("not a fetch")
-            return
-        }
-        #expect(f.ticket == 4)
-        #expect(f.headers.map(\.name) == ["content-type", "anthropic-version"])
-        #expect(f.body == Data("{}".utf8))
-        #expect(f.timeout == 300)
-        #expect(f.maxBytes == 4096)
-        #expect((f.authHeader, f.authPrefix, f.key, f.provider) == ("x-api-key", "", "kept", "anthropic"))
-        #expect(!f.follow && !f.cleartext)
-    }
-
-    /// A keyless request names no header, and an editor job is only its ticket.
-    @Test("A keyless request and an editor job")
-    func others() throws {
-        let get = #"{"ticket":5,"kind":"fetch","method":"GET","url":"http://localhost:11434/api/tags","#
-            + #""headers":[],"body":null,"timeout":20,"follow":true,"cleartext":true,"auth":null,"#
-            + #""key":"none","provider":null}"#
-        guard case .fetch(let f) = try #require(ChatJob.of(get)) else {
-            Issue.record("not a fetch")
-            return
-        }
-        #expect(f.body == nil && f.authHeader == nil && f.provider == nil)
-        #expect(f.follow && f.cleartext)
-        guard case .editor(let ticket) = try #require(ChatJob.of(#"{"ticket":6,"kind":"editor"}"#)) else {
-            Issue.record("not an editor job")
-            return
-        }
-        #expect(ticket == 6)
-        #expect(ChatJob.of("nonsense") == nil)
-    }
-
-    /// The tab's state, with a JSON null read as nothing, and a reply that is not JSON read as an
-    /// empty chat rather than a crash.
-    @Test("The state is read with nulls as nothing")
-    func state() {
-        let state = ChatState.of(
-            #"{"version":7,"busy":true,"undo":false,"rows":[{"kind":"you","text":"hello"}],"#
-                + #""skills":{"note":"8 skills","check":true,"download":null},"check":{"state":"failed","provider":"openai","why":"refused"},"#
-                + #""models":{"state":"listed","provider":"ollama","models":[{"id":"qwen3:4b","name":"qwen3:4b"}],"#
-                + #""best":null},"setup":{"provider":"ollama","model":"","address":"http://localhost:11434"}}"#
-        )
-        #expect(state.version == 7 && state.busy && !state.undo)
-        #expect(state.rows == [ChatState.Row(kind: "you", text: "hello")])
-        #expect(state.check == ChatState.Progress(state: "failed", provider: "openai", why: "refused"))
-        #expect(state.models.models.map(\.id) == ["qwen3:4b"])
-        #expect(state.models.best == nil)
-        #expect(state.skills == ChatState.Skills(note: "8 skills", check: true, download: nil))
-        #expect((state.provider, state.address) == ("ollama", "http://localhost:11434"))
-        #expect(ChatState.of("") == ChatState())
-    }
-}
-
-/// The parts of the app that need no machine.
-struct LampTests {
-
-    /// Level in the low two bits, flashing in bit 2 — the two channels do not mix.
-    @Test("Unpacking keeps presence and activity apart")
-    func unpacking() {
-        let packed: [UInt8] = [
-            UInt8(Lamp.Level.attention.rawValue) | 0b100,  // floppy: dirty *and* busy
-            UInt8(Lamp.Level.idle.rawValue),
-            UInt8(Lamp.Level.absent.rawValue),
-            UInt8(Lamp.Level.absent.rawValue),
-            UInt8(Lamp.Level.idle.rawValue) | 0b100,       // the clock, mid-blink
-            UInt8(Lamp.Level.absent.rawValue),
-            UInt8(Lamp.Level.live.rawValue),
-        ]
-        let row = Lamp.unpack(packed)
-
-        #expect(row[Lamp.floppy.rawValue].level == .attention)
-        #expect(row[Lamp.floppy.rawValue].flashing, "a busy disk must still say it is unsaved")
-        #expect(row[Lamp.clock.rawValue].level == .idle)
-        #expect(row[Lamp.clock.rawValue].flashing)
-        #expect(row[Lamp.sound.rawValue].level == .live)
-        #expect(!row[Lamp.sound.rawValue].flashing)
-    }
-
-    /// Write is lit by the floppy lamp, which is read every frame, and by nothing else.
-    @Test("The disks are dirty when the floppy lamp says so")
-    func disksDirty() {
-        func row(_ floppy: Lamp.Level) -> [Lamp.State] {
-            Lamp.unpack([UInt8(floppy.rawValue), 1, 0, 0, 1, 0, 1])
-        }
-        #expect(Lamp.disksDirty(row(.attention)))
-        #expect(!Lamp.disksDirty(row(.live)))
-        #expect(!Lamp.disksDirty(row(.idle)))
-        #expect(!Lamp.disksDirty(Lamp.unpack([])))
-    }
-
-    /// A short or empty reply still produces a full row.
-    ///
-    /// The emulator answers with nothing once it has been freed, and the status bar is laid
-    /// out one more time after that — on every ordinary exit. Throwing there would turn
-    /// every quit into a crash report.
-    @Test("A missing reply still produces a full row")
-    func missingReply() {
-        #expect(Lamp.unpack([]).count == Lamp.allCases.count)
-        #expect(Lamp.unpack([0, 0]).count == Lamp.allCases.count)
-        #expect(Lamp.unpack([]).allSatisfy { !$0.flashing })
-    }
-
-    /// A lamp opens the part of the settings that can change it.
-    @Test("Tapping a lamp lands somewhere that can change it")
-    func sections() {
-        #expect(Lamp.floppy.section == .storage)
-        #expect(Lamp.cassette.section == .storage)
-        #expect(Lamp.sound.section == .storage)
-        #expect(Lamp.rs232.section == .machine)
-        #expect(Lamp.lowercase.section == .machine)
-    }
-}
-
-/// What the library says about itself, asked of the real library.
-///
-/// These link against the Rust static library, so they check the ABI rather than a
-/// description of it — a wrong calling convention or a changed return type shows up here
-/// and nowhere else.
-struct LibraryTests {
-
-    /// The picture's size is agreed on to the byte.
-    ///
-    /// The app allocates one buffer at startup and reuses it for the life of the process,
-    /// so a disagreement is a refused frame and a black screen rather than a resize.
-    @Test("The frame buffer is the size the library will write")
-    func frameSize() {
-        #expect(Native.frameWidth == 64 * 6)
-        // Twice the machine's 192 dot rows: a scanline is half a dot tall.
-        #expect(Native.frameHeight == 16 * 12 * 2)
-        #expect(Native.frameBytes == Native.frameWidth * Native.frameHeight * 4)
-    }
-
-    @Test("There are seven lamps")
-    func lampCount() {
-        #expect(Native.lampCount == Lamp.allCases.count)
-    }
-
-    /// The speed slider runs between the host's two ends, which the desktop's slider uses too.
-    /// Both apps and the window each wrote 0.1 and 20 out.
-    @Test("The speed slider runs between the host's ends")
-    func speedSliderEnds() throws {
-        let pacer = try String(
-            contentsOf: NativeContractTests.sharedDirectory
-                .deletingLastPathComponent()
-                .appendingPathComponent("trs80-host/src/pacer.rs"),
-            encoding: .utf8
-        )
-        #expect(pacer.contains("pub const SLIDER_LOW: f64 = \(SpeedControl.low);"))
-        #expect(pacer.contains("pub const SLIDER_HIGH: f64 = \(SpeedControl.high);"))
-    }
-
-    /// The presets and the keyboard answer with no machine at all.
-    ///
-    /// Which is what lets the settings sheet list the machines without asking the running one.
-    @Test("The build describes itself without a machine")
-    func staticReadouts() {
-        let presets = Native.presets()
-        #expect(presets.count >= 4, "this build knows no machines")
-        #expect(presets.allSatisfy { !$0.describes.isEmpty })
-
-        let layout = Native.keyboard()
-        #expect(layout.rows.count == 5, "the Model I keyboard has five rows")
-        #expect(layout.width > 0, "every row is drawn to the widest row's scale")
-        let caps = layout.rows.flatMap { $0 }
-        let codes = caps.map(\.code)
-        // A cap's `id` is its place in the layout, not its matrix code, because the machine
-        // has two SHIFT keys wired to the same code — and a `ForEach` keyed by code would
-        // have two rows claiming one identity.
-        #expect(Set(caps.map(\.id)).count == caps.count, "two caps share an id")
-        let shift = codes.filter { $0 == 56 }
-        #expect(shift.count == 2, "the Model I has a SHIFT key at each end")
-        let others = codes.filter { $0 != 56 }
-        #expect(Set(others).count == others.count, "a key other than SHIFT appears on two caps")
-        // `@` is the one a hand-made layout always leaves out, and without it a BASIC
-        // program cannot be typed at all.
-        #expect(codes.contains(0), "the @ key is missing from the drawn keyboard")
-        // And `BREAK`, without which a runaway program cannot be stopped.
-        #expect(codes.contains(50), "the BREAK key is missing from the drawn keyboard")
-        // ENTER is the one light key, so it must come back as one, with a colour of its own.
-        #expect(caps.filter { $0.family == .enter }.map(\.label) == ["ENTER"])
-        #expect(layout.palette.enter != Color(argb: 0xFF00_0000), "ENTER's colour was not read")
-        #expect(layout.palette.enter != layout.palette.cap, "ENTER is drawn like every other key")
-
-        // The chat's providers, before any machine: the settings list them on first open.
-        let providers = Machine.chatProviders()
-        #expect(providers.map(\.id) == ["anthropic", "openai", "gemini", "meta", "openrouter", "ollama"])
-        #expect(providers.filter { !$0.keyed }.map(\.id) == ["ollama"], "only Ollama goes without a key")
-        #expect(providers.filter(\.openList).map(\.id) == ["openrouter", "ollama"])
-        #expect(providers.allSatisfy { $0.sends.contains("your source") })
-    }
-
-    /// A freed machine answers rather than crashing.
-    ///
-    /// A view's teardown and an object's `deinit` both run, in an order nobody chooses, and
-    /// a frame already in flight can reach the library after the free.
-    @Test("A null machine is answered, not dereferenced")
-    func nullHandle() {
-        var pixels = [UInt8](repeating: 0, count: Native.frameBytes)
-        let drew = pixels.withUnsafeMutableBufferPointer {
-            trs80_frame(nil, $0.baseAddress, $0.count)
-        }
-        #expect(!drew)
-
-        var audio = [Float](repeating: 0.75, count: 32)
-        #expect(trs80_audio_port(nil) == nil)
-        let got = audio.withUnsafeMutableBufferPointer {
-            trs80_audio_pull(nil, $0.baseAddress, $0.count)
-        }
-        #expect(got == 0)
-        // Silence, not whatever was in the buffer: a caller handed back a stale buffer
-        // would play the last thing the game produced, on a loop, at full volume — which
-        // is exactly when the app is being torn down.
-        #expect(audio.allSatisfy { $0 == 0 })
-
-        #expect(trs80_inspect(nil, "LD A,(HL)", 6) == nil)
-        #expect(trs80_chat_next(nil) == nil)
-        #expect(trs80_chat_version(nil) == 0)
-        #expect(!trs80_chat_ask(nil, "hello"))
-        #expect(trs80_text(nil, Native.Text.chat.rawValue, 0, 0) == nil)
-
-        // And the ones that return nothing simply return.
-        trs80_key(nil, 0, true, KeySource.keyboard.rawValue)
-        trs80_reset(nil, false)
-        trs80_chat_do(nil, Native.ChatDo.stop.rawValue)
-        trs80_chat_do(nil, Native.ChatDo.skillsDownload.rawValue)
-        trs80_chat_keep(nil, nil)
-        trs80_chat_done(nil, 1, 200, nil, 0, nil)
-        trs80_free(nil)
     }
 }
 

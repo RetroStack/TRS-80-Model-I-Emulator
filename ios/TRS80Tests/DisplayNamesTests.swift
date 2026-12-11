@@ -17,7 +17,7 @@ struct DisplayNamesTests {
     }
 
     @Test func theSwitchesGoByTheDesktopsNames() throws {
-        let sheets = try #require(OneNameTests.sources().first { $0.0 == "Sheets.swift" })
+        let sheets = try #require(OneNameTests.sources().first { $0.0 == "SettingsSheet.swift" })
         let text = sheets.1.joined(separator: "\n")
         #expect(text.contains("Text(\"Scanline gaps\")"))
         #expect(text.contains("Text(\"Green phosphor\")"))

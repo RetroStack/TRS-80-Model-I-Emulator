@@ -254,12 +254,14 @@ impl Emu {
     pub fn chat_done(&mut self, ticket: u64, answer: Result<(u16, Vec<u8>), String>) {
         self.with_chat(|chat| chat.done(ticket, answer));
         self.keep_skills();
+        self.pump_settings();
     }
 
     /// A request could not be sent, because the key it needed could not be had: said as that,
     /// not as no answer coming.
     pub fn chat_unsent(&mut self, ticket: u64, trouble: KeyTrouble) {
         self.with_chat(|chat| chat.not_sent(ticket, trouble));
+        self.pump_settings();
     }
 
     /// Answer the editor's job with the source as it is now. The new source comes back when the

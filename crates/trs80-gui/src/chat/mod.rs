@@ -485,7 +485,11 @@ impl ChatTab {
                 return "Press Save in Chat Settings to check the key and keep it.".to_string();
             }
         }
-        self.settings.hint()
+        let hint = self.settings.hint();
+        match self.settings.ready() {
+            true => format!("{hint} Enter sends; Shift+Enter starts a new line."),
+            false => hint,
+        }
     }
 }
 

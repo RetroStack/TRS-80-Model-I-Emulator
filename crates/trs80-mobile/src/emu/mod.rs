@@ -57,6 +57,7 @@ mod media;
 mod sound;
 pub(crate) use media::take_name;
 mod chat;
+mod chat_settings;
 mod debug;
 mod store;
 
@@ -179,8 +180,14 @@ pub struct Emu {
     ///
     /// Held here so that what is sent, what came back and what happens next are all decided in
     /// Rust, the same way the desktop window decides them. The app carries the requests, adding
-    /// the key itself: the key never crosses into this library.
+    /// a kept key itself: a kept key never crosses into this library.
     chat: Option<Chat>,
+    /// The chat's settings, on the desktop's controller: begun with the chat by
+    /// [`Emu::chat_begin`]. A key typed in their form is held there until it is kept.
+    chat_settings: Option<trs80_chat::form::Settings>,
+    /// The provider, model and address the app was last told to remember, so it is told again
+    /// only when they change.
+    remembered: Option<Setup>,
     /// Where the chat's downloaded skills are kept: a file the app chose, out of reach of the
     /// model's own file tool, since what is kept there becomes part of the model's instructions.
     skills_file: Option<PathBuf>,
@@ -307,6 +314,8 @@ impl Emu {
             flash: Default::default(),
             names: Names::default(),
             chat: None,
+            chat_settings: None,
+            remembered: None,
             skills_file: None,
             undo: None,
         };
@@ -392,6 +401,8 @@ impl Emu {
         // new machine. Its calls are made on a thread of its own, and one may be under way on the
         // old machine right now: the old machine is shut down only once that call is done.
         next.chat = self.chat.take();
+        next.chat_settings = self.chat_settings.take();
+        next.remembered = self.remembered.take();
         next.skills_file = self.skills_file.take();
         // The pad and the breakpoint marks are the person's, not the machine's, and the apps go on
         // drawing them: left behind, a button labelled Z posted SPACE and the dots went. Nothing is

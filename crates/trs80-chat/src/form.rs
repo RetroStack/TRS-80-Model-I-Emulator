@@ -471,30 +471,46 @@ impl Settings {
     }
 
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
+    /// How a question is sent is the front end's to add, once [`Settings::ready`].
     pub fn hint(&self) -> String {
+        if let Some(missing) = self.missing() {
+            return missing;
+        }
         let s = &self.setup;
-        if let Some(why) = self.unreadable.get(&s.provider) {
-            return format!("{}.", crate::KeyTrouble::Unreadable(why.clone()));
-        }
-        if let Some(why) = self.key_trouble.get(&s.provider) {
-            return format!("The keychain would not change the key: {why}.");
-        }
-        if s.provider.keyed() && self.kept(s.provider) == Some(false) {
-            return format!("Add a key for {} in Chat Settings.", s.provider.name());
-        }
-        if s.model.is_empty() {
-            return "Choose a model in Chat Settings.".to_string();
-        }
         // "Ollama (your own machine)" is only true of an address on it.
         let who = if s.provider == Provider::Ollama && !ollama_is_local(&s.address) {
             format!("Ollama at {}", ollama_host(&s.address))
         } else {
             s.provider.name().to_string()
         };
-        format!(
-            "Ask {who}, {}. Enter sends; Shift+Enter starts a new line.",
-            s.model
-        )
+        format!("Ask {who}, {}.", s.model)
+    }
+
+    /// Whether nothing is missing to ask a question: a key that can be read where one is
+    /// needed, and a model.
+    pub fn ready(&self) -> bool {
+        self.missing().is_none()
+    }
+
+    /// What has to be put right before a question can be asked, said as the hint says it.
+    fn missing(&self) -> Option<String> {
+        let s = &self.setup;
+        if let Some(why) = self.unreadable.get(&s.provider) {
+            return Some(format!("{}.", crate::KeyTrouble::Unreadable(why.clone())));
+        }
+        if let Some(why) = self.key_trouble.get(&s.provider) {
+            return Some(format!("The keychain would not change the key: {why}."));
+        }
+        if s.provider.keyed() && self.kept(s.provider) == Some(false) {
+            return Some(format!(
+                "Add a key for {} in Chat Settings.",
+                s.provider.name()
+            ));
+        }
+        if s.model.is_empty() {
+            return Some("Choose a model in Chat Settings.".to_string());
+        }
+        None
     }
 }
 
@@ -543,6 +559,7 @@ mod tests {
         s.key_looked_up(Provider::OpenAi, Ok(false), &mut c);
         assert!(s.form().is_some(), "opened by itself");
         assert!(s.hint().starts_with("Add a key for OpenAI"), "{}", s.hint());
+        assert!(!s.ready(), "nothing can be asked yet");
 
         s.save(&mut c);
         assert_eq!(said(&s), Some(("Paste a key first.".into(), true)));
@@ -586,6 +603,9 @@ mod tests {
         assert_eq!(s.kept(Provider::OpenAi), Some(true));
         assert!(s.take_applied());
         assert!(!s.take_applied(), "said once");
+        // Who is asked, and nothing about keys: how a question is sent is each front end's.
+        assert!(s.ready());
+        assert_eq!(s.hint(), "Ask OpenAI, gpt-6.");
     }
 
     /// The key kept is the one checked. The field could be edited while its check was out, and

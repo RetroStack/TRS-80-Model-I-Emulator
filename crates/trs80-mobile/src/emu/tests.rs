@@ -2311,3 +2311,141 @@ fn the_settings_check_a_key_and_list_the_models() {
     );
     e.shutdown();
 }
+
+/// The settings as the Chat page reads them.
+fn chat_settings(e: &Emu) -> serde_json::Value {
+    serde_json::from_str(&e.chat_settings()).unwrap()
+}
+
+/// The next thing the settings ask of the app.
+fn chat_want(e: &mut Emu) -> Option<serde_json::Value> {
+    e.chat_settings_want()
+        .map(|w| serde_json::from_str(&w).unwrap())
+}
+
+/// The phones' chat settings run on the desktop's controller. With no key kept, the form opens
+/// once the app says so. A key typed is checked, carried by its check and kept only once it
+/// passes, and only then is the choice used, for the app to remember. The key is never in a
+/// readout.
+#[test]
+fn the_chats_settings_run_on_the_shared_controller() {
+    let mut e = emu("chat-settings-form");
+    assert_eq!(e.chat_settings(), "{}", "nothing before the chat has begun");
+    assert!(e.chat_settings_do("open", "").is_err());
+    e.chat_begin("openai", "", "", "[]").unwrap();
+    assert_eq!(
+        chat_want(&mut e),
+        Some(serde_json::json!({ "want": "look_up", "provider": "openai" }))
+    );
+    assert!(chat_settings(&e)["form"].is_null(), "not until it is known");
+    e.chat_settings_answer("look_up", "openai", "none", "")
+        .unwrap();
+    let s = chat_settings(&e);
+    assert_eq!(s["form"]["provider"], "openai", "opened by itself");
+    assert_eq!(s["form"]["kept"], false);
+    assert_eq!(s["hint"], "Add a key for OpenAI in Chat Settings.");
+
+    e.chat_settings_do("key", " sk-good ").unwrap();
+    assert_eq!(chat_settings(&e)["form"]["typed"], true);
+    assert!(!e.chat_settings().contains("sk-good"), "never in a readout");
+    e.chat_settings_do("save", "").unwrap();
+    assert_eq!(chat_settings(&e)["form"]["saving"], "checking");
+    let job = next_job(&mut e);
+    assert_eq!(job["key"], "typed");
+    assert_eq!(e.chat_typed_key("openai").as_deref(), Some("sk-good"));
+    let list = br#"{"data":[{"id":"gpt-5","created":2}]}"#;
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, list.to_vec())));
+    assert_eq!(
+        chat_want(&mut e),
+        Some(serde_json::json!({ "want": "keep", "provider": "openai", "key": "sk-good" }))
+    );
+    assert_eq!(chat_settings(&e)["form"]["saving"], "keeping");
+    assert_eq!(chat_want(&mut e), None, "nothing in use has changed yet");
+
+    e.chat_settings_answer("keep", "openai", "done", "")
+        .unwrap();
+    let s = chat_settings(&e);
+    assert!(s["form"].is_null(), "closed once it is kept");
+    // Save fills in Ollama's address on the device when none was given, as the desktop does.
+    let ollama = trs80_chat::providers::OLLAMA_ADDRESS;
+    assert_eq!(
+        chat_want(&mut e),
+        Some(serde_json::json!({
+            "want": "remember", "provider": "openai", "model": "", "address": ollama,
+        }))
+    );
+    // With no model, the list is asked for, and the newest is chosen and remembered.
+    let job = next_job(&mut e);
+    assert_eq!(job["key"], "kept");
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, list.to_vec())));
+    assert_eq!(chat_want(&mut e).unwrap()["model"], "gpt-5");
+    assert_eq!(chat_want(&mut e), None, "said once");
+    assert_eq!(chat_settings(&e)["hint"], "Ask OpenAI, gpt-5.");
+}
+
+/// A keystore that will not answer is said in the form, as the desktop says it; an action or a
+/// want this build does not know is refused rather than ignored.
+#[test]
+fn the_chats_settings_say_what_the_keystore_refused() {
+    let mut e = emu("chat-settings-refused");
+    e.chat_begin("anthropic", "claude-test", "", "[]").unwrap();
+    assert_eq!(chat_want(&mut e).unwrap()["want"], "look_up");
+    e.chat_settings_do("open", "").unwrap();
+    e.chat_settings_answer("look_up", "anthropic", "failed", "the keystore is locked")
+        .unwrap();
+    let said = &chat_settings(&e)["form"]["said"];
+    assert_eq!(said["failed"], true);
+    assert!(
+        said["text"]
+            .as_str()
+            .unwrap()
+            .contains("the keystore is locked"),
+        "{said}"
+    );
+    assert!(e
+        .chat_settings_do("dance", "")
+        .unwrap_err()
+        .contains("dance"));
+    assert!(e
+        .chat_settings_answer("dance", "anthropic", "done", "")
+        .is_err());
+    assert!(e.chat_settings_do("provider", "nobody").is_err());
+}
+
+/// An Ollama off the device, from what the app remembered, is not sent anything until the person
+/// presses Save on it; then it is confirmed, for the app to remember for the next run.
+#[test]
+fn an_ollama_off_the_device_is_confirmed_before_it_is_used() {
+    let mut e = emu("chat-settings-ollama");
+    e.chat_begin("ollama", "qwen3", "http://10.0.0.5:11434", "[]")
+        .unwrap();
+    assert_eq!(chat_settings(&e)["confirm"], true);
+    e.chat_settings_do("confirm", "").unwrap();
+    let said = chat_settings(&e)["form"]["said"]["text"].clone();
+    assert!(said.as_str().unwrap().contains("10.0.0.5"), "{said}");
+    assert!(e.chat_next().is_none(), "nothing is sent before Save");
+    e.chat_settings_do("save", "").unwrap();
+    let job = next_job(&mut e);
+    assert!(job["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("http://10.0.0.5:11434"));
+    let tags = br#"{"models":[]}"#;
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, tags.to_vec())));
+    assert_eq!(
+        chat_want(&mut e),
+        Some(serde_json::json!({ "want": "confirmed", "addresses": ["http://10.0.0.5:11434"] }))
+    );
+    assert_eq!(chat_settings(&e)["confirm"], false);
+    // Confirmed on an earlier run, it goes ahead.
+    let mut again = emu("chat-settings-ollama-again");
+    again
+        .chat_begin(
+            "ollama",
+            "qwen3",
+            "http://10.0.0.5:11434",
+            r#"["http://10.0.0.5:11434"]"#,
+        )
+        .unwrap();
+    assert_eq!(chat_settings(&again)["confirm"], false);
+}

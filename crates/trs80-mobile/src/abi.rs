@@ -80,6 +80,9 @@ pub const TEXT_KEYS: i32 = 19;
 pub const TEXT_PRINTOUT: i32 = 20;
 /// The colours the lamps and the highlights are drawn in, by role, for light and dark. Static.
 pub const TEXT_THEME: i32 = 21;
+/// The chat's settings as the Chat page draws them: `Emu::chat_settings` lists the fields. Needs
+/// a machine.
+pub const TEXT_CHAT_SETTINGS: i32 = 22;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -245,6 +248,7 @@ impl Emu {
             TEXT_DISASM => self.disassemble(addr as u16, count.max(1) as usize),
             TEXT_DEBUG => self.debug_json(),
             TEXT_CHAT => self.chat_state(),
+            TEXT_CHAT_SETTINGS => self.chat_settings(),
             TEXT_TAPE_HINT => self.tape_hint(addr.max(0) as usize),
             TEXT_DIAGNOSTICS => self.diagnostics(),
             TEXT_KEYS => self.host_keys_json(),
@@ -349,6 +353,7 @@ mod tests {
             TEXT_DISASM,
             TEXT_DEBUG,
             TEXT_CHAT,
+            TEXT_CHAT_SETTINGS,
             TEXT_TAPE_HINT,
             TEXT_DIAGNOSTICS,
             TEXT_KEYS,

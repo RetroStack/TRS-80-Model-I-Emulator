@@ -103,24 +103,16 @@ pub(crate) fn icon_button(
     // on this bar lets Tab park here, after which `handle_input` silences the machine
     // with nothing on screen to say why, and a focused button swallows the Space bar that
     // BASIC needs. The screen widget and the lamp row carry the same scar.
-    let (rect, response) = ui.allocate_exact_size(BUTTON, egui::Sense::CLICK);
-
-    // Load-bearing, not politeness. A non-focusable widget builds no AccessKit node of
-    // its own, and a painted caption is a shape rather than a widget — so without this
-    // the toolbar is invisible to a screen reader, and the snapshot test that reads that
+    //
+    // Named, which is load-bearing, not politeness. A non-focusable widget builds no AccessKit
+    // node of its own, and a painted caption is a shape rather than a widget — so without a
+    // name the toolbar is invisible to a screen reader, and the snapshot test that reads that
     // tree would compare two empty strings and pass for ever.
     let label = match state.badge {
         Some(n) => format!("{caption} ({n} waiting)"),
         None => caption.to_owned(),
     };
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            state.selected,
-            &label,
-        )
-    });
+    let (rect, response) = crate::drawn_button(ui, BUTTON, &label, Some(state.selected));
 
     if ui.is_rect_visible(rect) {
         let v = ui.style().interact_selectable(&response, state.selected);

@@ -240,7 +240,7 @@ impl App {
                 if i > 0 && Tab::ALL[i - 1].kind() != tab.kind() {
                     ui.separator();
                 }
-                if ui.selectable_label(self.tab == tab, tab.title()).clicked() {
+                if crate::tab(ui, self.tab == tab, tab.title(), crate::Focus::Takes).clicked() {
                     self.tab = tab;
                 }
             }

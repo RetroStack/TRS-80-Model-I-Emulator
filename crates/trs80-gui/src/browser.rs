@@ -150,12 +150,9 @@ impl App {
                     _ if new => format!("{name} (new)"),
                     _ => name.to_owned(),
                 };
-                // `Sense::CLICK`, never a button's default, which can take the keyboard focus: a
-                // tab holding the focus leaves the machine deaf with nothing on screen to say why.
-                let tab = ui.add(
-                    egui::Button::selectable(self.editor.pane == pane, name)
-                        .sense(egui::Sense::CLICK),
-                );
+                // Never focused: a tab holding the focus leaves the machine deaf with nothing on
+                // screen to say why.
+                let tab = crate::tab(ui, self.editor.pane == pane, name, crate::Focus::Never);
                 if tab.clicked() {
                     self.editor.pane = pane;
                     self.editor.panel_open = true;
@@ -472,11 +469,8 @@ fn chevron(ui: &mut egui::Ui, open: bool) -> egui::Response {
 
 /// A small drawn button at the end of the tab row: the fold, and the chat's gear.
 fn end_button(ui: &mut egui::Ui, icon: Icon, label: &str, tip: &str) -> egui::Response {
-    // `Sense::CLICK`, for the same reason as the tabs beside it.
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::CLICK);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
+    // Never focused, for the same reason as the tabs beside it.
+    let (rect, response) = crate::drawn_button(ui, egui::Vec2::splat(20.0), label, None);
     if ui.is_rect_visible(rect) {
         let look = ui.style().interact(&response);
         ui.painter().extend(crate::icons::shapes(

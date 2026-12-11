@@ -186,10 +186,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     for tab in MediaTab::ALL {
-                        if ui
-                            .selectable_label(self.media_tab == tab, tab.title())
-                            .clicked()
-                        {
+                        let lit = self.media_tab == tab;
+                        if crate::tab(ui, lit, tab.title(), crate::Focus::Takes).clicked() {
                             self.media_tab = tab;
                         }
                     }

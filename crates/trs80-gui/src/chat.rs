@@ -1117,15 +1117,11 @@ fn save_tip(keyed: bool) -> &'static str {
     }
 }
 
-/// A button that never takes the keyboard, with its tip.
-///
-/// `Sense::CLICK`, as every button on the editor's bars and tabs is: one that can hold the focus
-/// lets Tab park on it, and the machine goes deaf with nothing on screen to say why. Only the
-/// inline question about unsaved changes takes the focus, so the keyboard can answer it.
+/// A button here: never focused. One that can hold the focus lets Tab park on it, and the machine
+/// goes deaf with nothing on screen to say why. Only the inline question about unsaved changes
+/// takes the focus, so the keyboard can answer it.
 fn button(ui: &mut egui::Ui, text: &str, enabled: bool, tip: &str) -> bool {
-    let response = ui.add_enabled(enabled, egui::Button::new(text).sense(egui::Sense::CLICK));
-    crate::tip(ui, &response, tip);
-    response.clicked()
+    crate::button(ui, text, enabled, tip, crate::Focus::Never)
 }
 
 /// The conversation, newest at the bottom, staying there as it grows.

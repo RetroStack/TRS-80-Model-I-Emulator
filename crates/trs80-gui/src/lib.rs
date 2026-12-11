@@ -611,6 +611,68 @@ pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
     }
 }
 
+/// Whether Tab can land on a control. Never in the machine's window or the assembler, which
+/// can be drawn inside it: a focused control lets `wants_keyboard_input` turn true, and the
+/// machine goes deaf with nothing on screen to say why. A window of its own, such as Setup,
+/// may let the keyboard reach its controls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Focus {
+    Takes,
+    Never,
+}
+
+impl Focus {
+    fn sense(self) -> egui::Sense {
+        match self {
+            // `Sense::click()` is `CLICK | FOCUSABLE`.
+            Focus::Takes => egui::Sense::click(),
+            Focus::Never => egui::Sense::CLICK,
+        }
+    }
+}
+
+/// A text button, enabled or not, with [`tip`] said over it either way: whether it was clicked.
+pub(crate) fn button(
+    ui: &mut egui::Ui,
+    text: &str,
+    enabled: bool,
+    said: &str,
+    focus: Focus,
+) -> bool {
+    let response = ui.add_enabled(enabled, egui::Button::new(text).sense(focus.sense()));
+    tip(ui, &response, said);
+    response.clicked()
+}
+
+/// One tab of a row of them, lit while it is the one shown. Setup's, the media window's and the
+/// assembler's panes each wrote theirs.
+pub(crate) fn tab(
+    ui: &mut egui::Ui,
+    selected: bool,
+    title: impl Into<egui::WidgetText>,
+    focus: Focus,
+) -> egui::Response {
+    ui.add(egui::Button::selectable(selected, title).sense(focus.sense()))
+}
+
+/// The place for a button the caller paints itself, `size` big: clicked, never focused, and
+/// named `label` for a screen reader, which a painted shape is not. `selected` for one that can
+/// be lit. The toolbar, the lamps and the assembler's end buttons each wrote this.
+pub(crate) fn drawn_button(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    label: &str,
+    selected: Option<bool>,
+) -> (egui::Rect, egui::Response) {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::CLICK);
+    let enabled = ui.is_enabled();
+    response.widget_info(|| match selected {
+        Some(on) => egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, label),
+        None => egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label),
+    });
+    (rect, response)
+}
+
 /// What a path field's Browse… offers: an existing file of one kind, or a folder.
 #[derive(Clone, Copy)]
 pub(crate) enum Pick<'a> {
@@ -2716,17 +2778,11 @@ impl App {
                 // machine with nothing on screen to show why.
                 // Square at least: 18 points tall was a small thing to aim a click at.
                 let size = egui::vec2(lamps::BOX_W, ui.spacing().interact_size.y.max(lamps::BOX_W));
-                let (rect, hit) = ui.allocate_exact_size(size, egui::Sense::CLICK);
                 // The lamps say what the machine has; a screen reader should hear that
                 // too, and a painted icon carries no text of its own.
                 // Its state too: the colour says it, and a colour is not heard.
-                hit.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
-                        ui.is_enabled(),
-                        format!("{}: {}", which.name(), lit.level.word()),
-                    )
-                });
+                let said = format!("{}: {}", which.name(), lit.level.word());
+                let (rect, hit) = drawn_button(ui, size, &said, None);
                 if ui.is_rect_visible(rect) {
                     // Square and centred: the row's box is taller than it is wide, and an
                     // icon drawn to the full box would be an oval among circles.

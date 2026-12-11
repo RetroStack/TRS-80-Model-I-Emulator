@@ -781,10 +781,6 @@ impl Emu {
         lamps::row(&self.view(), self.audio_on())
     }
 
-    pub fn look(&self) -> Look {
-        self.look
-    }
-
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
     }

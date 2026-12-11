@@ -35,7 +35,7 @@ use crate::frame::Look;
 use crate::keys;
 use crate::said;
 use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString};
-use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -102,6 +102,8 @@ fn caught<T>(body: impl FnOnce() -> T) -> Result<T, &'static str> {
     catch_unwind(AssertUnwindSafe(body)).map_err(|_| crate::panics::SAID)
 }
 
+/// A string from Java, or `None` when it cannot be read: every entry reads its strings through
+/// this, and decides for itself what `None` means (an empty string, or a throw).
 fn rust_string(env: &mut JNIEnv, s: &JString) -> Option<String> {
     env.get_string(s).ok().map(|s| s.into())
 }
@@ -304,19 +306,14 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLamps<'a>(
     guarded(&mut env, |env| {
         let empty = null_bytes();
         let emu = emu!(handle, empty);
-        let row = emu.lamps();
-        let signed: [jbyte; 7] = std::array::from_fn(|i| row[i] as jbyte);
-        match env.new_byte_array(7) {
+        match env.byte_array_from_slice(&emu.lamps()) {
+            Ok(arr) => arr,
             // Said, not handed back as zeros: the lamps would read as all off.
-            Ok(arr) => match env.set_byte_array_region(&arr, 0, &signed) {
-                Ok(()) => arr,
-                Err(e) => throw(
-                    env,
-                    &format!("the lamps could not be handed over: {e}"),
-                    null_bytes(),
-                ),
-            },
-            Err(_) => null_bytes(),
+            Err(e) => throw(
+                env,
+                &format!("the lamps could not be handed over: {e}"),
+                null_bytes(),
+            ),
         }
     })
 }
@@ -397,10 +394,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAssemble<'a>(
     run: jboolean,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let text = match env.get_string(&src) {
-            Ok(s) => String::from(s),
-            Err(_) => String::new(),
-        };
+        let text = rust_string(env, &src).unwrap_or_default();
         let emu = emu!(handle, null_string());
         let json = emu.assemble(
             &text,
@@ -425,10 +419,10 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeHighlight<'a>(
 ) -> JIntArray<'a> {
     guarded(&mut env, |env| {
         let empty = || JIntArray::from(JObject::null());
-        let Ok(text) = env.get_string(&line) else {
+        let Some(text) = rust_string(env, &line) else {
             return empty();
         };
-        let flat = crate::syntax::spans(&String::from(text));
+        let flat = crate::syntax::spans(&text);
         let Ok(array) = env.new_int_array(flat.len() as i32) else {
             return empty();
         };
@@ -448,9 +442,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReadSource<'a>(
     name: JString<'a>,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let name = match env.get_string(&name) {
-            Ok(s) => String::from(s),
-            Err(_) => return throw(env, said::NO_FILE, null_string()),
+        let Some(name) = rust_string(env, &name) else {
+            return throw(env, said::NO_FILE, null_string());
         };
         let emu = emu!(handle, null_string());
         match emu.read_source(&name) {
@@ -470,12 +463,12 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeWriteSource(
     text: JString,
 ) {
     guarded(&mut env, |env| {
-        let (Ok(name), Ok(text)) = (env.get_string(&name), env.get_string(&text)) else {
+        let (Some(name), Some(text)) = (rust_string(env, &name), rust_string(env, &text)) else {
             throw(env, said::NAME_AND_TEXT, ());
             return;
         };
         let emu = emu!(handle);
-        if let Err(e) = emu.write_source(&String::from(name), &String::from(text)) {
+        if let Err(e) = emu.write_source(&name, &text) {
             throw(env, &e, ());
         }
     })
@@ -494,10 +487,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetPad<'a>(
     json: JString<'a>,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let text = match env.get_string(&json) {
-            Ok(s) => String::from(s),
-            Err(_) => String::new(),
-        };
+        let text = rust_string(env, &json).unwrap_or_default();
         let emu = emu!(handle, null_string());
         java_string(env, &emu.set_pad(&text).join("\n"))
     })
@@ -903,10 +893,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInspect<'a>(
     at: jint,
 ) -> JString<'a> {
     guarded(&mut env, |env| {
-        let text = match env.get_string(&source) {
-            Ok(s) => String::from(s),
-            Err(_) => String::new(),
-        };
+        let text = rust_string(env, &source).unwrap_or_default();
         let emu = emu!(handle, null_string());
         let json = emu.inspect(&text, at.max(0) as usize);
         java_string(env, &json)
@@ -1398,6 +1385,42 @@ fn said<'a>(env: &mut JNIEnv<'a>, done: Result<String, String>) -> JString<'a> {
         Ok(said) => java_string(env, &said),
         Err(e) => throw(env, &e, null_string()),
     }
+}
+
+// ---- logging ------------------------------------------------------------------------
+
+/// Send Rust panics to logcat.
+///
+/// Called once from `Native`'s static initialiser, straight after `System.loadLibrary`.
+/// A panic inside an entry point reaches Kotlin as a `RuntimeException` with one sentence,
+/// the same as on iOS; its thread, place and message would otherwise go to stderr, which
+/// Android does not collect. The hook is the mobile crate's, which keeps the same line for
+/// the app to read; here it is written to logcat as well, from whichever thread panicked.
+///
+/// `debug` is the app's `Diag.verbose`, which `adb shell setprop log.tag.trs80 DEBUG` turns
+/// on: the same switch for both languages. The panic line names the thread, because the
+/// machine thread and the chat's worker panic for different reasons.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInstallLogging(
+    _env: JNIEnv,
+    _class: JClass,
+    debug: jboolean,
+) {
+    // Like every entry point, no panic may leave this one; there is nowhere to say one yet.
+    let _ = std::panic::catch_unwind(|| {
+        let level = if debug != 0 {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Info
+        };
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(level)
+                .with_tag("trs80"),
+        );
+        crate::panics::install(|line| log::error!("{line}"));
+    });
 }
 
 #[cfg(test)]

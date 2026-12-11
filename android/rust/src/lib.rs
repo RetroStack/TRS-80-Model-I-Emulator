@@ -20,47 +20,8 @@ pub use trs80_mobile::audio;
 pub use trs80_mobile::emu;
 pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;
-pub use trs80_mobile::lamps;
-pub use trs80_mobile::pad;
 pub use trs80_mobile::panics;
 pub use trs80_mobile::said;
 pub use trs80_mobile::syntax;
 
-pub use emu::{Emu, Status};
-pub use frame::Look;
-
 mod jni_bridge;
-
-/// Send Rust panics to logcat.
-///
-/// Called once from `Native`'s static initialiser, straight after `System.loadLibrary`.
-/// A panic inside an entry point reaches Kotlin as a `RuntimeException` with one sentence,
-/// the same as on iOS; its thread, place and message would otherwise go to stderr, which
-/// Android does not collect. The hook is the mobile crate's, which keeps the same line for
-/// the app to read; here it is written to logcat as well, from whichever thread panicked.
-///
-/// `debug` is the app's `Diag.verbose`, which `adb shell setprop log.tag.trs80 DEBUG` turns
-/// on: the same switch for both languages. The panic line names the thread, because the
-/// machine thread and the chat's worker panic for different reasons.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInstallLogging(
-    _env: jni::JNIEnv,
-    _class: jni::objects::JClass,
-    debug: jni::sys::jboolean,
-) {
-    // Like every entry point, no panic may leave this one; there is nowhere to say one yet.
-    let _ = std::panic::catch_unwind(|| {
-        let level = if debug != 0 {
-            log::LevelFilter::Debug
-        } else {
-            log::LevelFilter::Info
-        };
-        android_logger::init_once(
-            android_logger::Config::default()
-                .with_max_level(level)
-                .with_tag("trs80"),
-        );
-        panics::install(|line| log::error!("{line}"));
-    });
-}

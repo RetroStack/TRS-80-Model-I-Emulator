@@ -29,10 +29,6 @@ pub mod ffi;
 pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;
 pub use trs80_mobile::lamps;
-pub use trs80_mobile::pad;
 pub use trs80_mobile::panics;
 pub use trs80_mobile::said;
 pub use trs80_mobile::syntax;
-
-pub use emu::{Emu, Status};
-pub use frame::Look;

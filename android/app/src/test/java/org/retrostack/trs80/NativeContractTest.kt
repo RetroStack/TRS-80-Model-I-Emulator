@@ -36,7 +36,6 @@ class NativeContractTest {
     /** One of the app's own sources, by its path under the package. */
     private fun app(path: String) = File("src/main/java/org/retrostack/trs80/$path").readText()
 
-    private val lib: String by lazy { File("../rust/src/lib.rs").readText() }
     private val keys: String by lazy { crate("trs80-mobile/src/keys.rs") }
 
     /** The numbers both bindings take from the mobile crate. */
@@ -228,9 +227,8 @@ class NativeContractTest {
 
         assertTrue("no external methods were found to check", declared.size > 20)
 
-        val source = bridge + lib
         val missing = declared.filterNot { name ->
-            source.contains("Java_org_retrostack_trs80_Native_$name")
+            bridge.contains("Java_org_retrostack_trs80_Native_$name")
         }
         assertEquals("these have no Rust entry point: $missing", emptyList<String>(), missing)
     }

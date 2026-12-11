@@ -27,8 +27,8 @@ struct Look: Equatable {
     /// reads a missing key as off.
     static func saved(in defaults: UserDefaults) -> Look {
         Look(
-            green: defaults.object(forKey: "green") as? Bool ?? Look().green,
-            scanlines: defaults.object(forKey: "scanlines") as? Bool ?? Look().scanlines
+            green: defaults.object(forKey: Stored.green) as? Bool ?? Look().green,
+            scanlines: defaults.object(forKey: Stored.scanlines) as? Bool ?? Look().scanlines
         )
     }
 }

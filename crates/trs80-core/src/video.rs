@@ -64,6 +64,17 @@ pub const CELL_H: usize = 12;
 pub const SCREEN_W: usize = COLS * CELL_W; // 384
 pub const SCREEN_H: usize = ROWS * CELL_H; // 192
 
+/// The horizontal squeeze of a real Model I dot: every front end draws the screen with it.
+///
+/// Derived from the video timing rather than guessed: the machine draws 384 active
+/// dots inside a 112-character line and 192 active scanlines inside a 264-line frame,
+/// so the lit area covers about 57% of the width and 73% of the height of a 4:3 tube.
+/// That works out at roughly 2.28 by 2.19 units — very nearly square — which makes
+/// each dot about half as wide as it is tall. Rendering the framebuffer with square
+/// pixels would stretch everything horizontally against a photograph of the real
+/// machine. The phones' copies are held to this by their contract tests.
+pub const PIXEL_ASPECT: f32 = 0.52;
+
 /// Width in pixels of the glyphs the character ROM actually holds.
 pub const GLYPH_W: usize = 5;
 /// Scanlines per glyph in the character ROM.

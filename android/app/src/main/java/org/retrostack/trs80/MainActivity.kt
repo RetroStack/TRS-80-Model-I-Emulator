@@ -187,17 +187,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val prefs = getSharedPreferences("trs80", MODE_PRIVATE)
+        val prefs = getSharedPreferences(Prefs.FILE, MODE_PRIVATE)
         val look = Look(
-            green = prefs.getBoolean("green", Look().green),
-            scanlines = prefs.getBoolean("scanlines", Look().scanlines),
+            green = prefs.getBoolean(Prefs.GREEN, Look().green),
+            scanlines = prefs.getBoolean(Prefs.SCANLINES, Look().scanlines),
         )
         // The machine someone last chose, so the app comes back as they left it. Empty
         // means the default 16K, which is what most Model I software assumed.
         val (started, refused) = startOrDefault(
-            prefs.getString("config", "") ?: "",
+            prefs.getString(Prefs.CONFIG, "") ?: "",
             start = { Machine.start(this, it, look) },
-            forget = { prefs.edit().remove("config").apply() },
+            forget = { prefs.edit().remove(Prefs.CONFIG).apply() },
         )
         refused?.let {
             started.fail("the saved machine would not start, so this is the default one: $it")
@@ -207,8 +207,8 @@ class MainActivity : ComponentActivity() {
         // from the default pad.
         // Whether the keyboard was left out or put away; nothing on a first launch, when the
         // screen's height decides.
-        val keyboardSaved = if (prefs.contains("keyboard")) prefs.getBoolean("keyboard", true) else null
-        prefs.getString("pad", null)?.let { saved ->
+        val keyboardSaved = if (prefs.contains(Prefs.KEYBOARD)) prefs.getBoolean(Prefs.KEYBOARD, true) else null
+        prefs.getString(Prefs.PAD, null)?.let { saved ->
             val fixed = started.setPad(saved)
             if (fixed.isNotEmpty()) {
                 started.say("the saved game pad was put right: ${fixed.lines().joinToString("; ")}")
@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
         // Sound is off on a first launch and remembered after that. Off by default is
         // deliberate: an emulator that made noise the moment it opened would be the wrong
         // greeting, and the sound lamp says plainly that it is off.
-        if (prefs.getBoolean("sound", false)) pump.start()
+        if (prefs.getBoolean(Prefs.SOUND, false)) pump.start()
         // The editor's buffer as it was left, if it was unsaved when the app last went away.
         val kept = EditorState().also { e -> takeDraft(draftFile, filesDir)?.let { e.restore(it) } }
         editor = kept
@@ -234,21 +234,21 @@ class MainActivity : ComponentActivity() {
                         editor = kept,
                         onLookChanged = {
                             prefs.edit()
-                                .putBoolean("green", it.green)
-                                .putBoolean("scanlines", it.scanlines)
+                                .putBoolean(Prefs.GREEN, it.green)
+                                .putBoolean(Prefs.SCANLINES, it.scanlines)
                                 .apply()
                         },
                         onConfigChanged = {
-                            prefs.edit().putString("config", it).apply()
+                            prefs.edit().putString(Prefs.CONFIG, it).apply()
                             // The lowercase modification changes what a letter presses.
                             hostKeys = null
                         },
-                        onSoundChanged = { prefs.edit().putBoolean("sound", it).apply() },
-                        onPadChanged = { prefs.edit().putString("pad", it).apply() },
+                        onSoundChanged = { prefs.edit().putBoolean(Prefs.SOUND, it).apply() },
+                        onPadChanged = { prefs.edit().putString(Prefs.PAD, it).apply() },
                         keyboardSaved = keyboardSaved,
-                        onKeyboardChanged = { prefs.edit().putBoolean("keyboard", it).apply() },
-                        tipSaved = prefs.getBoolean("tip_seen", false),
-                        onTipSeen = { prefs.edit().putBoolean("tip_seen", true).apply() },
+                        onKeyboardChanged = { prefs.edit().putBoolean(Prefs.KEYBOARD, it).apply() },
+                        tipSaved = prefs.getBoolean(Prefs.TIP_SEEN, false),
+                        onTipSeen = { prefs.edit().putBoolean(Prefs.TIP_SEEN, true).apply() },
                         shortcuts = shortcuts,
                         // Back on the main screen leaves the machine as Home does: on Android 8 to
                         // 11 it finished the activity, and the machine and its memory went with it.
@@ -387,7 +387,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         // Sound comes back if it was on; the machine deliberately does not.
-        if (getSharedPreferences("trs80", MODE_PRIVATE).getBoolean("sound", false)) {
+        if (getSharedPreferences(Prefs.FILE, MODE_PRIVATE).getBoolean(Prefs.SOUND, false)) {
             audio?.start()
         }
         // Deliberately *not* resumed here. Coming back to a machine that is already
@@ -509,7 +509,7 @@ private fun Emulator(
         ChatTabState(
             machine,
             ChatKeys(context),
-            context.getSharedPreferences("trs80", Context.MODE_PRIVATE),
+            context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE),
             editor,
             scope,
         )

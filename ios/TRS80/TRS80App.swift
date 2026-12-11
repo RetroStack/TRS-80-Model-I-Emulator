@@ -41,18 +41,18 @@ struct TRS80App: App {
         guard machine == nil else { return }
         defer { tried = true }
         let look = Look.saved(in: .standard)
-        let config = UserDefaults.standard.string(forKey: "config") ?? ""
+        let config = UserDefaults.standard.string(forKey: Stored.config) ?? ""
         guard let started = Machine(config: config, look: look) else {
             // A saved machine that this build refuses — because a preset was renamed, or
             // the configuration was written by a newer version — must not be a permanent
             // brick. Say so, drop it, and come back as a plain 16K machine next launch.
             failure = Native.lastError ?? "the machine would not start"
-            UserDefaults.standard.removeObject(forKey: "config")
+            UserDefaults.standard.removeObject(forKey: Stored.config)
             return
         }
         // The game pad as it was left. Rust puts right anything in it that no longer makes
         // sense, and says what it changed.
-        if let saved = UserDefaults.standard.string(forKey: "pad") {
+        if let saved = UserDefaults.standard.string(forKey: Stored.pad) {
             let fixed = started.setPad(saved)
             if !fixed.isEmpty {
                 let notes = fixed.split(separator: "\n").joined(separator: "; ")

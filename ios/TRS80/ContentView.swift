@@ -7,11 +7,11 @@ struct ContentView: View {
     let machine: Machine
     let audio: Audio
 
-    @AppStorage("green") private var green = Look().green
-    @AppStorage("scanlines") private var scanlines = Look().scanlines
-    @AppStorage("sound") private var soundWanted = false
+    @AppStorage(Stored.green) private var green = Look().green
+    @AppStorage(Stored.scanlines) private var scanlines = Look().scanlines
+    @AppStorage(Stored.sound) private var soundWanted = false
     /// The machine someone last chose, so the app comes back as they left it.
-    @AppStorage("config") private var savedConfig = ""
+    @AppStorage(Stored.config) private var savedConfig = ""
 
     /// The frame clock's count, in an object so the editor's Screen tab can follow it without
     /// the editor being rebuilt every frame: see `FrameClock`.
@@ -19,9 +19,9 @@ struct ContentView: View {
     @State private var sheet: Sheet?
     /// Whether the keyboard was left out (1) or put away (2); 0 until it is first chosen, when
     /// the height of the column decides: on a phone on its side it left the picture 28 pt tall.
-    @AppStorage("keyboard") private var keyboardChoice = 0
+    @AppStorage(Stored.keyboard) private var keyboardChoice = 0
     /// Whether the first-run tip has been dismissed: shown on the first launch, then never again.
-    @AppStorage("tipSeen") private var tipSeen = false
+    @AppStorage(Stored.tipSeen) private var tipSeen = false
     /// The height the machine's column was given, measured.
     @State private var columnHeight = 800.0
     @State private var columnWidth = 800.0

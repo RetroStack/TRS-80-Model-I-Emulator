@@ -39,6 +39,11 @@ use trs80_host::AudioSink;
 /// pausing the machine does not leave a noticeable tail playing.
 pub const RING_FRAMES: usize = 8192;
 
+/// The phones' sound, in samples a second: what the ring is filled at and what both apps play
+/// it at, with no resampling between. A rate that differed would shift every note's pitch with
+/// nothing said; the apps' contract tests hold their copies to this.
+pub const SAMPLE_RATE: u32 = 44_100;
+
 /// The shared half: the buffer and its two indices.
 ///
 /// `write` is only ever advanced by the machine thread and `read` only by the audio

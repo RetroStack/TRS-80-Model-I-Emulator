@@ -1097,7 +1097,7 @@ struct PadSheet: View {
         pad = Machine.Pad.of(stored)
         // Kept, and put back at the next launch: it was never saved, so every launch began
         // again from the default pad.
-        UserDefaults.standard.set(stored, forKey: "pad")
+        UserDefaults.standard.set(stored, forKey: Stored.pad)
     }
 
     private func binding<T>(_ path: WritableKeyPath<Machine.Pad, T>) -> Binding<T> {

@@ -449,6 +449,19 @@ struct NativeContractTests {
         #expect(try Self.app("KeyboardView.swift").contains("let shiftCode: Int32 = \(shift)"))
     }
 
+    /// The screen's pixel aspect is the core's and the sound's rate the library's: a rate that
+    /// differed would play every note at the wrong pitch, with nothing said.
+    @Test("The pixel aspect and the sample rate are the library's")
+    func aspectAndRate() throws {
+        let crates = Self.sharedDirectory.deletingLastPathComponent()
+        let video = try String(contentsOf: crates.appendingPathComponent("trs80-core/src/video.rs"), encoding: .utf8)
+        let aspect = try #require(try Regex(#"pub const PIXEL_ASPECT: f32 = ([0-9.]+);"#).matchesAsStrings(in: video, group: 1).first)
+        #expect(try Self.app("Native.swift").contains("static let pixelAspect: CGFloat = \(aspect)"))
+        let audio = try Self.shared("src/audio.rs")
+        let rate = try #require(try Regex(#"pub const SAMPLE_RATE: u32 = ([0-9_]+);"#).matchesAsStrings(in: audio, group: 1).first)
+        #expect(try Self.app("Audio.swift").contains("sampleRate: \(rate)"))
+    }
+
     /// Every key the store's JSON is read by is one Rust writes.
     ///
     /// The JSON is read with optional casts, which answer a missing key with nil rather than

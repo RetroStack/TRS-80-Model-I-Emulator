@@ -289,7 +289,7 @@ impl Emu {
             pixels: vec![0u8; FRAME_BYTES],
             look,
             drawn: None,
-            port: AudioPort::new(44_100),
+            port: AudioPort::new(crate::audio::SAMPLE_RATE),
             note: None,
             root,
             speed: 1.0,

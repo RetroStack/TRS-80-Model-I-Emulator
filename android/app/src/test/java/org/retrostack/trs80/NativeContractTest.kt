@@ -481,6 +481,22 @@ class NativeContractTest {
         val keyboard = File("src/main/java/org/retrostack/trs80/ui/Keyboard.kt").readText()
         assertTrue("SHIFT_CODE is not $shift", keyboard.contains("const val SHIFT_CODE = $shift"))
     }
+
+    /**
+     * The screen's pixel aspect is the core's and the sound's rate the bridge's: a rate that
+     * differed would play every note at the wrong pitch, with nothing said.
+     */
+    @Test
+    fun `the pixel aspect and the sample rate are Rust's`() {
+        val video = File("../../crates/trs80-core/src/video.rs").readText()
+        val aspect = Regex("""pub const PIXEL_ASPECT: f32 = ([0-9.]+);""").find(video)!!.groupValues[1]
+        val screen = File("src/main/java/org/retrostack/trs80/ui/Screen.kt").readText()
+        assertTrue("the screen's aspect is not $aspect", screen.contains("PIXEL_ASPECT = ${aspect}f"))
+        val audio = File("../../crates/trs80-mobile/src/audio.rs").readText()
+        val rate = Regex("""pub const SAMPLE_RATE: u32 = ([0-9_]+);""").find(audio)!!.groupValues[1]
+        val app = File("src/main/java/org/retrostack/trs80/Audio.kt").readText()
+        assertTrue("the sound's rate is not $rate", app.contains("val rate = $rate"))
+    }
 }
 
 /**

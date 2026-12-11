@@ -22,12 +22,11 @@
 //!
 //! **Keys.** An item with a shortcut takes its key before the window sees it: AppKit gives a
 //! menu's keys to the menu. So the window's own keys skip every key the bar holds
-//! ([`App::run_keys`]), and nothing runs twice. Two commands for different windows share ⌘O; the
-//! first in the menus, Open…, holds it, and a choice acts for the window in front.
+//! ([`App::run_keys`]), and nothing runs twice.
 //!
 //! What was chosen is queued and run on the next frame, which the choice asks for.
 
-use crate::commands::{Command, Facts, Menu, Scope};
+use crate::commands::{Command, Facts, Menu};
 use crate::menus::{self, Entry, MenuModel};
 use crate::App;
 use egui::{Key, KeyboardShortcut};
@@ -133,20 +132,6 @@ fn menu_keys(menus: &[MenuModel]) -> Vec<(Command, KeyboardShortcut)> {
         walk(&menu.entries, &mut held);
     }
     held
-}
-
-/// What a choice does for the window in front: the menus serve every window, and a command for
-/// another window that shares its keys with the front window's gives way to it. Open… with the
-/// Assembler in front is the Assembler's Open Source…, as ⌘O was there before there were menus.
-fn for_front(command: Command, front: Scope) -> Command {
-    if command.spec().scope.includes(front) {
-        return command;
-    }
-    let keys = command.keys(true);
-    Command::ALL
-        .into_iter()
-        .find(|c| keys.is_some() && c.keys(true) == keys && c.spec().scope.includes(front))
-        .unwrap_or(command)
 }
 
 /// One item the bar keeps in step: plain, or one that can be ticked.
@@ -383,22 +368,17 @@ impl MenuBar {
 }
 
 impl App {
-    /// Run what was chosen from the bar since the last frame, each for the window in front. Quit
-    /// asks the window to close, so the questions closing it asks are asked.
+    /// Run what was chosen from the bar since the last frame. Quit asks the window to close, so
+    /// the questions closing it asks are asked.
     pub(crate) fn run_menu_choices(&mut self, ctx: &egui::Context, view: &MachineView) {
         let Some(bar) = &self.menubar else { return };
         let chosen = bar.take();
         if chosen.is_empty() {
             return;
         }
-        let editor = crate::editor::viewport_id();
-        let front = match ctx.input_for(editor, |i| i.viewport().focused) {
-            Some(true) => Scope::Assembler,
-            _ => Scope::Main,
-        };
         for choice in chosen {
             match choice {
-                Chosen::Run(command) => self.run(for_front(command, front), view, ctx),
+                Chosen::Run(command) => self.run(command, view, ctx),
                 Chosen::Quit => {
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close)
                 }
@@ -439,8 +419,7 @@ mod tests {
         assert_eq!(reset, Accelerator::new(None, Code::F5));
     }
 
-    /// No key is held by two items, Open… holds ⌘O ahead of Open Source…, and every key in the
-    /// menus is held by one of them.
+    /// No key is held by two items, and every key in the menus is held by one of them.
     #[test]
     fn the_first_item_with_a_key_holds_it() {
         let model = menus::model(&Facts::default(), true);
@@ -450,9 +429,6 @@ mod tests {
                 assert_ne!(ka, kb, "{a:?} and {b:?}");
             }
         }
-        let open = Command::Open.keys(true).unwrap();
-        assert!(held.contains(&(Command::Open, open)));
-        assert!(!held.iter().any(|&(c, _)| c == Command::OpenSource));
         for c in Command::ALL {
             if let Some(k) = c.keys(true) {
                 assert!(
@@ -461,23 +437,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// A choice acts for the window in front: ⌘O is the Assembler's Open Source… there, and Open…
-    /// elsewhere. A command no other window shares stays itself.
-    #[test]
-    fn a_choice_acts_for_the_window_in_front() {
-        assert_eq!(
-            for_front(Command::Open, Scope::Assembler),
-            Command::OpenSource
-        );
-        assert_eq!(for_front(Command::OpenSource, Scope::Main), Command::Open);
-        assert_eq!(for_front(Command::Open, Scope::Main), Command::Open);
-        assert_eq!(for_front(Command::Reset, Scope::Assembler), Command::Reset);
-        assert_eq!(for_front(Command::Compile, Scope::Main), Command::Compile);
-        assert_eq!(
-            for_front(Command::PauseResume, Scope::Assembler),
-            Command::PauseResume
-        );
     }
 }

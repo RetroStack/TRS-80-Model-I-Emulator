@@ -4,10 +4,9 @@
 == File ==
   New Source  [Cmd+N]  (greyed: this is a new source already)
   Open…  [Cmd+O]
-  Open Source…  [Cmd+O]
-  Save Source  [Cmd+S]  (greyed: no changes to save)
-  Save Source As…  [Shift+Cmd+S]  (greyed: nothing to save yet)
-  Close Window  [Cmd+W]
+  Save Source  [Cmd+S]  (greyed: the assembler is not in front)
+  Save Source As…  [Shift+Cmd+S]  (greyed: the assembler is not in front)
+  Close Window  [Cmd+W]  (greyed: the main window closes with Quit)
   ---
   Save State  [F6]  (greyed: name a state slot on the Program tab first)
   Load State  [F7]  (greyed: name a state slot on the Program tab first)
@@ -37,9 +36,9 @@
   Step Over  [Shift+Cmd+T]
   Show PC
 == Build ==
-  Compile  [Cmd+B]  (greyed: nothing to assemble yet)
-  Compile and Run  [Cmd+R]  (greyed: nothing to assemble yet)
-  Load  [Cmd+L]  (greyed: nothing to assemble yet)
+  Compile  [Cmd+B]  (greyed: the assembler is not in front)
+  Compile and Run  [Cmd+R]  (greyed: the assembler is not in front)
+  Load  [Cmd+L]  (greyed: the assembler is not in front)
 == View ==
   Media  [F8]  (not ticked)
   Debugger  [F9]  (not ticked)
@@ -53,10 +52,9 @@
 == File ==
   New Source  [Ctrl+N]  (greyed: this is a new source already)
   Open…  [Ctrl+O]
-  Open Source…  [Ctrl+O]
-  Save Source  [Ctrl+S]  (greyed: no changes to save)
-  Save Source As…  [Ctrl+Shift+S]  (greyed: nothing to save yet)
-  Close Window  [Ctrl+W]
+  Save Source  [Ctrl+S]  (greyed: the assembler is not in front)
+  Save Source As…  [Ctrl+Shift+S]  (greyed: the assembler is not in front)
+  Close Window  [Ctrl+W]  (greyed: the main window closes with Quit)
   ---
   Save State  [F6]  (greyed: name a state slot on the Program tab first)
   Load State  [F7]  (greyed: name a state slot on the Program tab first)
@@ -88,9 +86,9 @@
   Step Over  [Ctrl+Shift+T]
   Show PC
 == Build ==
-  Compile  [Ctrl+B]  (greyed: nothing to assemble yet)
-  Compile and Run  [Ctrl+R]  (greyed: nothing to assemble yet)
-  Load  [Ctrl+L]  (greyed: nothing to assemble yet)
+  Compile  [Ctrl+B]  (greyed: the assembler is not in front)
+  Compile and Run  [Ctrl+R]  (greyed: the assembler is not in front)
+  Load  [Ctrl+L]  (greyed: the assembler is not in front)
 == View ==
   Media  [F8]  (not ticked)
   Debugger  [F9]  (not ticked)

@@ -95,8 +95,6 @@
   Label open a disk, tape or program, or a source for the assembler
   Label Cmd+N / Ctrl+N
   Label in the assembler: a new, untitled source
-  Label Cmd+O / Ctrl+O
-  Label in the assembler: open a source
   Label Shift+Cmd+S / Ctrl+Shift+S
   Label in the assembler: save the source as…
   Label Cmd+S / Ctrl+S
@@ -108,7 +106,7 @@
   Label Cmd+R / Ctrl+R
   Label in the assembler: compile and run
   Label Cmd+W / Ctrl+W
-  Label in the assembler: close the window
+  Label close the assembler or Settings, whichever is in front
   Label Ctrl+Cmd+F (macOS) / Ctrl+Shift+F
   Label enter or leave full screen
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D

@@ -65,9 +65,14 @@ impl App {
     /// There was no Open at all: Browse… in the media window picks a folder, and dropping a
     /// file on the window was mentioned only while one was being dragged over it.
     pub(crate) fn open_any(&mut self) {
+        self.open_any_in(None);
+    }
+
+    /// Open…, starting in `dir`.
+    pub(crate) fn open_any_in(&mut self, dir: Option<&std::path::Path>) {
         let kinds = "disks, tapes, programs and sources";
         if let Some(path) =
-            crate::widgets::open_file("Open", kinds, trs80_host::media::EXTENSIONS, None)
+            crate::widgets::open_file("Open", kinds, trs80_host::media::EXTENSIONS, dir)
         {
             self.open_path(path);
         }

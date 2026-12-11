@@ -16,7 +16,7 @@
 //! keyboard from the field that had it. The field that had it last is remembered
 //! ([`App::remember_field`]) and given it back before the edit.
 
-use crate::commands::Command;
+use crate::commands::{Command, Front};
 use crate::App;
 
 /// An edit waiting for the window it is for, with the clipboard's text for a Paste.
@@ -59,17 +59,6 @@ pub(crate) fn clipboard() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
 
-/// The window in front: the Assembler or Settings in a window of its own, or the main window.
-pub(crate) fn front(ctx: &egui::Context) -> egui::ViewportId {
-    [
-        crate::editor::viewport_id(),
-        crate::settings::setup::viewport_id(),
-    ]
-    .into_iter()
-    .find(|&id| ctx.input_for(id, |i| i.viewport().focused) == Some(true))
-    .unwrap_or(egui::ViewportId::ROOT)
-}
-
 impl App {
     /// Carry out an Edit command for the window in front, at the start of its next pass.
     pub(crate) fn edit(&mut self, edit: Command, ctx: &egui::Context) {
@@ -81,7 +70,7 @@ impl App {
             _ => None,
         };
         self.pending_edit = Some(Pending {
-            viewport: front(ctx),
+            viewport: Front::of(ctx).viewport(),
             edit,
             text,
         });
@@ -134,10 +123,10 @@ impl App {
     /// Whether a text field has the keyboard in the window in front, which Undo, Redo, Cut and
     /// Select All need, and which makes Copy the field's rather than the screen's.
     pub(crate) fn typing(&self, ctx: &egui::Context) -> bool {
-        match front(ctx) {
-            id if id == crate::editor::viewport_id() => self.editor.typing,
-            id if id == crate::settings::setup::viewport_id() => self.setup_typing,
-            _ => self.last_field.is_some(),
+        match Front::of(ctx) {
+            Front::Assembler => self.editor.typing,
+            Front::Settings => self.setup_typing,
+            Front::Main => self.last_field.is_some(),
         }
     }
 

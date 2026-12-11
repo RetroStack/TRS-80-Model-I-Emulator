@@ -539,7 +539,14 @@ impl App {
                 "an empty, untitled source: Save then asks where it goes",
                 "this is a new source already",
             );
-            button(ui, "Open…", EditorCommand::Open, true, "an .asm source", "");
+            button(
+                ui,
+                "Open…",
+                EditorCommand::Open,
+                true,
+                "a source here, or a disk, tape or program for the machine",
+                "",
+            );
             // Greyed when pressing it would do nothing worth doing, and the tip then says why.
             button(
                 ui,
@@ -884,18 +891,12 @@ impl App {
         self.editor.release_keyboard = true;
     }
 
+    /// Open…, from the assembler: the window's one Open…, which sends a source here and
+    /// anything else to the machine, starting where the source is.
     fn editor_open(&mut self) {
         let media = self.library().destination().map(Path::to_path_buf);
         let (dir, _) = dialog_start(self.editor.path.as_deref(), media.as_deref());
-        let Some(path) = crate::widgets::open_file(
-            "Open assembly source",
-            "assembly",
-            &trs80_host::media::SOURCE_EXTENSIONS,
-            dir.as_deref(),
-        ) else {
-            return;
-        };
-        self.editor_open_path(path);
+        self.open_any_in(dir.as_deref());
     }
 
     /// Put another document in the editor. The model's edits were to the one before, so the

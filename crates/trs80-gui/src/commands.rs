@@ -33,7 +33,6 @@ pub(crate) const MAC: bool = cfg!(target_os = "macos");
 pub(crate) enum Command {
     NewSource,
     Open,
-    OpenSource,
     SaveSource,
     SaveSourceAs,
     CloseWindow,
@@ -149,14 +148,13 @@ impl Command {
     /// whether or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first, and
     /// F12 would take Shift+F12. The ones with Cmd or Ctrl come first, in the order the Input
     /// tab lists them.
-    pub(crate) const ALL: [Command; 35] = [
+    pub(crate) const ALL: [Command; 34] = [
         Command::PauseResume,
         Command::StepOver,
         Command::Step,
         Command::SaveScreenshot,
         Command::Open,
         Command::NewSource,
-        Command::OpenSource,
         Command::SaveSourceAs,
         Command::SaveSource,
         Command::Compile,
@@ -212,21 +210,14 @@ impl Command {
                 keys(CMD, Key::N),
                 "in the assembler: a new, untitled source",
             ),
+            // One Open… in every window, which sends the file where it belongs.
             Open => same(
                 "Open…",
                 Menu::File,
                 0,
-                Scope::Main,
+                Scope::Both,
                 keys(CMD, Key::O),
                 "open a disk, tape or program, or a source for the assembler",
-            ),
-            OpenSource => same(
-                "Open Source…",
-                Menu::File,
-                0,
-                Scope::Assembler,
-                keys(CMD, Key::O),
-                "in the assembler: open a source",
             ),
             SaveSource => same(
                 "Save Source",
@@ -250,7 +241,7 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::W),
-                "in the assembler: close the window",
+                "close the assembler or Settings, whichever is in front",
             ),
             SaveState => same(
                 "Save State",
@@ -501,11 +492,7 @@ impl Command {
     fn asks(self) -> bool {
         matches!(
             self,
-            Command::Open
-                | Command::OpenSource
-                | Command::SaveSourceAs
-                | Command::SaveScreenshot
-                | Command::Settings
+            Command::Open | Command::SaveSourceAs | Command::SaveScreenshot | Command::Settings
         )
     }
 
@@ -601,11 +588,25 @@ impl Command {
                 "nothing to write: every mounted disk matches its file",
             ),
             Command::NewSource => need(ready.new, "this is a new source already"),
+            // The assembler's own commands act on its window, so only while it is in front.
+            Command::SaveSource
+            | Command::SaveSourceAs
+            | Command::Compile
+            | Command::CompileAndRun
+            | Command::Load
+                if facts.front != Front::Assembler =>
+            {
+                Err("the assembler is not in front")
+            }
             Command::SaveSource => need(ready.save, "no changes to save"),
             Command::SaveSourceAs => need(ready.build, "nothing to save yet"),
             Command::Compile | Command::CompileAndRun | Command::Load => {
                 need(ready.build, "nothing to assemble yet")
             }
+            Command::CloseWindow => need(
+                facts.front != Front::Main,
+                "the main window closes with Quit",
+            ),
             Command::Undo | Command::Redo | Command::Cut | Command::SelectAll => {
                 need(facts.typing, "no text field has the keyboard")
             }
@@ -648,6 +649,37 @@ pub(crate) struct Facts {
     pub(crate) source: crate::editor::Ready,
     /// Whether a text field has the keyboard in the window in front.
     pub(crate) typing: bool,
+    /// The window in front, which the menus act for.
+    pub(crate) front: Front,
+}
+
+/// The window in front: the menus serve every window, and some commands act for this one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Front {
+    #[default]
+    Main,
+    Assembler,
+    Settings,
+}
+
+impl Front {
+    /// Which window is in front: the assembler or Settings in a window of its own, or else the
+    /// main window, which also holds them where there is no second window.
+    pub(crate) fn of(ctx: &egui::Context) -> Front {
+        [Front::Assembler, Front::Settings]
+            .into_iter()
+            .find(|f| ctx.input_for(f.viewport(), |i| i.viewport().focused) == Some(true))
+            .unwrap_or(Front::Main)
+    }
+
+    /// Its egui viewport.
+    pub(crate) fn viewport(self) -> egui::ViewportId {
+        match self {
+            Front::Main => egui::ViewportId::ROOT,
+            Front::Assembler => crate::editor::viewport_id(),
+            Front::Settings => crate::settings::setup::viewport_id(),
+        }
+    }
 }
 
 impl From<Action> for Command {
@@ -685,7 +717,7 @@ impl From<EditorCommand> for Command {
     fn from(command: EditorCommand) -> Command {
         match command {
             EditorCommand::New => Command::NewSource,
-            EditorCommand::Open => Command::OpenSource,
+            EditorCommand::Open => Command::Open,
             EditorCommand::Save => Command::SaveSource,
             EditorCommand::SaveAs => Command::SaveSourceAs,
             EditorCommand::Compile => Command::Compile,
@@ -704,6 +736,7 @@ impl App {
             speed: view.speed,
             source: self.editor_ready(),
             typing: self.typing(ctx),
+            front: Front::of(ctx),
         }
     }
 
@@ -714,11 +747,13 @@ impl App {
         let slot = self.program.slot_name.trim().to_owned();
         match command {
             Command::NewSource => self.editor_command(EditorCommand::New),
+            Command::Open if Front::of(ctx) == Front::Assembler => {
+                self.editor_command(EditorCommand::Open)
+            }
             Command::Open => self.open_any(),
-            Command::OpenSource => self.editor_command(EditorCommand::Open),
             Command::SaveSource => self.editor_command(EditorCommand::Save),
             Command::SaveSourceAs => self.editor_command(EditorCommand::SaveAs),
-            Command::CloseWindow => self.editor_command(EditorCommand::Close),
+            Command::CloseWindow => self.close_window(Front::of(ctx)),
             Command::Compile => self.editor_command(EditorCommand::Compile),
             Command::CompileAndRun => self.editor_command(EditorCommand::Run),
             Command::Load => self.editor_command(EditorCommand::Load),
@@ -785,6 +820,15 @@ impl App {
             | Command::Copy
             | Command::Paste
             | Command::SelectAll => self.edit(command, ctx),
+        }
+    }
+
+    /// Close the window in front: the assembler, or Settings. The main window closes with Quit.
+    pub(crate) fn close_window(&mut self, front: Front) {
+        match front {
+            Front::Assembler => self.editor_command(EditorCommand::Close),
+            Front::Settings => self.show_setup = false,
+            Front::Main => {}
         }
     }
 
@@ -1073,8 +1117,12 @@ mod tests {
             .enabled(&facts)
             .unwrap_err()
             .contains("nothing to write"));
+        let assembler = Facts {
+            front: Front::Assembler,
+            ..facts
+        };
         assert_eq!(
-            Command::Compile.enabled(&facts),
+            Command::Compile.enabled(&assembler),
             Err("nothing to assemble yet")
         );
         assert_eq!(Command::Reset.enabled(&facts), Ok(()));
@@ -1086,5 +1134,84 @@ mod tests {
             .contains("nothing saved"));
         ready.bar.slot_exists = true;
         assert_eq!(Command::LoadState.enabled(&ready), Ok(()));
+    }
+
+    /// Save Source, Save Source As… and the Build menu act on the assembler's window, so they
+    /// wait for it to be in front, and then ask what they always asked. Close Window closes the
+    /// assembler or Settings, and is greyed for the main window, which closes with Quit.
+    #[test]
+    fn the_assembler_commands_wait_for_it_in_front() {
+        let mut facts = Facts {
+            source: crate::editor::Ready {
+                new: true,
+                save: true,
+                build: true,
+            },
+            ..Facts::default()
+        };
+        let assembler = [
+            Command::SaveSource,
+            Command::SaveSourceAs,
+            Command::Compile,
+            Command::CompileAndRun,
+            Command::Load,
+        ];
+        for c in assembler {
+            assert_eq!(
+                c.enabled(&facts),
+                Err("the assembler is not in front"),
+                "{c:?}"
+            );
+        }
+        assert!(Command::CloseWindow.enabled(&facts).is_err());
+        assert_eq!(
+            Command::NewSource.enabled(&facts),
+            Ok(()),
+            "New Source works anywhere"
+        );
+        facts.front = Front::Assembler;
+        for c in assembler {
+            assert_eq!(c.enabled(&facts), Ok(()), "{c:?}");
+        }
+        assert_eq!(Command::CloseWindow.enabled(&facts), Ok(()));
+        facts.source.save = false;
+        assert_eq!(
+            Command::SaveSource.enabled(&facts),
+            Err("no changes to save")
+        );
+        facts.front = Front::Settings;
+        assert_eq!(Command::CloseWindow.enabled(&facts), Ok(()));
+    }
+
+    /// Close Window closes whichever of the assembler and Settings is in front, and leaves the
+    /// other open; in front of the main window it does nothing.
+    #[test]
+    fn close_window_closes_the_window_in_front() {
+        let mut app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        app.show_editor = true;
+        app.show_setup = true;
+        app.close_window(Front::Main);
+        assert!(app.show_editor && app.show_setup);
+        app.close_window(Front::Settings);
+        assert!(app.show_editor && !app.show_setup);
+        app.close_window(Front::Assembler);
+        assert!(!app.show_editor);
+        app.session.shutdown();
+    }
+
+    /// There is one Open…, the assembler's button included, and its key works in both windows.
+    #[test]
+    fn there_is_one_open_for_every_window() {
+        assert_eq!(Command::from(EditorCommand::Open), Command::Open);
+        let open = Command::Open.spec().scope;
+        assert!(open.includes(Scope::Main) && open.includes(Scope::Assembler));
+        let o = Command::ALL
+            .iter()
+            .filter(|c| c.keys(true) == Command::Open.keys(true))
+            .count();
+        assert_eq!(o, 1, "only Open… holds Cmd+O");
     }
 }

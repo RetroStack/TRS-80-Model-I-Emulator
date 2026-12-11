@@ -13,11 +13,10 @@ use trs80_host::MachineView;
 
 /// The order the commands sit in their menus: the table's own order is the one that keeps a key
 /// before any key that contains it, which is not the order a person reads.
-const ORDER: [Command; 35] = [
+const ORDER: [Command; 34] = [
     Command::Settings,
     Command::NewSource,
     Command::Open,
-    Command::OpenSource,
     Command::SaveSource,
     Command::SaveSourceAs,
     Command::CloseWindow,

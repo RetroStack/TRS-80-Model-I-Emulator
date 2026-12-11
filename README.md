@@ -135,8 +135,8 @@ that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this 
 Images are looked for in `--disk-dir` (without it, the folder a settings file saved), then
 `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos where` prints that path and what it found in each.
 
-**Settings that stick.** Tick "Save these settings" under "When the window closes" on the
-Settings window's General tab, or press "Save settings now" further down, and the emulator writes
+**Settings that stick.** Switch on "Save These Settings" under "When the Window Closes" on the
+Settings window's General tab, or press "Save Settings Now" further down, and the emulator writes
 `trs80.toml` in the directory it was started from — the machine, the folders below, the
 picture, the sound, what was loaded and what the RS-232 card was plugged into. A bare
 `trs80` there then comes up the way you left it. A `tcp:` endpoint on another computer is
@@ -299,8 +299,8 @@ writes is kept as an overlay, so a checkpoint restore really does undo it. It re
 file when the disk is ejected in the window or written back with the toolbar's Write, and
 the write-back re-encodes the image in the container it came in. When a session ends, writes
 that never reached the file are discarded, with a warning naming the drives, unless
-`--save-disks` was given or the General tab's "Write disks with unsaved changes back to their
-files" tick is on; `--save-disks false` overrides a saved setting. `--doubler percom|radioshack` fits a
+`--save-disks` was given or the General tab's "Write Disks with Unsaved Changes Back to Their
+Files" switch is on; `--save-disks false` overrides a saved setting. `--doubler percom|radioshack` fits a
 double-density adapter; without one the FD1771 cannot see an MFM track at all, which is
 what the hardware does.
 
@@ -377,8 +377,8 @@ built from this repository: see [android/README.md](android/README.md) and
 [ios/README.md](ios/README.md) for what each does, how to build it and how it is tested.
 
 **What each one remembers.** The desktop window writes its choices into `trs80.toml` when the
-window closes, if "Save these settings" is ticked under General's "When the window closes", or
-when "Save settings now" is pressed. The phones keep theirs in the app's own preferences the moment
+window closes, if "Save These Settings" is on under General's "When the Window Closes", or
+when "Save Settings Now" is pressed. The phones keep theirs in the app's own preferences the moment
 they change.
 
 | | Desktop window | Android and iOS |

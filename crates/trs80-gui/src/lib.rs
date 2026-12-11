@@ -138,8 +138,8 @@ fn first_scale(monitor: egui::Vec2, extra_width: f32) -> f32 {
 ///
 /// A remembered `bool` desynchronises the moment the window goes full screen by any
 /// other route: the green button, the window menu, or the system's own shortcut. Then
-/// the button says "Full screen" while the window already is one, and pressing it sends
-/// a command that changes nothing.
+/// the View menu says "Enter Full Screen" while the window already is one, and choosing it
+/// sends a command that changes nothing.
 ///
 /// Always `ViewportId::ROOT`: the settings window is a viewport of its own, so asking
 /// the current one from there reports the settings window instead of the machine.
@@ -677,7 +677,7 @@ impl eframe::App for App {
         if !dirty.is_empty() {
             wrong.push(format!(
                 "{} has unsaved changes; \
-                 tick \"Write disks with unsaved changes back\" on the General tab, \
+                 switch on \"Write Disks with Unsaved Changes Back\" on the General tab, \
                  or press Write back on the Storage pane, or Write on the toolbar",
                 dirty.join(", ")
             ));

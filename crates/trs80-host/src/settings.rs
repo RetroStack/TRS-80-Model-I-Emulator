@@ -39,9 +39,9 @@ pub const SETTINGS_VERSION: u32 = 1;
 
 /// The banner written above every saved file.
 const BANNER: &str = "\
-# Written by the TRS-80 emulator when \"Save settings now\" is pressed on the Settings
-# window's General tab, or when the window closes with \"Save these settings\" ticked under
-# \"When the window closes\".
+# Written by the TRS-80 emulator when \"Save Settings Now\" is pressed on the Settings
+# window's General tab, or when the window closes with \"Save These Settings\" switched on
+# under \"When the Window Closes\".
 #
 # A command-line flag always beats anything in here. Delete this file to go back to the
 # defaults, or start with --no-config to ignore it once.

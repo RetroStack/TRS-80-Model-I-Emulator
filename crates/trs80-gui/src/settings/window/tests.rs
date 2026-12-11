@@ -4,23 +4,17 @@ use egui_kittest::Harness;
 use trs80_core::MachineConfig;
 use trs80_host::Speed;
 
-/// Full screen on the Display tab closes Settings first. On macOS a full-screen window is a
-/// Space of its own, and Settings was left on the other one, out of reach; the tip said not
-/// to use the button at all.
+/// Entering full screen closes Settings first. On macOS a full-screen window is a Space of its
+/// own, and Settings was left on the other one, out of reach; the tip said not to use the
+/// button at all. The Display tab's button did this; the command, which the menu, the key and
+/// the toolbar run, does it now.
 #[test]
 fn full_screen_closes_settings_first() {
-    use egui_kittest::kittest::Queryable;
     let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
     app.show_settings = true;
     let view = (**app.session.view()).clone();
-    {
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(700.0, 900.0))
-            .build_ui(|ui| app.settings_display_tab(ui, &view));
-        harness.run();
-        harness.get_by_label("Full screen").click();
-        harness.run();
-    }
+    let ctx = egui::Context::default();
+    app.run(crate::commands::Command::FullScreen, &view, &ctx);
     assert!(!app.show_settings);
     app.session.shutdown();
 }
@@ -437,7 +431,7 @@ fn the_input_tab_names_every_function_key() {
         if let Some((a, b)) = label.split_once(" – ") {
             matches!((number(a), number(b)), (Some(a), Some(b)) if (a..=b).contains(&n))
         } else {
-            label.split(" / ").any(|k| number(k) == Some(n))
+            (label.split(" / ").flat_map(|k| k.split(" · "))).any(|k| number(k) == Some(n))
         }
     };
     for key in crate::input::FUNCTION_KEYS {
@@ -462,5 +456,52 @@ fn settings_opens_on_general_unless_changes_wait() {
     assert_eq!(app.opening_tab(), Tab::Machine, "Machine where any are");
     app.model.revert();
     assert_eq!(app.opening_tab(), Tab::General);
+    app.session.shutdown();
+}
+
+/// Every tab's rows end inside the window, short of its margin, at the width Settings opens at
+/// and at the smallest it can be made: a section's box and its Browse… ran past the right-hand
+/// edge.
+#[test]
+fn every_tab_fits_inside_the_window() {
+    use egui_kittest::kittest::NodeT as _;
+    let mut app = crate::testkit::app(MachineConfig::ei_48k_disk(), Speed::Paused);
+    let view = (**app.session.view()).clone();
+    for width in [WIDTH, MIN_SETTINGS.x] {
+        for tab in Tab::ALL {
+            app.tab = tab;
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(width, 1600.0))
+                .build(|ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            crate::testkit::themed(ui);
+                            app.settings_layout(ui, &view)
+                        });
+                });
+            harness.run();
+            let edge = width - 4.0;
+            let past: Vec<String> = harness
+                .root()
+                .children_recursive()
+                // A label, not its text run: egui places a centred label's text run half the
+                // label's width to the right of where it draws it.
+                .filter(|n| n.accesskit_node().role() != Role::TextRun)
+                .filter(|n| n.rect().max.x > edge)
+                .map(|n| {
+                    let r = n.rect();
+                    let n = n.accesskit_node();
+                    format!(
+                        "{:?} {:?} to {}",
+                        n.role(),
+                        n.label().or(n.value()),
+                        r.max.x
+                    )
+                })
+                .collect();
+            assert!(past.is_empty(), "{} at {width}: {past:?}", tab.title());
+        }
+    }
     app.session.shutdown();
 }

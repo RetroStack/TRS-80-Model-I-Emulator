@@ -2,232 +2,264 @@
 //! the machine is.
 
 use super::*;
+// The form kit's section, which takes the place of the old heading-and-rows one here.
+use crate::form::{section, switch};
 
 impl App {
-    /// How the picture is drawn. None of it touches the machine.
+    /// How the picture is drawn. None of it touches the machine. Full screen is in the View
+    /// menu and on the toolbar, and the screenshot in the File menu and on the toolbar.
     pub(super) fn settings_display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        crate::widgets::group(ui, "The picture");
-        ui.checkbox(&mut self.scanlines, "Scanline gaps")
-            .on_hover_text(
-                "dim alternate raster lines, the way a photograph of the real tube looks",
+        let focus = crate::Focus::Takes;
+        section(ui, Some("The Picture"), None, focus, |rows| {
+            rows.row(
+                "Scanline Gaps",
+                Some("Dims alternate raster lines, the way a photograph of the real tube looks."),
+                |ui, _| switch(ui, &mut self.scanlines, "Scanline Gaps", focus),
             );
-        ui.checkbox(&mut self.green, "Green phosphor")
-            .on_hover_text("for anyone who had a monitor rather than a television");
+            rows.row(
+                "Green Phosphor",
+                Some("For anyone who had a monitor rather than a television."),
+                |ui, _| switch(ui, &mut self.green, "Green Phosphor", focus),
+            );
+            rows.row(
+                "Crisp Scaling",
+                Some(
+                    "A whole number of host pixels per dot: sharper, at the cost of a border \
+                     when the window is not a multiple of the raster.",
+                ),
+                |ui, _| switch(ui, &mut self.integer_scale, "Crisp Scaling", focus),
+            );
+        });
 
-        crate::widgets::group(ui, "What the machine is showing");
-        ui.label(format!(
-            "The machine is showing {}.",
-            if view.wide {
-                "32 columns"
-            } else {
-                "64 columns"
-            }
-        ));
-        if self.chargen.has_alt() {
-            ui.label(format!(
-                "Character generator {} is selected.",
-                if view.alt_charset { "B" } else { "A" }
-            ));
-        }
-        ui.small(
-            "Which generator is fitted, and whether the machine can switch, is on the Video tab.",
+        let footer = "Which generator is fitted, and whether the machine can switch, is on the \
+                      Video tab.";
+        section(
+            ui,
+            Some("What the Machine Is Showing"),
+            Some(footer),
+            focus,
+            |rows| {
+                rows.full(|ui| {
+                    let columns = if view.wide {
+                        "32 columns"
+                    } else {
+                        "64 columns"
+                    };
+                    ui.label(format!("The machine is showing {columns}."));
+                });
+                if self.chargen.has_alt() {
+                    rows.full(|ui| {
+                        let which = if view.alt_charset { "B" } else { "A" };
+                        ui.label(format!("Character generator {which} is selected."));
+                    });
+                }
+            },
         );
-
-        crate::widgets::group(ui, "The window");
-        ui.checkbox(&mut self.integer_scale, "Crisp scaling")
-            .on_hover_text(
-                "a whole number of host pixels per dot. Sharper, at the cost of a border when the window is not a multiple of the raster.",
-            );
-        // Reads the window's own state rather than a remembered flag, so it still says
-        // the right thing after the green button or the window menu has been used.
-        let full = crate::is_fullscreen(ui.ctx());
-        if ui
-            .button(if full {
-                "Leave full screen"
-            } else {
-                "Full screen"
-            })
-            .on_hover_text(
-                "Settings closes first: macOS gives a full-screen window a Space of its own. \
-                 The toolbar's Full leaves it; Esc is BREAK.",
-            )
-            .clicked()
-        {
-            // Closed first, rather than left on the other Space out of reach.
-            if !full {
-                self.show_settings = false;
-            }
-            crate::set_fullscreen(ui.ctx(), !full);
-        }
-
-        crate::widgets::group(ui, "Capture");
-        if ui
-            .button("Save screenshot…")
-            .on_hover_text("the machine's screen as a PNG, at four pixels per dot")
-            .clicked()
-        {
-            self.save_screenshot();
-        }
     }
 
     /// The emulator's own settings, rather than the emulated machine's.
     ///
     /// A tab of its own because what it saves spans every other one — the machine, the
     /// folders, the picture, the sound and what is loaded — so filing it under any single
-    /// tab would describe only a fraction of what the tick does.
+    /// tab would describe only a fraction of what the switch does.
     pub(super) fn settings_general_tab(&mut self, ui: &mut egui::Ui) {
+        let focus = crate::Focus::Takes;
         let save_to = self.save_to.clone();
 
         // Both things that happen on the way out, under one heading. They were a tab
         // apart — settings here, disks on Storage — which is two answers to one
         // question, and saying "when the window closes" twice is the same fault again.
-        crate::widgets::group(ui, "When the window closes");
-        if save_to.is_some() {
-            ui.checkbox(&mut self.save_on_exit, "Save these settings")
-                .on_hover_text(
-                    "the machine, the folders, the picture, the sound and what is \
-                     loaded. A command-line flag always beats the file.",
+        section(ui, Some("When the Window Closes"), None, focus, |rows| {
+            if save_to.is_some() {
+                let name = "Save These Settings";
+                rows.row(
+                    name,
+                    Some(
+                        "The machine, the folders, the picture, the sound and what is loaded. \
+                         A command-line flag always beats the file.",
+                    ),
+                    |ui, _| switch(ui, &mut self.save_on_exit, name, focus),
                 );
-        }
-        ui.checkbox(
-            &mut self.write_back_on_exit,
-            "Write disks with unsaved changes back to their files",
-        )
-        .on_hover_text(
-            "the same write-back the Storage pane's button does, run on the way out — \
-             this is what --save-disks does on the command line",
-        );
+            }
+            let name = "Write Disks with Unsaved Changes Back to Their Files";
+            rows.row(
+                name,
+                Some(
+                    "The same write-back the Storage pane's Write Back does, run on the way out: \
+                     what --save-disks does on the command line.",
+                ),
+                |ui, _| switch(ui, &mut self.write_back_on_exit, name, focus),
+            );
+        });
 
-        crate::widgets::group(ui, "Folders");
         // Both of them, because they are the same kind of thing and are saved together.
-        // The disk one lived on Storage; the media one was only ever in the F8 window,
-        // so the Settings window never mentioned it at all.
-        crate::widgets::folder_row(
-            ui,
-            "Disk images",
-            &mut self.disk_dir,
-            "$TRS80_DISK_DIR, then ./disks",
-            "searched first, the same order --disk-dir uses",
-        );
-        crate::widgets::folder_row(
-            ui,
-            "Media",
-            &mut self.library_window.media_dir,
-            crate::library::MEDIA_FOLDERS,
-            "the tapes, disks and programs the Media pane (F8) lists — --media-dir",
-        );
+        section(ui, Some("Folders"), None, focus, |rows| {
+            rows.row(
+                "Disk Images",
+                Some("Searched first, in the order --disk-dir uses."),
+                |ui, said| {
+                    let hint = "$TRS80_DISK_DIR, then ./disks";
+                    folder_field(ui, &mut self.disk_dir, hint, "Disk images", said)
+                },
+            );
+            rows.row(
+                "Media",
+                Some("The tapes, disks and programs the Media pane (F8) lists: --media-dir."),
+                |ui, said| {
+                    let hint = crate::library::MEDIA_FOLDERS;
+                    folder_field(ui, &mut self.library_window.media_dir, hint, "Media", said)
+                },
+            );
+        });
 
-        crate::widgets::group(ui, "Saved settings");
         let Some(path) = save_to else {
-            // Nothing to offer rather than a tick that would do nothing: a run started
+            // Nothing to offer rather than a switch that would do nothing: a run started
             // with --no-config, the courtesy window over `trs80 mcp`, or a run whose
             // settings file could not be read owns no file. The last used to be told to
             // drop a --no-config it never passed; this window cannot tell which it is.
-            match &self.not_saving {
-                Some(why) => ui.small(format!(
+            let why = match &self.not_saving {
+                Some(why) => format!(
                     "Settings are not being saved this run: {why}. Name a file with --config \
                      to keep them."
-                )),
-                None => ui.small(
+                ),
+                None => String::from(
                     "Settings are not being saved this run: it was started with --no-config, \
-                     it is the window beside trs80 mcp, or the settings file here could not \
-                     be read. Name a file with --config to keep them.",
+                     it is the window beside trs80 mcp, or the settings file here could not be \
+                     read. Name a file with --config to keep them.",
                 ),
             };
+            section(ui, Some("Saved Settings"), None, focus, |rows| {
+                rows.full(|ui| ui.add(egui::Label::new(why).wrap()));
+            });
             return;
         };
         let shown = path.display().to_string();
-        let pressed = ui
-            .button("Save settings now")
-            .on_hover_text(format!(
-                "write {shown} without waiting for the window to close"
-            ))
-            .clicked();
+        // Which file, under the box rather than only in a tooltip: a tab about a file should say
+        // which, and it is the folder the emulator was started from, not otherwise seen here.
+        let footer =
+            format!("Written to {shown}. A command-line flag always beats what is saved here.");
+        let pressed = section(ui, Some("Saved Settings"), Some(&footer), focus, |rows| {
+            rows.full(|ui| {
+                ui.button("Save Settings Now")
+                    .on_hover_text(format!(
+                        "write {shown} without waiting for the window to close"
+                    ))
+                    .clicked()
+            })
+        });
         if pressed {
             self.save_settings_now();
         }
-        // On its own line rather than only in a tooltip: a tab about a file should say
-        // which file, and the answer is the directory the emulator was started from,
-        // which is not otherwise visible from in here.
-        ui.add_space(4.0);
-        ui.small(format!("Written to {shown}"));
-        ui.small("A command-line flag always beats what is saved here.");
     }
 
-    /// How the host keyboard reaches the matrix.
+    /// How the host keyboard reaches the matrix, and every key the window answers to: the
+    /// keymap's own, then the command table's, so the reference cannot drift from either.
     pub(super) fn settings_input_tab(&mut self, ui: &mut egui::Ui) {
-        crate::widgets::group(ui, "How typing reaches the machine");
-        ui.radio_value(
-            &mut self.key_mode,
-            KeyMode::Symbolic,
-            "Symbolic (comfortable)",
-        )
-        .on_hover_text("the character you typed, wherever it is on your keyboard");
-        ui.radio_value(
-            &mut self.key_mode,
-            KeyMode::Positional,
-            "Positional (for games)",
-        )
-        .on_hover_text(
-            "the matrix key in the same place, for a game that reads the matrix directly",
-        );
+        let focus = crate::Focus::Takes;
+        section(ui, Some("Typing"), None, focus, |rows| {
+            rows.row(
+                "Key Mode",
+                Some(
+                    "Symbolic sends the character you typed, wherever it is on your keyboard. \
+                     Positional sends the matrix key in the same place, for a game that reads \
+                     the matrix directly.",
+                ),
+                |ui, _| {
+                    let modes = [
+                        (KeyMode::Positional, "Positional"),
+                        (KeyMode::Symbolic, "Symbolic"),
+                    ];
+                    crate::form::segmented(ui, &mut self.key_mode, &modes, focus)
+                },
+            );
+        });
 
-        crate::widgets::group(ui, "Keys");
-        // These were two `ui.small` lines at the bottom of a scroll, so they vanished
-        // with the panel that carried them.
-        egui::Grid::new("keys")
-            .num_columns(2)
-            .spacing([16.0, 4.0])
-            .show(ui, |ui| {
-                for (key, means) in [
-                    ("Esc", "BREAK — stops a running BASIC program"),
-                    ("Home", "CLEAR"),
-                    (
-                        "Backspace",
-                        "left arrow, which the ROM treats as a destructive backspace",
-                    ),
-                    ("Tab", "left alone, so it can still move focus"),
-                    (
-                        "`",
-                        "@, in positional mode, which has no key there otherwise",
-                    ),
-                    (
-                        "F1 – F4",
-                        "quarter speed, authentic, four times, unthrottled",
-                    ),
-                    ("F5", "RESET button — a warm start, not a power cycle"),
-                    (
-                        "F6 / F7",
-                        "save and restore the state slot named on the Program pane",
-                    ),
-                    ("F8", "the Media pane, or hide the sidebar if it is showing"),
-                    (
-                        "F9",
-                        "the Debugger pane, or hide the sidebar if it is showing",
-                    ),
-                    ("F10", "this window"),
-                    ("F12", "assembler"),
-                    ("Shift+F12", "the assembler's Chat tab"),
-                    (
-                        "Cmd+V / Ctrl+V",
-                        "types what you copied into the machine, at the ROM's pace; what has \
-                         no key on a Model I is left out",
-                    ),
-                ] {
-                    ui.monospace(key);
-                    ui.label(means);
-                    ui.end_row();
-                }
-                // From the table the keys are read from, so the list cannot drift from them.
-                for c in crate::commands::Command::listed() {
-                    ui.monospace(c.both_key_texts().unwrap_or_default());
-                    ui.label(c.spec().does);
-                    ui.end_row();
-                }
-            });
-        ui.small(
-            "On macOS the function keys are brightness and volume unless \"use F1, F2, \
-             etc. as standard function keys\" is on, or you hold fn.",
-        );
+        let footer = "On macOS the function keys are brightness and volume unless \"use F1, F2, \
+                      etc. as standard function keys\" is on, or you hold fn.";
+        section(ui, Some("Keys"), Some(footer), focus, |rows| {
+            // The keymap's own keys, which are not commands.
+            let keymap = [
+                ("Esc", "BREAK — stops a running BASIC program"),
+                ("Home", "CLEAR"),
+                (
+                    "Backspace",
+                    "left arrow, which the ROM treats as a destructive backspace",
+                ),
+                ("Tab", "left alone, so it can still move between fields"),
+                (
+                    "`",
+                    "@, in positional mode, which has no key there otherwise",
+                ),
+                (
+                    "Cmd+V / Ctrl+V",
+                    "types what you copied into the machine, at the ROM's pace; what has no \
+                     key on a Model I is left out",
+                ),
+            ];
+            let keymap = keymap.map(|(key, means)| (key.to_owned(), means));
+            // From the table the keys are read from, function keys included.
+            let commands = crate::commands::Command::reference()
+                .map(|c| (c.reference_keys().unwrap_or_default(), c.spec().does));
+            key_list(rows.ui(), keymap.into_iter().chain(commands).collect());
+        });
     }
+}
+
+/// The key reference: each key in a column as wide as the widest, at most two fifths of the
+/// row, and what it does beside it, wrapping within the box. A grid kept every description on
+/// one line, and the longest ran past the window's edge.
+fn key_list(ui: &mut egui::Ui, keys: Vec<(String, &str)>) {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let widest = keys
+        .iter()
+        .map(|(key, _)| {
+            let galley = ui
+                .fonts(|f| f.layout_no_wrap(key.clone(), font.clone(), egui::Color32::PLACEHOLDER));
+            galley.size().x
+        })
+        .fold(0.0, f32::max);
+    let column = widest.min(ui.available_width() * 0.4);
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for (key, means) in keys {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let left = egui::Layout::left_to_right(egui::Align::TOP);
+            ui.allocate_ui_with_layout(egui::vec2(column, 0.0), left, |ui| {
+                ui.set_width(column);
+                ui.add(egui::Label::new(egui::RichText::new(key).monospace()).wrap())
+            });
+            ui.add(egui::Label::new(means).wrap());
+        });
+    }
+}
+
+/// A folder's field and then its Browse…, in the room the row leaves after its label: the field
+/// takes all of it but Browse…'s own width, measured, so the two end at the row's edge and are
+/// read and tabbed through in that order. Named for a screen reader by the row's label, `said`.
+fn folder_field(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    title: &str,
+    said: &egui::Response,
+) -> egui::Response {
+    const BROWSE: &str = "Browse…";
+    let text = egui::WidgetText::from(BROWSE);
+    let galley = text.into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+    let browse = galley.size().x + 2.0 * ui.spacing().button_padding.x;
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.with_layout(layout, |ui| {
+        let width = ui.available_width() - browse - ui.spacing().item_spacing.x;
+        let field = egui::TextEdit::singleline(value)
+            .desired_width(width)
+            .hint_text(hint);
+        let field = ui.add(field).labelled_by(said.id);
+        if ui.button(BROWSE).clicked() {
+            if let Some(p) = crate::widgets::pick_folder(title) {
+                *value = p.display().to_string();
+            }
+        }
+        field
+    })
+    .inner
 }

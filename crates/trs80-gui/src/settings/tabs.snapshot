@@ -5,18 +5,25 @@
   Button Machine
   Button Video
   Label These take effect at once.
-  Label When the window closes
-  CheckBox Save these settings
-  CheckBox Write disks with unsaved changes back to their files
+  Label When the Window Closes
+  Label Save These Settings
+  Button About Save These Settings
+  CheckBox Save These Settings
+  Label Write Disks with Unsaved Changes Back to Their Files
+  Button About Write Disks with Unsaved Changes Back to Their Files
+  CheckBox Write Disks with Unsaved Changes Back to Their Files
   Label Folders
-  Label Disk images
+  Label Disk Images
+  Button About Disk Images
+  TextInput Disk Images
   Button Browse…
   Label Media
+  Button About Media
+  TextInput Media
   Button Browse…
-  Label Saved settings
-  Button Save settings now
-  Label Written to /tmp/trs80-snapshot/trs80.toml
-  Label A command-line flag always beats what is saved here.
+  Label Saved Settings
+  Button Save Settings Now
+  Label Written to /tmp/trs80-snapshot/trs80.toml. A command-line flag always beats what is saved here.
 == Display ==
   Button General
   Button Display
@@ -24,17 +31,19 @@
   Button Machine
   Button Video
   Label These take effect at once.
-  Label The picture
-  CheckBox Scanline gaps
-  CheckBox Green phosphor
-  Label What the machine is showing
+  Label The Picture
+  Label Scanline Gaps
+  Button About Scanline Gaps
+  CheckBox Scanline Gaps
+  Label Green Phosphor
+  Button About Green Phosphor
+  CheckBox Green Phosphor
+  Label Crisp Scaling
+  Button About Crisp Scaling
+  CheckBox Crisp Scaling
+  Label What the Machine Is Showing
   Label The machine is showing 64 columns.
   Label Which generator is fitted, and whether the machine can switch, is on the Video tab.
-  Label The window
-  CheckBox Crisp scaling
-  Button Full screen
-  Label Capture
-  Button Save screenshot…
 == Input ==
   Button General
   Button Display
@@ -42,9 +51,11 @@
   Button Machine
   Button Video
   Label These take effect at once.
-  Label How typing reaches the machine
-  RadioButton Symbolic (comfortable)
-  RadioButton Positional (for games)
+  Label Typing
+  Label Key Mode
+  Button About Key Mode
+  Button Positional
+  Button Symbolic
   Label Keys
   Label Esc
   Label BREAK — stops a running BASIC program
@@ -53,25 +64,9 @@
   Label Backspace
   Label left arrow, which the ROM treats as a destructive backspace
   Label Tab
-  Label left alone, so it can still move focus
+  Label left alone, so it can still move between fields
   Label `
   Label @, in positional mode, which has no key there otherwise
-  Label F1 – F4
-  Label quarter speed, authentic, four times, unthrottled
-  Label F5
-  Label RESET button — a warm start, not a power cycle
-  Label F6 / F7
-  Label save and restore the state slot named on the Program pane
-  Label F8
-  Label the Media pane, or hide the sidebar if it is showing
-  Label F9
-  Label the Debugger pane, or hide the sidebar if it is showing
-  Label F10
-  Label this window
-  Label F12
-  Label assembler
-  Label Shift+F12
-  Label the assembler's Chat tab
   Label Cmd+V / Ctrl+V
   Label types what you copied into the machine, at the ROM's pace; what has no key on a Model I is left out
   Label Cmd+P / Ctrl+P
@@ -104,7 +99,7 @@
   Label show or hide the inspector beside the screen
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D
   Label write disks with unsaved changes back to their files
-  Label Cmd+, / Ctrl+,
+  Label Cmd+, / Ctrl+, · F10
   Label open or close Settings
   Label Cmd+Z / Ctrl+Z
   Label undo, in the field that has the keyboard
@@ -120,14 +115,32 @@
   Label select everything in the field
   Label Cmd+/ / Ctrl+/
   Label the keys and what they do, on Settings' Input tab
-  Label Cmd+1 / Ctrl+1
+  Label F1
+  Label run at a quarter of the real speed
+  Label F2
+  Label run at the real 1.774 MHz
+  Label F3
+  Label run four times as fast
+  Label F4
+  Label run as fast as this computer can
+  Label F5
+  Label the RESET button, a warm start
+  Label F6
+  Label save the machine into the slot named on the Program pane
+  Label F7
+  Label put back the state saved in that slot
+  Label Cmd+1 / Ctrl+1 · F8
   Label show the Media pane, or hide the sidebar if it is showing
   Label Cmd+2 / Ctrl+2
   Label show the Storage pane, or hide the sidebar if it is showing
   Label Cmd+3 / Ctrl+3
   Label show the Program pane, or hide the sidebar if it is showing
-  Label Cmd+4 / Ctrl+4
+  Label Cmd+4 / Ctrl+4 · F9
   Label show the Debugger pane, or hide the sidebar if it is showing
+  Label Shift+F12
+  Label the assembler's Chat tab
+  Label F12
+  Label show or hide the assembler
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
 == Machine ==
   Button General

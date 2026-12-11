@@ -226,7 +226,7 @@ impl App {
         Ok(())
     }
 
-    /// "Save settings now": write the file, and say in the window how that went.
+    /// "Save Settings Now": write the file, and say in the window how that went.
     ///
     /// A failure used to go only to stderr, which a window launched from an icon has nowhere
     /// to show, so the button seemed to do nothing.
@@ -348,7 +348,7 @@ mod tests {
         app.session.shutdown();
     }
 
-    /// "Save settings now" says so in the window when the file cannot be written.
+    /// "Save Settings Now" says so in the window when the file cannot be written.
     ///
     /// The failure went only to stderr, which a window launched from an icon has nowhere to
     /// show: the button seemed to do nothing, and the file stayed unwritten.

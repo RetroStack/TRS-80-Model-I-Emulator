@@ -646,12 +646,25 @@ impl Command {
         })
     }
 
-    /// The commands the Input tab lists from the table: those with Cmd or Ctrl. The function
-    /// keys it lists by hand, each with what it means.
-    pub(crate) fn listed() -> impl Iterator<Item = Command> {
-        Command::ALL
-            .into_iter()
-            .filter(|c| c.keys(MAC).is_some() && !c.on_function_key())
+    /// The commands the Input tab's key reference lists: every one with a key, function keys
+    /// included, in the table's order.
+    pub(crate) fn reference() -> impl Iterator<Item = Command> {
+        Command::ALL.into_iter().filter(|c| c.keys(MAC).is_some())
+    }
+
+    /// Its keys as the Input tab's reference gives them: both systems', said once where they are
+    /// the same ("F5"), and its second key after a dot ("Cmd+1 / Ctrl+1 · F8").
+    pub(crate) fn reference_keys(self) -> Option<String> {
+        let (mac, other) = (self.key_text(true)?, self.key_text(false)?);
+        let mut keys = match mac == other {
+            true => mac,
+            false => self.both_key_texts()?,
+        };
+        if let Some(alt) = self.spec().alt {
+            keys.push_str(" · ");
+            keys.push_str(alt.logical_key.name());
+        }
+        Some(keys)
     }
 
     /// What the command is called now: Pause or Resume, Enter or Exit Full Screen, and Copy
@@ -908,7 +921,16 @@ impl App {
             }
             Command::MediaLibrary => self.toggle_pane(ctx, Pane::Media),
             Command::Debugger => self.toggle_pane(ctx, Pane::Debugger),
-            Command::FullScreen => crate::set_fullscreen(ctx, !crate::is_fullscreen(ctx)),
+            Command::FullScreen => {
+                let full = crate::is_fullscreen(ctx);
+                // Settings closes first: macOS gives a full-screen window a Space of its own,
+                // and Settings was left on the other one, out of reach. The Display tab's
+                // button did this; the menu, the key and the toolbar do it now.
+                if !full {
+                    self.show_settings = false;
+                }
+                crate::set_fullscreen(ctx, !full);
+            }
             Command::Assembler => self.show_editor = !self.show_editor,
             // Straight to the chat, which was the assembler's sixth tab and found only by
             // looking.

@@ -278,20 +278,9 @@ pub(crate) fn pick_folder(title: &str) -> Option<PathBuf> {
 }
 
 /// A path field and its Browse… button: the field's response, and whether Browse… filled
-/// it. `pick` says what Browse… offers. Each caller keeps its own test of whether the path
-/// is ready; this only draws the two and fills the one from the other.
-pub(crate) fn path_field(
-    ui: &mut egui::Ui,
-    value: &mut String,
-    hint: &str,
-    width: f32,
-    pick: Pick,
-) -> (egui::Response, bool) {
-    path_field_with(ui, value, hint, width, pick, Focus::Takes)
-}
-
-/// [`path_field`], with its Browse… button taking the focus or not: never in the main window's
-/// panes.
+/// it. `pick` says what Browse… offers, and `focus` whether the button takes the keyboard:
+/// never in the main window's panes. Each caller keeps its own test of whether the path is
+/// ready; this only draws the two and fills the one from the other.
 pub(crate) fn path_field_with(
     ui: &mut egui::Ui,
     value: &mut String,
@@ -346,20 +335,4 @@ pub(crate) fn grid(id: &str) -> egui::Grid {
         .num_columns(2)
         .min_col_width(LABEL_COL)
         .spacing([16.0, 6.0])
-}
-
-/// A folder field with a Browse button. Two of them now, spelled once.
-pub(crate) fn folder_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut String,
-    hint: &str,
-    help: &str,
-) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        let folder = Pick::Folder { title: label };
-        let (field, _) = path_field(ui, value, hint, 240.0, folder);
-        field.on_hover_text(help);
-    });
 }

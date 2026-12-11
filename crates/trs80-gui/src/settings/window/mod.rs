@@ -214,11 +214,10 @@ impl App {
     fn settings_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         self.settings_tabs(ui);
         ui.vertical_centered(|ui| {
-            ui.label(
-                egui::RichText::new(self.tab.scope())
-                    .font(crate::theme::caption())
-                    .weak(),
-            );
+            let scope = egui::RichText::new(self.tab.scope())
+                .font(crate::theme::caption())
+                .weak();
+            ui.add(egui::Label::new(scope).wrap());
         });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {

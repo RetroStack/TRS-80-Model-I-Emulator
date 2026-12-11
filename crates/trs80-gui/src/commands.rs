@@ -907,7 +907,9 @@ impl App {
                 self.speed_to(Speed::Unthrottled, speed_said(Speed::Unthrottled))
             }
             Command::Settings => match self.show_settings {
-                true => self.show_settings = false,
+                true => {
+                    self.close_settings();
+                }
                 false => self.open_settings(),
             },
             Command::Step => DebugAction::Step.act(&self.session),
@@ -924,8 +926,9 @@ impl App {
                 // Settings closes first: macOS gives a full-screen window a Space of its own,
                 // and Settings was left on the other one, out of reach. The Display tab's
                 // button did this; the menu, the key and the toolbar do it now.
-                if !full {
-                    self.show_settings = false;
+                // Not while it asks about a key typed in its Chat tab: that is answered first.
+                if !full && self.show_settings && !self.close_settings() {
+                    return;
                 }
                 crate::set_fullscreen(ctx, !full);
             }
@@ -961,7 +964,9 @@ impl App {
     pub(crate) fn close_window(&mut self, front: Front) {
         match front {
             Front::Assembler => self.editor_command(EditorCommand::Close),
-            Front::Settings => self.show_settings = false,
+            Front::Settings => {
+                self.close_settings();
+            }
             Front::Main => {}
         }
     }

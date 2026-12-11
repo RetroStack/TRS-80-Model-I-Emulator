@@ -32,13 +32,45 @@ pub(crate) fn app_with(
 ) -> App {
     let roms = Roms::embedded();
     let session = Session::spawn(config, roms.clone(), speed).expect("a machine thread");
-    App::new(
+    let mut app = App::new(
         session,
         &roms,
         MediaLibrary::from_dirs(media),
         Settings::default(),
         save_to,
-    )
+    );
+    app.chat = quiet_chat();
+    app
+}
+
+/// A keychain that keeps nothing, for a window under test: the system's would be asked for a key
+/// the moment Settings' Chat tab is drawn.
+struct NoKeys;
+
+impl crate::chat::Keys for NoKeys {
+    fn get(&self, _: trs80_chat::providers::Provider) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set(&self, _: trs80_chat::providers::Provider, _: &str) -> Result<(), String> {
+        Err("a window under test keeps no keys".to_string())
+    }
+    fn forget(&self, _: trs80_chat::providers::Provider) -> Result<(), String> {
+        Ok(())
+    }
+    // Named, so what the chat's settings say of it is the same on every system: with none, the
+    // note on Linux says how to get a keyring.
+    fn store(&self) -> Option<&'static str> {
+        Some("the test keychain")
+    }
+}
+
+/// The chat a window under test has: no keychain, no network, and every job run where it is
+/// asked for, so nothing leaves the test.
+fn quiet_chat() -> crate::chat::ChatTab {
+    let offline: crate::chat::Transport =
+        std::sync::Arc::new(|_, _| Err("a window under test is offline".to_string()));
+    let saved = trs80_host::settings::Chat::default();
+    crate::chat::ChatTab::new(&saved, offline, std::sync::Arc::new(NoKeys), true, None)
 }
 
 /// The window's look on the context a harness draws in, as the real window installs it when it

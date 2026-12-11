@@ -62,9 +62,7 @@ pub enum KeyTrouble {
 impl std::fmt::Display for KeyTrouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KeyTrouble::NotKept => {
-                f.write_str("No key is kept; add one in the settings (the gear)")
-            }
+            KeyTrouble::NotKept => f.write_str("No key is kept; add one in the chat's settings"),
             KeyTrouble::TypedGone => {
                 f.write_str("The key typed in the settings has gone; type it again")
             }

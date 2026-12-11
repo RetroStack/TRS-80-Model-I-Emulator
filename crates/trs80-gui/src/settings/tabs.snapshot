@@ -2,6 +2,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label These take effect at once.
@@ -28,6 +29,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label These take effect at once.
@@ -48,6 +50,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label These take effect at once.
@@ -142,10 +145,32 @@
   Label F12
   Label show or hide the assembler
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
+== Chat ==
+  Button General
+  Button Display
+  Button Input
+  Button Chat
+  Button Machine
+  Button Video
+  Label Save checks the key or the address, then the chat uses these.
+  Label Provider
+  ComboBox Provider: Claude (Anthropic)
+  Label Key
+  PasswordInput Key
+  Button Show the Key
+  Label Model
+  TextInput Model
+  Label Your prompts, your source and what the tools read from the machine go to Anthropic. / None kept; Save keeps it in the test keychain. / Files the model saves go to /tmp/trs80-snapshot/media/chat.
+  Button Save
+  Label Skills
+  Label The RetroStack skills are not downloaded. The chat works without them.
+  Button Check for Updates
+  Button Download
 == Machine › Model ==
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
@@ -172,6 +197,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
@@ -196,6 +222,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
@@ -224,6 +251,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
@@ -238,6 +266,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
@@ -253,6 +282,7 @@
   Button General
   Button Display
   Button Input
+  Button Chat
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.

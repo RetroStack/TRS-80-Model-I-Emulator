@@ -1,12 +1,13 @@
-//! The chat's settings form: the provider, its key and where it is kept, the model, and checking
-//! before saving.
+//! The chat's settings form, on Settings' Chat tab: the provider, its key and where it is kept,
+//! the model, and checking before saving; and the skills.
 
 use super::*;
+use crate::form::section;
 
 impl ChatTab {
     /// The settings: the provider, its key or Ollama's address, the model, what is sent where, and
-    /// the skills.
-    pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
+    /// the skills. Whether "Close and Drop the Key" was taken, which closes Settings.
+    pub(super) fn settings(&mut self, ui: &mut egui::Ui) -> bool {
         let store = self.keys.store();
         let ChatTab {
             settings,
@@ -16,195 +17,192 @@ impl ChatTab {
             ..
         } = self
         else {
-            return;
+            return false;
         };
         let Some(provider) = settings.form().map(|f| f.provider) else {
-            return;
+            return false;
         };
         let kept = settings.kept(provider);
         let Some(form) = settings.form_mut() else {
-            return;
+            return false;
         };
         let mut picked = form.provider;
         let idle = form.saving() == Saving::Idle;
         let (mut save, mut forget, mut close, mut again) = (false, false, false, false);
-        // Enter in a field does what Save does: Save never takes the keyboard.
+        // Enter in a field does what Save does.
         let mut entered = false;
         let (mut check_skills, mut download_skills) = (false, false);
         let skills = chat.skills_status();
-        egui::ScrollArea::vertical()
-            .id_salt("chat-settings")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("chat-settings-grid")
-                    .num_columns(2)
-                    .spacing([10.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("Provider");
-                        let combo = egui::ComboBox::from_id_salt("chat-provider")
-                            .selected_text(form.provider.name())
-                            .show_ui(ui, |ui| {
-                                for p in Provider::ALL {
-                                    ui.selectable_value(&mut picked, p, p.name());
-                                }
-                            });
-                        crate::named(&combo.response, "Provider", form.provider.name());
-                        ui.end_row();
-                        if form.provider.keyed() {
-                            let label = ui.label("Key");
-                            ui.horizontal(|ui| {
-                                // Held while Save is checking, so what is kept is what was
-                                // checked, and the field does not seem to say otherwise.
-                                let field = ui
-                                    .add_enabled(
-                                        idle,
-                                        egui::TextEdit::singleline(&mut form.key)
-                                            .password(!*reveal)
-                                            .hint_text(form.provider.key_hint())
-                                            .desired_width(240.0),
-                                    )
-                                    .labelled_by(label.id);
-                                entered |= submitted(ui, &field);
-                                // To check a paste: the field was always masked.
-                                let (word, tip) = match *reveal {
-                                    true => ("Hide the key", "mask the key again"),
-                                    false => ("Show the key", "show what was typed, to check it"),
-                                };
-                                if button(ui, word, true, tip) {
-                                    *reveal = !*reveal;
-                                }
-                                ui.small(kept_note(kept, store));
-                            });
-                        } else {
-                            let label = ui.label("Address");
-                            let field = ui
-                                .add_enabled(
-                                    idle,
-                                    egui::TextEdit::singleline(&mut form.address)
-                                        .hint_text(OLLAMA_ADDRESS)
-                                        .desired_width(240.0),
-                                )
-                                .labelled_by(label.id);
-                            entered |= submitted(ui, &field);
+        let focus = crate::Focus::Takes;
+        let left = egui::Layout::left_to_right(egui::Align::Center);
+
+        // Under the box: what is sent where, where a key is kept, and where the model's saves
+        // go. Nothing said where, so "the model saved game.bas" left nobody knowing where to
+        // look.
+        let mut footer = vec![form.provider.sends().to_string()];
+        let note = kept_note(kept, store);
+        if form.provider.keyed() && !note.is_empty() {
+            footer.push(capitalised(&note) + ".");
+        }
+        if let Some(folder) = &self.folder {
+            footer.push(format!("Files the model saves go to {}.", folder.display()));
+        }
+        let footer = footer.join("\n");
+        section(ui, None, Some(&footer), focus, |rows| {
+            rows.row("Provider", None, |ui, _| {
+                let combo = egui::ComboBox::from_id_salt("chat-provider")
+                    .selected_text(form.provider.name())
+                    .show_ui(ui, |ui| {
+                        for p in Provider::ALL {
+                            ui.selectable_value(&mut picked, p, p.name());
                         }
-                        ui.end_row();
-                        ui.label("Model");
-                        ui.horizontal(|ui| {
-                            let (list_again, typed) =
-                                model_picker(ui, form, chat.listing(), chat.listing_note());
-                            again = list_again;
-                            entered |= typed;
-                        });
-                        ui.end_row();
                     });
-                ui.add_space(4.0);
-                ui.label(form.provider.sends());
-                // Where the model's saves go. Nothing said, so "the model saved game.bas" left
-                // nobody knowing where to look.
-                if let Some(folder) = &self.folder {
-                    ui.small(format!("Files the model saves go to {}", folder.display()));
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    save = button(ui, "Save", idle, save_tip(form.provider.keyed()));
-                    if form.provider.keyed()
-                        && kept == Some(true)
-                        && button(
-                            ui,
-                            "Forget key",
-                            idle,
-                            // By its name: "the keychain" was wrong wherever the store is not one.
-                            &format!("take the key out of {}", store.unwrap_or("this window")),
-                        )
-                    {
-                        *asking = Some(Ask::Forget);
-                    }
-                    close = button(ui, "Close", true, "close the settings, keeping nothing");
-                    // A typed key is asked about first, as Clear and Forget key are: Close
-                    // dropped it without a word.
-                    if close && !form.key.trim().is_empty() {
-                        close = false;
-                        *asking = Some(Ask::Close);
-                    }
-                    match form.saving() {
-                        Saving::Idle => {}
-                        Saving::Checking => {
-                            ui.spinner();
-                            ui.small("checking");
+                crate::named(&combo.response, "Provider", form.provider.name());
+            });
+            if form.provider.keyed() {
+                rows.row("Key", None, |ui, said| {
+                    ui.with_layout(left, |ui| {
+                        // To check a paste: the field was always masked.
+                        let (word, tip) = match *reveal {
+                            true => ("Hide the Key", "mask the key again"),
+                            false => ("Show the Key", "show what was typed, to check it"),
+                        };
+                        let shown = egui::WidgetText::from(word);
+                        let galley =
+                            shown.into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+                        let button = galley.size().x + 2.0 * ui.spacing().button_padding.x;
+                        let width = ui.available_width() - button - ui.spacing().item_spacing.x;
+                        // Held while Save is checking, so what is kept is what was checked, and
+                        // the field does not seem to say otherwise.
+                        let field = egui::TextEdit::singleline(&mut form.key)
+                            .password(!*reveal)
+                            .hint_text(form.provider.key_hint())
+                            .margin(MARGIN)
+                            .desired_width(width - MARGIN.sum().x);
+                        let field = ui.add_enabled(idle, field).labelled_by(said.id);
+                        entered |= submitted(ui, &field);
+                        if take(ui, word, true, tip) {
+                            *reveal = !*reveal;
                         }
-                        Saving::Keeping => {
-                            ui.spinner();
-                            ui.small("keeping the key");
-                        }
-                    }
+                    });
                 });
-                // Forget key asks first: one click took the key out of the keychain.
-                if *asking == Some(Ask::Forget) {
-                    ui.horizontal(|ui| {
-                        let from = store.unwrap_or("this window");
-                        ui.colored_label(
-                            crate::theme::warn(ui.visuals()),
-                            format!("Take the {} key out of {from}?", form.provider.name()),
-                        );
-                        if button(
-                            ui,
-                            "Forget the key",
-                            idle,
-                            "it has to be typed again to use",
-                        ) {
-                            forget = true;
-                            *asking = None;
-                        }
-                        if button(ui, "Cancel", true, "keep the key") {
-                            *asking = None;
-                        }
-                    });
-                }
-                if *asking == Some(Ask::Close) && form.key.trim().is_empty() {
-                    *asking = None;
-                }
-                if *asking == Some(Ask::Close) {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(
-                            crate::theme::warn(ui.visuals()),
-                            "Close without keeping the key you typed?",
-                        );
-                        if button(
-                            ui,
-                            "Close and drop the key",
-                            true,
-                            "it has to be typed again to use",
-                        ) {
-                            close = true;
-                            *asking = None;
-                        }
-                        if button(ui, "Keep editing", true, "go back to the settings") {
-                            *asking = None;
-                        }
-                    });
-                }
-                if let Some((text, failed)) = form.said() {
-                    ui.colored_label(crate::theme::said(ui.visuals(), failed), text);
-                }
-                ui.separator();
-                ui.small(&skills.note);
-                ui.horizontal(|ui| {
-                    check_skills = button(
-                        ui,
-                        "Check for updates",
-                        skills.can_check,
-                        "ask GitHub whether there are newer skills; nothing is downloaded",
-                    );
-                    if let Some(label) = &skills.download {
-                        download_skills = button(
-                            ui,
-                            label,
-                            true,
-                            "download these skills from GitHub and keep them",
-                        );
-                    }
+            } else {
+                rows.row("Address", None, |ui, said| {
+                    let field = egui::TextEdit::singleline(&mut form.address)
+                        .hint_text(OLLAMA_ADDRESS)
+                        .margin(MARGIN)
+                        .desired_width(ui.available_width() - MARGIN.sum().x);
+                    let field = ui.add_enabled(idle, field).labelled_by(said.id);
+                    entered |= submitted(ui, &field);
+                });
+            }
+            rows.row("Model", None, |ui, said| {
+                ui.with_layout(left.with_main_wrap(true), |ui| {
+                    let (list_again, typed) =
+                        model_picker(ui, said, form, chat.listing(), chat.listing_note());
+                    again = list_again;
+                    entered |= typed;
                 });
             });
+        });
+
+        ui.horizontal(|ui| {
+            save = take(ui, "Save", idle, save_tip(form.provider.keyed()));
+            if form.provider.keyed()
+                && kept == Some(true)
+                && take(
+                    ui,
+                    "Forget Key",
+                    idle,
+                    // By its name: "the keychain" was wrong wherever the store is not one.
+                    &format!("take the key out of {}", store.unwrap_or("this window")),
+                )
+            {
+                *asking = Some(Ask::Forget);
+            }
+            match form.saving() {
+                Saving::Idle => {}
+                Saving::Checking => {
+                    ui.spinner();
+                    ui.small("checking");
+                }
+                Saving::Keeping => {
+                    ui.spinner();
+                    ui.small("keeping the key");
+                }
+            }
+        });
+        // Forget Key asks first: one click took the key out of the keychain.
+        if *asking == Some(Ask::Forget) {
+            ui.horizontal_wrapped(|ui| {
+                let from = store.unwrap_or("this window");
+                ui.colored_label(
+                    crate::theme::warn(ui.visuals()),
+                    format!("Take the {} key out of {from}?", form.provider.name()),
+                );
+                if take(
+                    ui,
+                    "Forget the Key",
+                    idle,
+                    "it has to be typed again to use",
+                ) {
+                    forget = true;
+                    *asking = None;
+                }
+                if take(ui, "Cancel", true, "keep the key") {
+                    *asking = None;
+                }
+            });
+        }
+        if *asking == Some(Ask::Close) && form.key.trim().is_empty() {
+            *asking = None;
+        }
+        // Settings closing with a key typed and not saved asks first, as Clear and Forget Key
+        // do: Close dropped it without a word.
+        if *asking == Some(Ask::Close) {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    crate::theme::warn(ui.visuals()),
+                    "Close without keeping the key you typed?",
+                );
+                if take(
+                    ui,
+                    "Close and Drop the Key",
+                    true,
+                    "it has to be typed again to use",
+                ) {
+                    close = true;
+                    *asking = None;
+                }
+                if take(ui, "Keep Editing", true, "go back to the settings") {
+                    *asking = None;
+                }
+            });
+        }
+        if let Some((text, failed)) = form.said() {
+            ui.colored_label(crate::theme::said(ui.visuals(), failed), text);
+        }
+        ui.add_space(crate::form::SECTION_GAP);
+
+        section(ui, Some("Skills"), None, focus, |rows| {
+            rows.full(|ui| ui.add(egui::Label::new(&skills.note).wrap()));
+            rows.full(|ui| {
+                check_skills = take(
+                    ui,
+                    "Check for Updates",
+                    skills.can_check,
+                    "ask GitHub whether there are newer skills; nothing is downloaded",
+                );
+                if let Some(label) = &skills.download {
+                    download_skills = take(
+                        ui,
+                        label,
+                        true,
+                        "download these skills from GitHub and keep them",
+                    );
+                }
+            });
+        });
         if check_skills {
             chat.skills_check();
         }
@@ -226,10 +224,21 @@ impl ChatTab {
         if forget {
             settings.forget();
         }
-        if close {
-            settings.close();
-        }
         self.serve();
+        close
+    }
+}
+
+/// A field's margin, which comes on top of the width it is given for its text.
+const MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
+
+/// `text` with its first letter a capital: the kept note is a fragment beside its field
+/// elsewhere, and a sentence under the box here.
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
@@ -259,6 +268,7 @@ pub(super) fn kept_note(kept: Option<bool>, store: Option<&str>) -> String {
 /// Returns whether the list is asked for again, and whether Enter was pressed in a typed model.
 pub(super) fn model_picker(
     ui: &mut egui::Ui,
+    said: &egui::Response,
     form: &mut Form,
     listing: &Listing,
     note: Option<&str>,
@@ -288,12 +298,13 @@ pub(super) fn model_picker(
             return (false, false);
         }
     }
-    let typed = ui.add(
-        egui::TextEdit::singleline(&mut form.model)
-            .hint_text("a model's id")
-            .desired_width(240.0),
-    );
-    typed.widget_info(|| egui::WidgetInfo::text_edit(typed.enabled(), "", &form.model, "Model"));
+    let typed = ui
+        .add(
+            egui::TextEdit::singleline(&mut form.model)
+                .hint_text("a model's id")
+                .desired_width(240.0),
+        )
+        .labelled_by(said.id);
     let entered = submitted(ui, &typed);
     match listing {
         Listing::Listing(p) if *p == form.provider => {
@@ -309,7 +320,7 @@ pub(super) fn model_picker(
         Listing::Failed(p, why) if *p == form.provider => {
             ui.colored_label(crate::theme::warn(ui.visuals()), why);
             return (
-                button(ui, "Try again", true, "ask for the list again"),
+                take(ui, "Try Again", true, "ask for the list again"),
                 entered,
             );
         }
@@ -333,11 +344,17 @@ pub(super) fn save_tip(keyed: bool) -> &'static str {
     }
 }
 
-/// A button here: never focused. One that can hold the focus lets Tab park on it, and the machine
-/// goes deaf with nothing on screen to say why. Only the inline question about unsaved changes
-/// takes the focus, so the keyboard can answer it.
+/// A button beside the prompt: never focused. One that can hold the focus lets Tab park on it,
+/// and the machine goes deaf with nothing on screen to say why. Only the inline question about
+/// unsaved changes takes the focus, so the keyboard can answer it.
 pub(super) fn button(ui: &mut egui::Ui, text: &str, enabled: bool, tip: &str) -> bool {
     crate::button(ui, text, enabled, tip, crate::Focus::Never)
+}
+
+/// A button in the settings, on Settings' Chat tab: it takes the keyboard, as everything in that
+/// window does, since the machine's keyboard is never in it.
+fn take(ui: &mut egui::Ui, text: &str, enabled: bool, tip: &str) -> bool {
+    crate::button(ui, text, enabled, tip, crate::Focus::Takes)
 }
 
 #[cfg(test)]

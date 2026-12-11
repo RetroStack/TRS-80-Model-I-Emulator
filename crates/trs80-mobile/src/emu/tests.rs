@@ -2288,7 +2288,7 @@ fn the_settings_check_a_key_and_list_the_models() {
     assert_eq!(state["models"]["state"], "failed");
     assert_eq!(
         state["models"]["why"],
-        "No key is kept; add one in the settings (the gear)"
+        "No key is kept; add one in the chat's settings"
     );
 
     let providers: serde_json::Value = serde_json::from_str(&Emu::chat_providers_json()).unwrap();

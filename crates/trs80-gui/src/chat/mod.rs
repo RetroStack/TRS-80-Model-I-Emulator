@@ -1,5 +1,5 @@
 //! The editor's Chat tab: a conversation with a language model that can work the machine and edit
-//! the source, with its settings behind a gear.
+//! the source. Its settings are on Settings' Chat tab, which "Chat Settings…" beside it opens.
 //!
 //! The conversation is `trs80-chat`'s, which decides what is sent, what came back and what happens
 //! next. This draws it and carries what it asks for. Each request goes out through curl on a thread
@@ -25,7 +25,8 @@ use trs80_chat::{Chat, Job, Key, KeyTrouble, Listing, Row, Setup};
 use trs80_host::fetch::{Downloader, Http};
 use trs80_host::keychain::{self, Keychain};
 mod keys;
-use keys::{curl, Keys, SystemKeys, Transport};
+use keys::{curl, SystemKeys};
+pub(crate) use keys::{Keys, Transport};
 mod form;
 use form::button;
 mod transcript;
@@ -286,21 +287,34 @@ impl ChatTab {
         }
     }
 
-    /// The gear: open the settings, or close them.
-    pub(crate) fn toggle_settings(&mut self) {
-        if let Some(chat) = &mut self.chat {
-            self.settings.toggle(chat);
+    /// Open the form on what is in use, unless it is open: Settings' Chat tab shows it whenever
+    /// it is shown, and again after a Save, which closes it.
+    pub(crate) fn open_form(&mut self) {
+        if self.settings.form().is_some() {
+            return;
         }
-        self.serve();
-    }
-
-    /// Open the settings, as the gear does when they are closed.
-    #[cfg(test)]
-    fn open_settings(&mut self) {
         if let Some(chat) = &mut self.chat {
             self.settings.open(chat);
         }
         self.serve();
+    }
+
+    /// Close the form, keeping nothing typed in it, as Settings closes.
+    pub(crate) fn close_form(&mut self) {
+        self.settings.close();
+        if matches!(self.asking, Some(Ask::Forget | Ask::Close)) {
+            self.asking = None;
+        }
+    }
+
+    /// Whether the form holds a key typed and not saved, which closing Settings would drop.
+    pub(crate) fn typed_key_waiting(&self) -> bool {
+        (self.settings.form()).is_some_and(|f| !f.key.trim().is_empty())
+    }
+
+    /// Ask whether to drop the typed key, as Settings is asked to close with one.
+    pub(crate) fn ask_close(&mut self) {
+        self.asking = Some(Ask::Close);
     }
 
     /// Carry out what the settings are waiting on: the keychain, off the window's thread, and the
@@ -457,19 +471,18 @@ impl ChatTab {
 
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
     ///
-    /// With the settings open, what to do in them: the shared hint sends a person to the gear,
-    /// and the settings are already on screen.
+    /// With the form open, what to do in it, on Settings' Chat tab.
     pub(crate) fn hint(&self) -> String {
         if let Some(form) = self.settings.form() {
             let keyless = form.provider.keyed() && self.settings.kept(form.provider) == Some(false);
             if keyless && form.key.trim().is_empty() {
-                return "Paste a key above and press Save.".to_string();
+                return "Paste a key in Chat Settings and press Save.".to_string();
             }
             if form.model.trim().is_empty() {
-                return "Choose a model above and press Save.".to_string();
+                return "Choose a model in Chat Settings and press Save.".to_string();
             }
             if keyless {
-                return "Press Save above to check the key and keep it.".to_string();
+                return "Press Save in Chat Settings to check the key and keep it.".to_string();
             }
         }
         self.settings.hint()
@@ -532,7 +545,7 @@ impl App {
     /// keeps a settings file. A file not written yet gets the table alone.
     fn keep_chat_settings(&mut self) {
         let Some(path) = self.save_to.clone() else {
-            return;
+            return self.say("the chat uses these settings until the window closes");
         };
         let chat = self.chat.saved();
         let mut file = if path.exists() {
@@ -548,27 +561,50 @@ impl App {
             return self.fail(format!("the chat settings were not kept: {e}"));
         }
         self.started.chat = chat;
+        self.say("chat settings saved");
     }
 
-    /// The Chat tab: the transcript, or the settings while they are open, over the prompt.
-    pub(crate) fn chat_pane(&mut self, ui: &mut egui::Ui) {
+    /// Begin the conversation, the first time anything shows it.
+    fn chat_begun(&mut self) {
         if self.chat.chat.is_none() {
             let tools = self.chat_tools();
             self.chat.begin(tools);
         }
+    }
+
+    /// Settings' Chat tab: the provider, the key, the model and the skills, open whenever the tab
+    /// is shown. An unsaved form stays while Settings is open, whichever tab it shows, and goes
+    /// when it closes.
+    pub(crate) fn chat_settings_tab(&mut self, ui: &mut egui::Ui) {
+        self.chat_begun();
+        // A Save that took has closed the form and is listing the models: the form opens again
+        // once the list is in, rather than asking for it a second time.
+        let listing =
+            (self.chat.chat.as_ref()).is_some_and(|c| matches!(c.listing(), Listing::Listing(_)));
+        if self.chat.settings.form().is_none() && listing {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("listing the models");
+            });
+            return;
+        }
+        self.chat.open_form();
+        self.chat.folder = self.chat_parent().map(|p| p.join("chat"));
+        if self.chat.settings(ui) {
+            self.chat.close_form();
+            self.show_settings = false;
+        }
+    }
+
+    /// The editor's Chat tab: the transcript over the prompt.
+    pub(crate) fn chat_pane(&mut self, ui: &mut egui::Ui) {
+        self.chat_begun();
         egui::TopBottomPanel::bottom("chat-prompt")
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
             .show_inside(ui, |ui| self.chat_prompt(ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show_inside(ui, |ui| {
-                if self.chat.settings.form().is_some() {
-                    self.chat.folder = self.chat_parent().map(|p| p.join("chat"));
-                    self.chat.settings(ui);
-                } else {
-                    transcript(ui, &mut self.chat);
-                }
-            });
+            .show_inside(ui, |ui| transcript(ui, &mut self.chat));
     }
 
     /// The prompt, and what can be done with it: Send, which is Stop while an answer is coming;
@@ -680,8 +716,10 @@ impl App {
                 self.editor.take_model_text(source);
             }
         }
+        // The form opens on the address, naming it, in Settings, where it is.
         if ask_first {
             self.chat.confirm_first();
+            self.open_settings_at(crate::settings::window::Tab::Chat);
         }
     }
 }

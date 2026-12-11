@@ -41,13 +41,15 @@ impl App {
     ///
     /// The row ends in the fold: a chevron that takes the panel away, leaving this row where it
     /// was, and brings it back. A tab pressed while it is folded brings it back on that tab, which
-    /// is the only reason to press one then. Beside it, while the chat is showing, is the chat's
-    /// gear.
+    /// is the only reason to press one then. Beside it, while the chat is showing, is "Chat
+    /// Settings…", which opens Settings on its Chat tab.
     pub(crate) fn editor_pane_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let problems = self.editor.problems();
             let errors_now = self.editor.problems_key();
-            let chat_now = self.chat.chat.as_ref().map_or(0, trs80_chat::Chat::version);
+            // The conversation's rows, not the chat's version, which moves with anything its
+            // settings show: a model list or the skills, in Settings, marked the tab new.
+            let chat_now = (self.chat.chat.as_ref()).map_or(0, |c| c.rows().len() as u64);
             // What the open tab shows is seen.
             if self.editor.panel_open {
                 match self.editor.pane {
@@ -83,17 +85,18 @@ impl App {
                 if chevron(ui, self.editor.panel_open).clicked() {
                     self.editor.panel_open = !self.editor.panel_open;
                 }
+                // A link to Settings' Chat tab, where the provider, the key and the model are. It
+                // was a gear that put the form in place of the conversation.
                 let chatting = self.editor.pane == Pane::Chat && self.editor.panel_open;
-                if chatting
-                    && end_button(
-                        ui,
-                        Icon::Gear,
-                        "Chat settings",
-                        "the provider, its key and the model",
-                    )
-                    .clicked()
-                {
-                    self.chat.toggle_settings();
+                if chatting {
+                    let ink = crate::theme::accent(ui.visuals());
+                    let words = egui::RichText::new("Chat Settings…").color(ink);
+                    let link = ui
+                        .add(crate::widgets::click(words).frame(false))
+                        .on_hover_text("the provider, its key and the model, in Settings");
+                    if link.clicked() {
+                        self.open_settings_at(crate::settings::window::Tab::Chat);
+                    }
                 }
             });
         });

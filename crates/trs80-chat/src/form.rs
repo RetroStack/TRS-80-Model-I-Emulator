@@ -480,13 +480,10 @@ impl Settings {
             return format!("The keychain would not change the key: {why}.");
         }
         if s.provider.keyed() && self.kept(s.provider) == Some(false) {
-            return format!(
-                "Add a key for {} in the settings (the gear).",
-                s.provider.name()
-            );
+            return format!("Add a key for {} in Chat Settings.", s.provider.name());
         }
         if s.model.is_empty() {
-            return "Choose a model in the settings (the gear).".to_string();
+            return "Choose a model in Chat Settings.".to_string();
         }
         // "Ollama (your own machine)" is only true of an address on it.
         let who = if s.provider == Provider::Ollama && !ollama_is_local(&s.address) {

@@ -143,7 +143,9 @@ fn snapshot() -> String {
     let mut app = crate::testkit::app_with(
         MachineConfig::ei_48k_disk(),
         Speed::Paused,
-        Vec::new(),
+        // A fixed media folder, made up as the settings file is: the Chat tab says the chat's
+        // folder is in it, and with none it would be this user's own.
+        vec![std::path::PathBuf::from("/tmp/trs80-snapshot/media")],
         // A fixed, made-up path rather than a scratch directory: the General tab
         // prints it, so a real temporary name would change the snapshot every run.
         Some(std::path::PathBuf::from("/tmp/trs80-snapshot/trs80.toml")),
@@ -170,7 +172,8 @@ fn snapshot() -> String {
         }
     }
     app.session.shutdown();
-    out
+    // One separator on every system: the chat's folder is joined onto the media folder.
+    out.replace('\\', "/")
 }
 
 /// Every picker has a name and says its choice, and no two tick boxes on a tab share a name.
@@ -506,14 +509,27 @@ fn every_tab_fits_inside_the_window() {
                         });
                 });
             harness.run();
-            let edge = width - 4.0;
+            // A control ends inside its box: the panel's margin and the box's own. Prose, the
+            // headings and the footers under the boxes, may run to the panel's.
+            let controls = [
+                Role::Button,
+                Role::TextInput,
+                Role::PasswordInput,
+                Role::CheckBox,
+                Role::ComboBox,
+                Role::SpinButton,
+            ];
+            let edge = |role| match controls.contains(&role) {
+                true => width - 20.0 + 0.5,
+                false => width - 4.0,
+            };
             let past: Vec<String> = harness
                 .root()
                 .children_recursive()
                 // A label, not its text run: egui places a centred label's text run half the
                 // label's width to the right of where it draws it.
                 .filter(|n| n.accesskit_node().role() != Role::TextRun)
-                .filter(|n| n.rect().max.x > edge)
+                .filter(|n| n.rect().max.x > edge(n.accesskit_node().role()))
                 .map(|n| {
                     let r = n.rect();
                     let n = n.accesskit_node();

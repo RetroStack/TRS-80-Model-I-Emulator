@@ -39,6 +39,8 @@ pub enum Tab {
     Video,
     Display,
     Input,
+    /// The chat's provider, key and model, and its skills, with a Save of its own.
+    Chat,
 }
 
 impl Tab {
@@ -46,10 +48,11 @@ impl Tab {
     // spans every tab after it. Display and Input go with it, being the emulator's too, then
     // what the machine is; the tab bar puts a gap between the two. What is done to the machine
     // now is in the main window's sidebar.
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 6] = [
         Tab::General,
         Tab::Display,
         Tab::Input,
+        Tab::Chat,
         Tab::Machine,
         Tab::Video,
     ];
@@ -57,7 +60,7 @@ impl Tab {
     /// Which kind the tab is: how the emulator behaves (0), or what the machine is (1).
     pub(crate) fn kind(self) -> u8 {
         match self {
-            Tab::General | Tab::Display | Tab::Input => 0,
+            Tab::General | Tab::Display | Tab::Input | Tab::Chat => 0,
             Tab::Machine | Tab::Video => 1,
         }
     }
@@ -69,6 +72,7 @@ impl Tab {
             Tab::General => Icon::Gear,
             Tab::Display => Icon::Monitor,
             Tab::Input => Icon::Keyboard,
+            Tab::Chat => Icon::Bubble,
             Tab::Machine => Icon::Computer,
             Tab::Video => Icon::Glyph,
         }
@@ -79,6 +83,7 @@ impl Tab {
     fn scope(self) -> &'static str {
         match self {
             Tab::General | Tab::Display | Tab::Input => "These take effect at once.",
+            Tab::Chat => "Save checks the key or the address, then the chat uses these.",
             Tab::Machine | Tab::Video => {
                 "Changes wait for Apply and Restart, which builds the machine again."
             }
@@ -106,6 +111,7 @@ impl Tab {
             Tab::Display => "Display",
             Tab::Input => "Input",
             Tab::General => "General",
+            Tab::Chat => "Chat",
         }
     }
 }
@@ -255,7 +261,9 @@ impl App {
                     .open(&mut open)
                     .default_size([WIDTH, HEIGHT])
                     .show(ctx, |ui| self.settings_layout(ui, view));
-                self.show_settings = open;
+                if !open {
+                    self.close_settings();
+                }
             } else {
                 // On the panel's colour, so the band under the title bar is the window's own
                 // surface rather than the clear colour behind it.
@@ -266,8 +274,9 @@ impl App {
                         crate::toolbar::title_band(ui, crate::commands::MAC);
                         self.settings_layout(ui, view)
                     });
-                if ctx.input(|i| i.viewport().close_requested()) {
-                    self.show_settings = false;
+                // Kept open while a typed key is asked about, on the Chat tab.
+                if ctx.input(|i| i.viewport().close_requested()) && !self.close_settings() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
                 self.settings_typing = ctx.memory(|m| m.focused().is_some());
             }
@@ -317,6 +326,7 @@ impl App {
             Tab::Display => self.settings_display_tab(ui, view),
             Tab::General => self.settings_general_tab(ui),
             Tab::Input => self.settings_input_tab(ui),
+            Tab::Chat => self.chat_settings_tab(ui),
         });
     }
 
@@ -411,6 +421,26 @@ impl App {
         }
         self.tab = tab;
         self.show_settings = true;
+    }
+
+    /// Open Settings on `tab`, as "Chat Settings…" and the pane links do.
+    pub(crate) fn open_settings_at(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.show_settings = true;
+    }
+
+    /// Close Settings, as its close button, ⌘W, the gear and F10 do, dropping a chat form not
+    /// saved. With a key typed there and not saved it asks first, on the Chat tab, and stays open:
+    /// whether it closed.
+    pub(crate) fn close_settings(&mut self) -> bool {
+        if self.chat.typed_key_waiting() {
+            self.tab = Tab::Chat;
+            self.chat.ask_close();
+            return false;
+        }
+        self.chat.close_form();
+        self.show_settings = false;
+        true
     }
 
     /// Open Settings on `part` of its tab, as a lamp does.

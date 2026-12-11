@@ -249,9 +249,12 @@ fn folder_field(
     let browse = galley.size().x + 2.0 * ui.spacing().button_padding.x;
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     ui.with_layout(layout, |ui| {
+        // The field's width is its text's: its margin comes on top.
+        let margin = egui::Margin::symmetric(4, 2);
         let width = ui.available_width() - browse - ui.spacing().item_spacing.x;
         let field = egui::TextEdit::singleline(value)
-            .desired_width(width)
+            .margin(margin)
+            .desired_width(width - margin.sum().x)
             .hint_text(hint);
         let field = ui.add(field).labelled_by(said.id);
         if ui.button(BROWSE).clicked() {

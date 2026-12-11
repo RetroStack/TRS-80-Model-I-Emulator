@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::editor::Pane;
+use crate::settings::window::Tab;
 use crate::testkit::{self, Scratch};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -149,6 +150,8 @@ fn app_keeping(
     let inline = net.gate.is_none();
     app.chat = ChatTab::new(&saved, transport(net), keys.clone(), inline, skills_file);
     app.editor.pane = Pane::Chat;
+    // Settings open on its Chat tab, as "Chat Settings…" opens it, where the form is.
+    app.open_settings_at(Tab::Chat);
     app
 }
 
@@ -163,28 +166,40 @@ fn ready(keys: &Arc<FakeKeys>) -> trs80_host::settings::Chat {
     }
 }
 
-/// The tab as the editor draws it, pumped first as `update` does.
+/// The tab as the editor draws it, pumped first as `update` does, and beside it Settings' Chat
+/// tab while Settings is open on it.
 fn harness(app: App) -> Harness<'static, App> {
     Harness::builder()
-        .with_size(egui::vec2(760.0, 420.0))
+        .with_size(egui::vec2(1400.0, 620.0))
         .build_ui_state(
             |ui, app: &mut App| {
                 app.chat_pump(ui.ctx());
-                app.chat_pane(ui);
+                ui.columns(2, |side| {
+                    app.chat_pane(&mut side[0]);
+                    if app.show_settings && app.tab == Tab::Chat {
+                        app.chat_settings_tab(&mut side[1]);
+                    }
+                });
             },
             app,
         )
 }
 
-/// The whole editor, pumped the same way.
+/// The whole editor, pumped the same way, with Settings' Chat tab beside it while Settings is
+/// open on it.
 fn editor(app: App) -> Harness<'static, App> {
     let view = (**app.session.view()).clone();
     Harness::builder()
-        .with_size(egui::vec2(860.0, 620.0))
+        .with_size(egui::vec2(1500.0, 620.0))
         .build_ui_state(
             move |ui, app: &mut App| {
                 app.chat_pump(ui.ctx());
-                let _ = app.editor_layout(ui, &view);
+                ui.columns(2, |side| {
+                    let _ = app.editor_layout(&mut side[0], &view);
+                    if app.show_settings && app.tab == Tab::Chat {
+                        app.chat_settings_tab(&mut side[1]);
+                    }
+                });
             },
             app,
         )
@@ -232,7 +247,9 @@ fn a_far_ollama_from_the_settings_file_is_confirmed_before_it_is_sent_anything()
         model: Some("qwen3".into()),
         ollama_address: Some(FAR.into()),
     };
-    let mut harness = harness(app(&keys, &net, saved));
+    let mut app = app(&keys, &net, saved);
+    app.show_settings = false;
+    let mut harness = harness(app);
     harness.run();
     let hint = harness.state().chat.hint();
     assert!(hint.contains("10.9.9.9"), "the hint names the host: {hint}");
@@ -242,6 +259,8 @@ fn a_far_ollama_from_the_settings_file_is_confirmed_before_it_is_sent_anything()
     harness.get_by_label("Send").click();
     harness.run();
     assert!(net.carried(FAR).is_empty(), "the question went nowhere");
+    let opened = harness.state().show_settings && harness.state().tab == Tab::Chat;
+    assert!(opened, "Settings opened on its Chat tab");
     let said = text(&harness);
     assert!(
         said.contains("10.9.9.9") && said.contains("not this machine"),
@@ -251,7 +270,7 @@ fn a_far_ollama_from_the_settings_file_is_confirmed_before_it_is_sent_anything()
     // Save is the confirmation: the address is checked, and from then on it is used.
     net.answer(FAR, 200, r#"{"models": [{"name": "qwen3"}]}"#);
     harness.get_by_label("Save").click();
-    until(&mut harness, |app| app.chat.settings.form().is_none());
+    until(&mut harness, |app| !app.chat.needs_confirming());
     assert!(
         !net.carried(FAR).is_empty(),
         "the check went once Save was pressed"
@@ -367,23 +386,25 @@ fn the_settings_say_where_the_models_files_go() {
     harness.state().session.shutdown();
 }
 
-/// With no key kept, the settings open by themselves, saying what goes where.
+/// With no key kept, the form is open by itself, saying what goes where, and the prompt's hint
+/// sends a person to it in Chat Settings.
 #[test]
 fn with_no_key_the_settings_open_by_themselves() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
     let mut harness = harness(app(&keys, &net, Default::default()));
     harness.run();
+    assert!(harness.state().chat.hint().contains("Chat Settings"));
     let provider = harness.get_by_role_and_label(Role::ComboBox, "Provider");
     assert_eq!(provider.value().as_deref(), Some("Claude (Anthropic)"));
     let said = text(&harness);
     for words in [
-        "none kept; Save keeps it in the test keychain",
+        "None kept; Save keeps it in the test keychain.",
         "the tools read from the machine go to Anthropic.",
         "The RetroStack skills are not downloaded. The chat works without them.",
     ] {
         assert!(said.contains(words), "{words:?} is not in:\n{said}");
     }
-    assert!(harness.query_by_label("Check for updates").is_some());
+    assert!(harness.query_by_label("Check for Updates").is_some());
     assert!(harness.query_by_label("Download").is_some());
     assert!(
         net.carried(GITHUB).is_empty(),
@@ -438,7 +459,7 @@ fn skills_are_checked_downloaded_kept_and_used_again() {
         Some(file.clone()),
     ));
     first.run();
-    first.get_by_label("Check for updates").click();
+    first.get_by_label("Check for Updates").click();
     first.run();
     assert!(
         text(&first).contains("Version 0123456 is on GitHub."),
@@ -580,6 +601,8 @@ fn a_key_is_kept_only_once_its_check_passes() {
     );
 
     let list = r#"{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","created_at":"2026-01-01T00:00:00Z"}]}"#;
+    // The check, the list the Save asks for, and the list the form asks for as it opens again.
+    net.answer(MODELS, 200, list);
     net.answer(MODELS, 200, list);
     net.answer(MODELS, 200, list);
     let form = harness
@@ -592,9 +615,10 @@ fn a_key_is_kept_only_once_its_check_passes() {
     harness.get_by_label("Save").click();
     harness.run();
     assert_eq!(*keys.asked.lock().unwrap(), ["sk-ant-right"]);
+    // Saved, the form shows what is in use now: a key kept, which can be forgotten.
     assert!(
-        harness.query_by_label("Save").is_none(),
-        "the settings closed"
+        harness.query_by_label("Forget Key").is_some(),
+        "the form shows the key kept"
     );
     let saved = harness
         .state()
@@ -728,7 +752,7 @@ fn clear_asks_first_and_says_the_undo_goes_too() {
     harness.state().session.shutdown();
 }
 
-/// Forget key asks first: one click took the key out of the keychain.
+/// Forget Key asks first: one click took the key out of the keychain.
 #[test]
 fn forget_key_asks_first() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
@@ -738,10 +762,10 @@ fn forget_key_asks_first() {
     let mut harness = editor(app);
     harness.run();
     harness.get_by_label("Chat").click();
-    harness.run();
-    harness.get_by_label("Chat settings").click();
-    harness.run();
-    harness.get_by_label("Forget key").click();
+    for _ in 0..3 {
+        harness.run();
+    }
+    harness.get_by_label("Forget Key").click();
     harness.run();
     let has = |keys: &FakeKeys| keys.kept.lock().unwrap().contains_key(&Provider::Anthropic);
     assert!(has(&keys), "one click forgot the key");
@@ -749,9 +773,9 @@ fn forget_key_asks_first() {
     harness.get_by_label("Cancel").click();
     harness.run();
     assert!(has(&keys));
-    harness.get_by_label("Forget key").click();
+    harness.get_by_label("Forget Key").click();
     harness.run();
-    harness.get_by_label("Forget the key").click();
+    harness.get_by_label("Forget the Key").click();
     harness.run();
     assert!(!has(&keys), "the confirmed forget kept the key");
     harness.state().session.shutdown();
@@ -839,7 +863,7 @@ fn save_keeps_the_provider_and_model_in_the_settings_file() {
     );
     let mut harness = harness(app);
     harness.run();
-    harness.state_mut().chat.open_settings();
+    harness.state_mut().chat.open_form();
     harness.state_mut().chat.settings.form_mut().unwrap().model = "claude-next".into();
     harness.run();
     harness.get_by_label("Save").click();
@@ -858,13 +882,13 @@ fn the_key_can_be_shown_to_check_a_paste() {
     let mut harness = harness(app(&keys, &net, Default::default()));
     harness.run();
     assert!(harness.query_by_role(Role::PasswordInput).is_some());
-    harness.get_by_label("Show the key").click();
+    harness.get_by_label("Show the Key").click();
     harness.run();
     assert!(
         harness.query_by_role(Role::PasswordInput).is_none(),
         "shown"
     );
-    harness.get_by_label("Hide the key").click();
+    harness.get_by_label("Hide the Key").click();
     harness.run();
     assert!(
         harness.query_by_role(Role::PasswordInput).is_some(),
@@ -923,25 +947,32 @@ fn enter_in_the_key_field_saves() {
     harness.state().session.shutdown();
 }
 
-/// Close with a key typed and not saved asks first, as Clear and Forget key do. It dropped
-/// the key without a word.
+/// Closing Settings with a key typed and not saved asks first, on the Chat tab, as Clear and
+/// Forget Key do, and Settings stays open until it is answered. The form's Close dropped the key
+/// without a word.
 #[test]
 fn close_with_a_typed_key_asks_first() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
     let mut harness = harness(app(&keys, &net, Default::default()));
     harness.run();
     harness.state_mut().chat.settings.form_mut().unwrap().key = "sk-ant-typed".into();
+    harness.state_mut().tab = Tab::General;
+    assert!(
+        !harness.state_mut().close_settings(),
+        "it closed with the key"
+    );
     harness.run();
-    harness.get_by_label("Close").click();
-    harness.run();
-    assert!(harness.state().chat.settings.form().is_some(), "still open");
+    assert!(harness.state().show_settings, "still open");
+    assert_eq!(harness.state().tab, Tab::Chat, "on the tab it asks on");
+    assert!(harness.state().chat.settings.form().is_some());
     let said = text(&harness);
     assert!(
         said.contains("Close without keeping the key you typed?"),
         "{said}"
     );
-    harness.get_by_label("Close and drop the key").click();
+    harness.get_by_label("Close and Drop the Key").click();
     harness.run();
+    assert!(!harness.state().show_settings, "Settings closed");
     assert!(harness.state().chat.settings.form().is_none());
     harness.state().session.shutdown();
 }
@@ -956,7 +987,7 @@ fn the_model_picker_shows_the_models_name() {
     saved.model = Some("claude-opus-5-5".into());
     let mut harness = harness(app(&keys, &net, saved));
     harness.run();
-    harness.state_mut().chat.open_settings();
+    harness.state_mut().chat.open_form();
     for _ in 0..4 {
         harness.run();
     }
@@ -965,8 +996,7 @@ fn the_model_picker_shows_the_models_name() {
     harness.state().session.shutdown();
 }
 
-/// With the settings open, the prompt's hint says what to do in them, not to open them with
-/// the gear: they are already on screen.
+/// With the form open, the prompt's hint says what to do in it, in Chat Settings.
 #[test]
 fn the_hint_points_at_the_open_settings() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
@@ -975,7 +1005,7 @@ fn the_hint_points_at_the_open_settings() {
     assert!(harness.state().chat.settings.form().is_some());
     assert_eq!(
         harness.state().chat.hint(),
-        "Paste a key above and press Save."
+        "Paste a key in Chat Settings and press Save."
     );
     harness.state_mut().chat.settings.form_mut().unwrap().key = "sk-ant-typed".into();
     let hint = harness.state().chat.hint();
@@ -1000,7 +1030,7 @@ fn a_keychain_failure_with_the_settings_closed_is_kept_for_the_hint() {
         .hear(News::Saved(provider, Err("keychain locked".into())));
     let hint = app.chat.hint();
     assert!(hint.contains("keychain locked"), "{hint}");
-    app.chat.open_settings();
+    app.chat.open_form();
     let said = app
         .chat
         .settings
@@ -1084,31 +1114,33 @@ fn stop_ends_an_answer_and_a_late_reply_is_dropped() {
     harness.state().session.shutdown();
 }
 
-/// The gear is beside the fold only on the Chat tab. It opens the settings and closes them, and
-/// never takes the keyboard from the machine.
+/// "Chat Settings…" is beside the fold only on the Chat tab. It opens Settings on its Chat tab,
+/// where the form is, and never takes the keyboard from the machine. It was a gear that put the
+/// form in place of the conversation.
 #[test]
-fn the_gear_opens_the_settings_without_taking_the_keyboard() {
+fn chat_settings_opens_settings_on_its_chat_tab() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
     let saved = ready(&keys);
     let mut app = app(&keys, &net, saved);
+    app.show_settings = false;
     app.editor.pane = Pane::Registers;
     let mut harness = editor(app);
     harness.run();
-    assert!(harness.query_by_label("Chat settings").is_none());
+    assert!(harness.query_by_label("Chat Settings…").is_none());
     harness.get_by_label("Chat").click();
     harness.run();
-    // The editor has a Save of its own; Forget key is only ever the settings'.
+    // The editor has a Save of its own; Forget Key is only ever the settings'.
     assert!(
-        harness.query_by_label("Forget key").is_none(),
-        "with a key and a model, the settings wait for the gear"
+        harness.query_by_label("Forget Key").is_none(),
+        "Settings is closed"
     );
-    harness.get_by_label("Chat settings").click();
-    harness.run();
-    assert!(harness.query_by_label("Forget key").is_some());
-    assert!(!harness.ctx.wants_keyboard_input());
-    harness.get_by_label("Chat settings").click();
-    harness.run();
-    assert!(harness.query_by_label("Forget key").is_none());
+    harness.get_by_label("Chat Settings…").click();
+    for _ in 0..3 {
+        harness.run();
+    }
+    let opened = harness.state().show_settings && harness.state().tab == Tab::Chat;
+    assert!(opened, "Settings opened on its Chat tab");
+    assert!(harness.query_by_label("Forget Key").is_some());
     assert!(!harness.ctx.wants_keyboard_input());
     harness.state().session.shutdown();
 }

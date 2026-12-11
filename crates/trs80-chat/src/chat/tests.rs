@@ -479,7 +479,7 @@ fn a_key_that_could_not_be_had_is_said_as_such() {
     };
     assert_eq!(
         why,
-        "Claude (Anthropic): No key is kept; add one in the settings (the gear)"
+        "Claude (Anthropic): No key is kept; add one in the chat's settings"
     );
     assert!(!chat.busy());
 

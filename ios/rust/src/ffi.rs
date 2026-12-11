@@ -2110,7 +2110,7 @@ mod tests {
             (
                 CHAT_NO_KEY,
                 "",
-                "No key is kept; add one in the settings (the gear)",
+                "No key is kept; add one in the chat's settings",
             ),
             (
                 CHAT_TYPED_KEY_GONE,

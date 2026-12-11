@@ -1,4 +1,4 @@
-//! The tokenizer, checked against the ROM routine it reimplements.
+//! The tokeniser, checked against the ROM routine it reimplements.
 //!
 //! Each program is typed into a real machine through the real keyboard, and the
 //! resulting `[TXTTAB, VARTAB)` image is compared byte for byte against what this
@@ -8,7 +8,7 @@
 //!
 //! The corpus is uppercase because a stock Model I keyboard cannot produce anything
 //! else — the ROM's driver folds before CRUNCH ever sees a character, so a lowercase
-//! source would be testing the keyboard rather than the tokenizer.
+//! source would be testing the keyboard rather than the tokeniser.
 
 use trs80_basic::{detokenize_body, tokenize, Program, Tokens, TXTTAB, VARTAB};
 use trs80_core::InputSource;

@@ -38,6 +38,40 @@ cargo test -p trs80-mobile
 The apps' contract tests (`NativeContractTest.kt`, `NativeContractTests.swift`) read this
 crate's source by path, and check that the numbers and names each app keeps match it.
 
+## What both apps decide alike
+
+**A dot is half as wide as it is tall.** The machine draws 384 active dots inside a
+112-character line and 192 scanlines inside a 264-line frame, so the lit area is about 57%
+of the width and 73% of the height of a 4 : 3 tube. Square pixels stretch everything
+horizontally — which is what most screenshots of this machine on the internet do, and why
+the letters look wrong in them.
+
+The width the apps draw a dot at is the core's `PIXEL_ASPECT`.
+
+**Scanlines are half a dot tall.** At one output row per emulated dot the dimming could only
+darken whole rows, which at four screen pixels per dot is a four-pixel bar under every
+four-pixel dot: half the picture, in stripes. So the texture is twice as tall as the machine's
+screen, and the lower half of each dot is dimmed.
+
+**Activity is amber, not yellow.** A drive light is yellow, and pure yellow measures 1.01 : 1
+against a light background: invisible, not merely weak. The row is held to the 3 : 1 floor for
+a graphic carrying meaning with no words beside it.
+
+**Sound is off until it is switched on, and stays as it was left.** The sound lamp is the
+switch, as well as the one in Settings. "Why can I not hear anything" is a real question, and
+the answer is visible on the status bar rather than buried in a sheet.
+
+**Applying a machine change is a power cycle,** and the sheet says so. A Model I sizes its
+memory once, at power-on; pretending a running machine could gain RAM would be a lie with
+consequences.
+
+**A saved machine that this build refuses is dropped, not fatal.** If a preset is renamed or
+a configuration comes from a newer version, the app says why and forgets it, so the next
+launch is a working machine rather than the same failure for ever.
+
+Each app's README has the decisions that are its platform's own: when it pauses, where files
+are kept, and on iOS the kind of audio session.
+
 ## Where it sits
 
 Depends on `trs80-core`, `trs80-host`, `trs80-asm`, `trs80-agent` (loading a program, the

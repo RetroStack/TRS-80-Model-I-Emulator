@@ -5,7 +5,7 @@
 //! token is the entry's index plus `80h`, which is exactly how CRUNCH counts
 //! (`1BFE: LD B,7Fh`, incremented before each comparison).
 //!
-//! Reading it from the image means the tokenizer cannot drift from the machine it is
+//! Reading it from the image means the tokeniser cannot drift from the machine it is
 //! driving. The compiled-in copy below exists only so the crate works with no ROM to
 //! hand, and a test asserts the two are identical.
 
@@ -27,7 +27,7 @@ pub const T_REM: u8 = 0x93;
 pub const T_ELSE: u8 = 0x95;
 /// `GOTO`. The only keyword the ROM skips blanks inside — see [`Tokens::match_at`].
 pub const T_GOTO: u8 = 0x8D;
-/// `PRINT`, which is also what a bare `?` tokenizes to.
+/// `PRINT`, which is also what a bare `?` tokenises to.
 pub const T_PRINT: u8 = 0xB2;
 /// `'`: stored as `3A 93 FB`, three bytes, and LIST backs up over all four
 /// characters of the `:REM` it has already emitted.
@@ -98,7 +98,7 @@ impl Tokens {
     ///
     /// Returns `None` unless the result passes a sanity check, so a Level I image or
     /// a patched ROM falls back to the built-in table rather than silently producing
-    /// a tokenizer that disagrees with the machine.
+    /// a tokeniser that disagrees with the machine.
     pub fn from_rom(rom: &[u8]) -> Option<Tokens> {
         if rom.len() <= TABLE_BASE {
             return None;
@@ -165,10 +165,10 @@ impl Tokens {
     /// This is the ROM's algorithm — a **linear scan in table order**, not a
     /// longest-match — and it gives the same answer only because no keyword is a
     /// proper prefix of a later one. That invariant is asserted by test rather than
-    /// assumed, so a different ROM would be caught rather than mis-tokenized.
+    /// assumed, so a different ROM would be caught rather than mis-tokenised.
     ///
     /// Blanks inside a candidate are skipped **for `GOTO` and nothing else**, which is
-    /// why `GO TO` tokenizes as `GOTO` while `TAB (` does not tokenize as `TAB(`.
+    /// why `GO TO` tokenises as `GOTO` while `TAB (` does not tokenise as `TAB(`.
     ///
     /// The gate is explicit in the ROM at `1C23`:
     ///
@@ -295,7 +295,7 @@ mod tests {
 
     /// `1C25 CP 8Dh` gates the blank-skip on GOTO alone, so every other keyword must
     /// match its characters contiguously. Applying the skip to all of them made
-    /// `TAB (1)` tokenize as `TAB(` — a program the machine would never produce, on
+    /// `TAB (1)` tokenise as `TAB(` — a program the machine would never produce, on
     /// the path the agent surface and the CLI both use to inject BASIC.
     #[test]
     fn only_goto_looks_through_a_blank() {

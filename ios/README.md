@@ -240,20 +240,9 @@ nothing else calls a string-returning function directly.
 
 ## Decisions worth knowing about
 
-**A dot is half as wide as it is tall.** The machine draws 384 active dots inside a
-112-character line and 192 scanlines inside a 264-line frame, so the lit area is about 57%
-of the width and 73% of the height of a 4 : 3 tube. Square pixels stretch everything
-horizontally — which is what most screenshots of this machine on the internet do, and why
-the letters look wrong in them.
-
-**Scanlines are half a dot tall,** so the texture is twice as tall as the machine's screen
-and the lower half of each dot is dimmed. At one row per dot the dimming could only darken
-whole rows, which at four screen pixels per dot is a four-pixel bar under every four-pixel
-dot: half the picture, in stripes.
-
-**Activity is amber, not yellow.** A drive light is yellow, and pure yellow measures
-1.01 : 1 against a light background — invisible. The row is held to the 3 : 1 floor for a
-graphic carrying meaning with no words beside it.
+What both apps decide alike, the shape of a dot, the scanlines, the amber lamps, sound and
+what Apply does, is in [crates/trs80-mobile/README.md](../crates/trs80-mobile/README.md#what-both-apps-decide-alike).
+These are iOS's own.
 
 **Audio is `.ambient` and mixes with others.** An emulator is not a media player: it must
 respect the silent switch, must not stop what someone is already listening to, and has no
@@ -275,13 +264,6 @@ cause. Doing it at `deinit` would be too late: that is not guaranteed to run.
 **Files are copied into the container rather than opened where they lie.** A
 security-scoped URL is not guaranteed past the launch that produced it, and a disk that
 could not be written back after a restart would lose whatever was saved to it.
-
-**Applying a machine change is a power cycle,** and the sheet says so. A Model I sizes its
-memory once, at power-on.
-
-**A saved machine that this build refuses is dropped, not fatal.** If a preset is renamed
-or a configuration comes from a newer version, the app says why and clears it, so the next
-launch is a working 16K machine rather than the same failure for ever.
 
 ---
 
@@ -312,5 +294,6 @@ paste them into the issue with what you did.
 5. `ITSAppUsesNonExemptEncryption` is already `false` in `Info.plist`, so no export
    compliance questionnaire appears on every upload.
 
-The emulator ships Radio Shack's Level II ROM, which is what makes it a Model I rather than
-a machine that looks like one. Check the licence terms that apply to you before publishing.
+The app carries Radio Shack's Level II ROM compiled in, which is what makes it a Model I
+rather than a machine that looks like one; [NOTICE.md](../NOTICE.md) says whose it is. Check
+the licence terms that apply to you before publishing it on the App Store.

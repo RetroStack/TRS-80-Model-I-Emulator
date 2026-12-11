@@ -113,6 +113,20 @@ two bridge crates are outside the workspace and carry their own copies of some o
   view inside one of those is named for what it is, with no suffix: `MediaSheet`, `MemoryPane`,
   `StoreTab`, `LibraryRow`, `SpeedChip`.
 
+## Where an explanation lives
+
+- **Once.** A crate's README holds the detail of what that crate does; the root README says it
+  in a line and links there. Two copies of a paragraph drift apart, and a reader finds
+  whichever is wrong.
+- **The two phone READMEs mirror each other** section for section, and differ only where the
+  platforms do. What both apps decide alike is in
+  [crates/trs80-mobile/README.md](crates/trs80-mobile/README.md), and each links there.
+- **Help text is the exception.** `--help`, the MCP instructions and the agent's guide are read
+  where no README is, so they repeat what they need.
+- **Prose is British:** tokenise, colour, behaviour. A name keeps its own spelling: the
+  subcommands are `basic tokenize` and `basic detokenize`, and the functions behind them
+  `tokenize` and `detokenize`.
+
 ## Checking a change
 
 What CI runs, in the order it runs it (`.github/workflows/ci.yml`):

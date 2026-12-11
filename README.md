@@ -319,10 +319,8 @@ trs80 tape info game.cas              # what is on it, and whether the signal is
 trs80 run --load prog.asm --call 0x7D00
 ```
 
-`--audio` is off by default. The machine's only sound is games toggling the cassette
-port, which is not always something you want to hear, and a headless run should be
-silent. The capture behind it runs regardless, so an agent can ask what was played
-either way.
+Sound is off unless `--audio` turns it on; [the CLI's README](crates/trs80-cli/README.md) says
+why.
 
 The window's toolbar runs left to right from the machine's own switches — power, RESET,
 pause — through the speed slider to what goes in and out of it, with the Assembler, the debugger and
@@ -532,7 +530,7 @@ trs80-z80     the CPU. no_std, no required dependencies, generic over a Bus trai
 trs80-core    the machine: memory map, video, keyboard, cassette, floppy, serial
 trs80-tape    tape codecs: pulses <-> bits <-> CAS/CPT/WAV, and file framing
 trs80-disk    disk codecs: tracks <-> JV1/JV3/DMK, gaps and CRCs included
-trs80-basic   Level II tokenizer and detokenizer
+trs80-basic   Level II tokeniser and detokeniser
 trs80-asm     Z80 assembler, undocumented instructions included
 trs80-icon    the application's icon: the machine on a desk, drawn once
 trs80-retrostore  the RetroStore's Model I titles, and what loading one takes
@@ -623,7 +621,7 @@ because the specifications turned out to be wrong:
   loads — pins the pulse-edge convention against itself with no external ground truth.
   A separate test corrupts a SYSTEM checksum and asserts the loader prints `C` and
   **keeps going**, which every document says it does not.
-- **The tokenizer.** A corpus of programs is typed into a real machine through the real
+- **The tokeniser.** A corpus of programs is typed into a real machine through the real
   keyboard, and `[TXTTAB, VARTAB)` is compared byte for byte with what the crate
   produces from the same text. That validates against CRUNCH itself, edge cases
   included — it found a genuine gap on its first run.
@@ -692,7 +690,8 @@ space, so `--rom-image <FILE>` needs nothing but the file:
 bit 7 can reach it.
 
 The board is written up sheet by sheet, along with the Japanese variant, the Expansion
-Interface, the doublers and the serial card, in a separate repository: **TRS80_M1_Info**,
+Interface, the doublers and the serial card, in a separate repository:
+[**TRS-80-Model-I-Info**](https://github.com/RetroStack/TRS-80-Model-I-Info),
 whose `docs/` holds `schematics-model-1-rev-g.md`, `schematics-japanese-model-1.md`,
 `schematics-model-1-ei-rev-d.md`, `schematics-percom-doubler.md` and
 `schematics-model-1-rs232.md`. Every claim in it is checked by an executable assertion

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Level II BASIC tokenizer and detokenizer for the TRS-80 Model I"
+description = "Level II BASIC tokeniser and detokeniser for the TRS-80 Model I"
 
 [dependencies]
 

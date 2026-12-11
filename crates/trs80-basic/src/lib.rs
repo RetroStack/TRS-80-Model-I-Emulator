@@ -318,7 +318,7 @@ pub fn tokenize(src: &str, t: &Tokens) -> Result<Program, Vec<BasicError>> {
         if line.trim().is_empty() {
             continue;
         }
-        // The tokenizer works on bytes, so a character beyond ASCII would go in as the
+        // The tokeniser works on bytes, so a character beyond ASCII would go in as the
         // keyword tokens its UTF-8 bytes happen to be: a smart quote as COS, END and LINE.
         if let Some(character) = line.chars().find(|c| !c.is_ascii()) {
             errors.push(BasicError::NotInCharacterSet {
@@ -629,7 +629,7 @@ mod tests {
     /// A file saved with a byte-order mark tokenises, and a character the machine does not
     /// have is refused rather than stored as keyword tokens.
     ///
-    /// The tokenizer works on bytes. A leading U+FEFF was not trimmed, so line 1 had "no
+    /// The tokeniser works on bytes. A leading U+FEFF was not trimmed, so line 1 had "no
     /// line number"; and a smart quote never opened a string, so its three UTF-8 bytes went
     /// in as COS, END and LINE, while `café` stored C3 A9, which BASIC lists as ERR and NAME.
     #[test]

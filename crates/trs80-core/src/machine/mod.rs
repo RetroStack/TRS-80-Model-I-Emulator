@@ -114,7 +114,7 @@ impl Machine {
     /// The ROM images this machine was built with.
     ///
     /// Useful to anything that wants to read a table out of the ROM rather than
-    /// hardcode it — the BASIC tokenizer takes its keyword table this way, so it
+    /// hardcode it — the BASIC tokeniser takes its keyword table this way, so it
     /// cannot drift from the machine it is driving.
     pub fn roms(&self) -> &Roms {
         &self.roms

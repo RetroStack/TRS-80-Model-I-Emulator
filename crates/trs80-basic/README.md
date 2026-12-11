@@ -1,6 +1,6 @@
 # trs80-basic
 
-Level II BASIC tokenizer and detokenizer for the TRS-80 Model I.
+Level II BASIC tokeniser and detokeniser for the TRS-80 Model I.
 
 Source text in, the tokenised image BASIC keeps in memory out, and back again. The state
 machine was transcribed from the ROM — CRUNCH at `1BC0`–`1C8F` and LIST at
@@ -67,7 +67,7 @@ machine with the real ROM, types each of a corpus of programs in through the emu
 keyboard, and compares `[TXTTAB, VARTAB)` byte for byte with what this crate produces
 from the same text — then does the same for LIST in the other direction. That test found
 a genuine gap on its first run. The unit tests cover the edge cases it implies, including
-one that feeds all 256 byte values to the detokenizer to prove it cannot panic on
+one that feeds all 256 byte values to the detokeniser to prove it cannot panic on
 arbitrary RAM.
 
 ## Where it sits

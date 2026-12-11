@@ -11,9 +11,12 @@ The desktop window and both phone apps reworked after the design of Lectern, a m
 look, a menu bar, an inspector beside the screen, a Settings window and an About panel. The
 browser view and the command line stay as they are.
 
-No feature is removed. Every control keeps a home, and the README will list where each went.
+No feature is removed. Every control keeps a home: `trs80-gui`'s README lists where each of the
+window's went, and each phone's README where its sheets went.
 
-This entry grows as each phase lands.
+The version is 0.3.0, because the window's keys and where its controls live change what a person
+relies on. The workspace, both bridge crates and both apps say 0.3.0, which is what the release
+workflow checks a `v0.3.0` tag against.
 
 ### L1 — desktop foundations
 
@@ -244,6 +247,34 @@ This entry grows as each phase lands.
 - **Looked at in the simulator** on an iPhone 17 Pro held sideways and an iPad Pro 11-inch: every
   Settings page, the ⓘ popover, the marks and the discard question, About and Licences, the
   inspector as a sheet and as a column, and More.
+
+### L7 — close
+
+- **One name for each thing, on every front end.** A test reads what the desktop's menus, tabs
+  and panes, Android's string resources and iOS's string catalogue say.
+  - It holds 45 names to all three, ignoring case.
+  - It holds seven retired names to none: Setup, Preferences, Continue, Keyboard Shortcuts,
+    Licenses, Green Screen and Scanlines.
+  - It found both phones' ⓘ for Green Phosphor beginning "A green screen". It now reads as the
+    desktop's does.
+- **The READMEs:**
+  - the root README describes the window: menus, toolbar, sidebar and Settings, and the keys;
+  - `trs80-gui`'s has both platforms' keys, every part of the window, and the table of where each
+    old control went;
+  - each phone's has a "Where things are" section and the table of where its sheets went.
+- **0.3.0** everywhere the release check looks, and in the three lockfiles' trs80 crates.
+
+### Left for later
+
+- **UI-71's other half,** an iPad and Android tablet layout with the source and the screen side
+  by side. The sweep moved it to this rework, but the rework's plan never took it up: the phones'
+  assembler keeps its Screen tab. It waits for the owner to decide whether it is wanted.
+- **The phones' build numbers** (`versionCode`, `CURRENT_PROJECT_VERSION`) are still 1. A store
+  needs each upload's to be higher than the last.
+- **Not confirmed from this Mac:**
+  - the in-window menu bar on Windows and Linux, which CI builds and tests but no one has looked
+    at;
+  - both phone apps on real devices rather than an emulator and a simulator.
 
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 

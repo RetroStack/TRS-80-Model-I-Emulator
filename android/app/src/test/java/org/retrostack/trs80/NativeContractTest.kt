@@ -83,6 +83,25 @@ class NativeContractTest {
         assertEquals(rustConst("UNDO_SECONDS"), Native.UNDO_SECONDS)
     }
 
+    /**
+     * The colours the theme falls back on, if the library cannot answer, are the ones Rust
+     * serves: the same roles, and the same colour for each on light and on dark.
+     */
+    @Test
+    fun `the theme's fallback colours are Rust's`() {
+        fun hex(s: String) = s.replace("_", "").removePrefix("0x").toLong(16)
+        val rust = Regex("""\("(\w+)", (0x[0-9A-F_]+), (0x[0-9A-F_]+)\)""")
+            .findAll(crate("trs80-mobile/src/theme.rs"))
+            .map { Triple(it.groupValues[1], hex(it.groupValues[2]), hex(it.groupValues[3])) }
+            .toSet()
+        val app = Regex(""""(\w+)" to \((0x[0-9A-F_]+) to (0x[0-9A-F_]+)\)""")
+            .findAll(app("ui/Theme.kt"))
+            .map { Triple(it.groupValues[1], hex(it.groupValues[2]), hex(it.groupValues[3])) }
+            .toSet()
+        assertTrue("no roles were found to check", rust.size >= 3)
+        assertEquals(rust, app)
+    }
+
     @Test
     fun `text readouts have the same numbers on both sides`() {
         assertEquals(rustConst("TEXT_DETAILS"), Native.Text.DETAILS)

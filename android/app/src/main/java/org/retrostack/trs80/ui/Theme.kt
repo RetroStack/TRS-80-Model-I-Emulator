@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.platform.LocalDensity
 import org.retrostack.trs80.Lamp
+import org.retrostack.trs80.Native
+import org.retrostack.trs80.Readout
 
 /**
  * The colours, and the two decisions in them that are not taste.
@@ -55,11 +57,36 @@ private val DarkColors = darkColorScheme(
     error = Color(0xFFFF9048),
 )
 
-/** The green-screen conversion, for anyone who had a monitor rather than a television. */
-val Green = Color(0xFF66FF88)
+/**
+ * The colours Rust serves by role (`theme.rs`), for light and dark: what each role falls back on
+ * when the library cannot answer, as light to dark. A contract test holds these to Rust's.
+ */
+private val FALLBACK = mapOf(
+    "flash" to (0xFF9E7400 to 0xFFFFC83C),
+    "lamp_live" to (0xFF0A7A33 to 0xFF66FF88),
+    "lamp_attention" to (0xFF7A1200 to 0xFFFF9048),
+)
+
+/** The roles, as `light.flash` and `dark.flash`, read once. */
+private val ROLES: Map<String, Long> by lazy {
+    runCatching {
+        val o = Readout.obj("theme", Native.nativeText(0L, Native.Text.THEME, 0, 0))
+        buildMap {
+            for (mode in listOf("light", "dark")) {
+                val m = o.optJSONObject(mode) ?: continue
+                for (role in m.keys()) put("$mode.$role", m.getLong(role))
+            }
+        }
+    }.getOrDefault(emptyMap())
+}
+
+private fun role(name: String, dark: Boolean): Color {
+    val (light, onDark) = FALLBACK.getValue(name)
+    return Color(ROLES["${if (dark) "dark" else "light"}.$name"] ?: if (dark) onDark else light)
+}
 
 /** Activity. See the note above about why this is amber and not yellow. */
-fun flashColor(dark: Boolean): Color = if (dark) Color(0xFFFFC83C) else Color(0xFF9E7400)
+fun flashColor(dark: Boolean): Color = role("flash", dark)
 
 /** The colour a lamp burns at, before activity is taken into account. */
 fun lampColor(level: Lamp.Level, dark: Boolean, onSurface: Color): Color = when (level) {
@@ -67,8 +94,8 @@ fun lampColor(level: Lamp.Level, dark: Boolean, onSurface: Color): Color = when 
     // not-fitted read apart at 24 dp, which 0.6 never quite did.
     Lamp.Level.ABSENT -> onSurface.copy(alpha = 0.30f)
     Lamp.Level.IDLE -> onSurface
-    Lamp.Level.LIVE -> if (dark) Green else Color(0xFF0A7A33)
-    Lamp.Level.ATTENTION -> if (dark) Color(0xFFFF9048) else Color(0xFF7A1200)
+    Lamp.Level.LIVE -> role("lamp_live", dark)
+    Lamp.Level.ATTENTION -> role("lamp_attention", dark)
 }
 
 /**

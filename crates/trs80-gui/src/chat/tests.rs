@@ -551,7 +551,8 @@ fn the_chat_opens_with_room_above_its_prompt() {
 #[test]
 fn a_key_is_kept_only_once_its_check_passes() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
-    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
+    let refused =
+        r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
     net.answer(MODELS, 401, refused);
     let mut harness = harness(app(&keys, &net, Default::default()));
     harness.run();
@@ -847,5 +848,267 @@ fn save_keeps_the_provider_and_model_in_the_settings_file() {
     let kept = trs80_host::Settings::read(&file).expect("the file was written");
     assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
     assert_eq!(kept.chat.model.as_deref(), Some("claude-next"));
+    harness.state().session.shutdown();
+}
+
+/// The key field can show what was typed into it, to check a paste: it was always masked.
+#[test]
+fn the_key_can_be_shown_to_check_a_paste() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let mut harness = harness(app(&keys, &net, Default::default()));
+    harness.run();
+    assert!(harness.query_by_role(Role::PasswordInput).is_some());
+    harness.get_by_label("Show the key").click();
+    harness.run();
+    assert!(
+        harness.query_by_role(Role::PasswordInput).is_none(),
+        "shown"
+    );
+    harness.get_by_label("Hide the key").click();
+    harness.run();
+    assert!(
+        harness.query_by_role(Role::PasswordInput).is_some(),
+        "masked again"
+    );
+    harness.state().session.shutdown();
+}
+
+/// Each turn says whose it is: "You" over a question, and the provider and model it went to
+/// over the answer. Nothing said who had said what.
+#[test]
+fn each_turn_says_whose_it_is() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    net.answer(MESSAGES, 200, &says("Four."));
+    let mut harness = harness(app(&keys, &net, ready(&keys)));
+    harness.run();
+    type_prompt(&mut harness, "what is two and two");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let said = text(&harness);
+    let lines: Vec<&str> = said.lines().collect();
+    let at = |w: &str| {
+        lines
+            .iter()
+            .position(|l| *l == w)
+            .unwrap_or_else(|| panic!("{w:?} is not a line of:\n{said}"))
+    };
+    let model = "Claude (Anthropic) · claude-test";
+    assert!(at("You") < at("what is two and two"), "{said}");
+    assert!(at("what is two and two") < at(model), "{said}");
+    assert!(at(model) < at("Four."), "{said}");
+    harness.state().session.shutdown();
+}
+
+/// Enter in the key field does what Save does. Save never takes the keyboard, so the form
+/// could only be finished with the pointer.
+#[test]
+fn enter_in_the_key_field_saves() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let mut harness = harness(app(&keys, &net, Default::default()));
+    harness.run();
+    harness.get_by_role(Role::PasswordInput).focus();
+    harness.run();
+    harness
+        .get_by_role(Role::PasswordInput)
+        .type_text("sk-ant-typed");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(
+        net.carried(MODELS)
+            .iter()
+            .any(|c| c.key.as_deref() == Some("sk-ant-typed")),
+        "the typed key was checked"
+    );
+    harness.state().session.shutdown();
+}
+
+/// Close with a key typed and not saved asks first, as Clear and Forget key do. It dropped
+/// the key without a word.
+#[test]
+fn close_with_a_typed_key_asks_first() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let mut harness = harness(app(&keys, &net, Default::default()));
+    harness.run();
+    harness.state_mut().chat.settings.form_mut().unwrap().key = "sk-ant-typed".into();
+    harness.run();
+    harness.get_by_label("Close").click();
+    harness.run();
+    assert!(harness.state().chat.settings.form().is_some(), "still open");
+    let said = text(&harness);
+    assert!(
+        said.contains("Close without keeping the key you typed?"),
+        "{said}"
+    );
+    harness.get_by_label("Close and drop the key").click();
+    harness.run();
+    assert!(harness.state().chat.settings.form().is_none());
+    harness.state().session.shutdown();
+}
+
+/// The model picker shows the chosen model by its name, as the list does. It showed the id.
+#[test]
+fn the_model_picker_shows_the_models_name() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let list = r#"{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","created_at":"2026-01-01T00:00:00Z"}]}"#;
+    net.answer(MODELS, 200, list);
+    let mut saved = ready(&keys);
+    saved.model = Some("claude-opus-5-5".into());
+    let mut harness = harness(app(&keys, &net, saved));
+    harness.run();
+    harness.state_mut().chat.open_settings();
+    for _ in 0..4 {
+        harness.run();
+    }
+    let model = harness.get_by_role_and_label(Role::ComboBox, "Model");
+    assert_eq!(model.value().as_deref(), Some("Claude Opus 5.5"));
+    harness.state().session.shutdown();
+}
+
+/// With the settings open, the prompt's hint says what to do in them, not to open them with
+/// the gear: they are already on screen.
+#[test]
+fn the_hint_points_at_the_open_settings() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let mut harness = harness(app(&keys, &net, Default::default()));
+    harness.run();
+    assert!(harness.state().chat.settings.form().is_some());
+    assert_eq!(
+        harness.state().chat.hint(),
+        "Paste a key above and press Save."
+    );
+    harness.state_mut().chat.settings.form_mut().unwrap().key = "sk-ant-typed".into();
+    let hint = harness.state().chat.hint();
+    assert!(!hint.contains("gear"), "{hint}");
+    assert!(hint.contains("Save"), "{hint}");
+    harness.state().session.shutdown();
+}
+
+/// A keychain that will not keep a key, answering after the settings have closed, is said in
+/// the hint and in the settings when they open again. It was said only to an open form.
+#[test]
+fn a_keychain_failure_with_the_settings_closed_is_kept_for_the_hint() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let mut app = app(&keys, &net, ready(&keys));
+    // Begun, as the Chat tab begins it: a key is only ever kept after a Save, which needs the
+    // conversation the settings belong to.
+    let tools = app.chat_tools();
+    app.chat.begin(tools);
+    assert!(app.chat.settings.form().is_none());
+    let provider = app.chat.settings.setup().provider;
+    app.chat
+        .hear(News::Saved(provider, Err("keychain locked".into())));
+    let hint = app.chat.hint();
+    assert!(hint.contains("keychain locked"), "{hint}");
+    app.chat.open_settings();
+    let said = app
+        .chat
+        .settings
+        .form()
+        .and_then(|f| f.said())
+        .map(|(t, f)| (t.to_string(), f));
+    assert_eq!(said, Some(("keychain locked".to_string(), true)));
+    app.chat.hear(News::Saved(provider, Ok(())));
+    assert!(!app.chat.hint().contains("keychain locked"));
+    app.session.shutdown();
+}
+
+/// A key the keychain will not give up is said as that, not as "No answer came", which sent
+/// people looking at their network; and nothing is sent.
+#[test]
+fn a_key_the_keychain_refuses_is_said_and_nothing_goes() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let saved = ready(&keys);
+    *keys.refusal.lock().unwrap() = Some("denied".into());
+    let mut harness = harness(app(&keys, &net, saved));
+    harness.run();
+    // The lookup at the start failed with the settings closed: the hint says so.
+    until(&mut harness, |app| app.chat.hint().contains("denied"));
+    assert_eq!(
+        harness.state().chat.hint(),
+        "The key could not be read: denied."
+    );
+    type_prompt(&mut harness, "hello");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    until(&mut harness, |app| {
+        app.chat.chat.as_ref().is_some_and(|chat| !chat.busy())
+    });
+    let chat = harness.state().chat.chat.as_ref().expect("begun");
+    let Some(Row::Error(why)) = chat.rows().last() else {
+        panic!("{:?}", chat.rows())
+    };
+    assert_eq!(why, "Claude (Anthropic): The key could not be read: denied");
+    assert!(net.carried(MESSAGES).is_empty());
+    harness.state().session.shutdown();
+}
+
+/// Stop, while the question is out and the model still thinking, ends the answer. What it
+/// says when it does come back is dropped.
+#[test]
+fn stop_ends_an_answer_and_a_late_reply_is_dropped() {
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let keys = Arc::new(FakeKeys::default());
+    let net = Arc::new(Net {
+        gate: Some(gate.clone()),
+        ..Net::default()
+    });
+    let saved = ready(&keys);
+    net.answer(MESSAGES, 200, &says("Too late."));
+    let mut harness = harness(app(&keys, &net, saved));
+    until(&mut harness, |app| app.chat.chat.is_some());
+    type_prompt(&mut harness, "what is on the screen?");
+    harness.key_press(egui::Key::Enter);
+    // Out, rather than only asked: it is carried on a thread of its own.
+    until(&mut harness, |_| !net.carried(MESSAGES).is_empty());
+    assert!(harness.state().chat.chat.as_ref().is_some_and(Chat::busy));
+    harness.get_by_label("Stop").click();
+    harness.run_steps(2);
+    assert!(!harness.state().chat.chat.as_ref().is_some_and(Chat::busy));
+    assert!(
+        harness.query_by_label("Send").is_some(),
+        "Stop is Send again"
+    );
+
+    let (open, turn) = &*gate;
+    *open.lock().unwrap() = true;
+    turn.notify_all();
+    until(&mut harness, |_| net.answers.lock().unwrap().is_empty());
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    let said = text(&harness);
+    assert!(said.contains("stopped"), "{said}");
+    assert!(!said.contains("Too late."), "{said}");
+    harness.state().session.shutdown();
+}
+
+/// The gear is beside the fold only on the Chat tab. It opens the settings and closes them, and
+/// never takes the keyboard from the machine.
+#[test]
+fn the_gear_opens_the_settings_without_taking_the_keyboard() {
+    let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+    let saved = ready(&keys);
+    let mut app = app(&keys, &net, saved);
+    app.editor.pane = Pane::Registers;
+    let mut harness = editor(app);
+    harness.run();
+    assert!(harness.query_by_label("Chat settings").is_none());
+    harness.get_by_label("Chat").click();
+    harness.run();
+    // The editor has a Save of its own; Forget key is only ever the settings'.
+    assert!(
+        harness.query_by_label("Forget key").is_none(),
+        "with a key and a model, the settings wait for the gear"
+    );
+    harness.get_by_label("Chat settings").click();
+    harness.run();
+    assert!(harness.query_by_label("Forget key").is_some());
+    assert!(!harness.ctx.wants_keyboard_input());
+    harness.get_by_label("Chat settings").click();
+    harness.run();
+    assert!(harness.query_by_label("Forget key").is_none());
+    assert!(!harness.ctx.wants_keyboard_input());
     harness.state().session.shutdown();
 }

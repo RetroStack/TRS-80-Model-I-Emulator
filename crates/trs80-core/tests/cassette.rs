@@ -12,10 +12,7 @@ use trs80_core::{Machine, MachineConfig, MachineEvent, PrinterConfig, TapeImage}
 use trs80_tape::{file, pulse, Geometry, TapeFile};
 
 const STUB: u16 = 0x4400;
-/// TXTTAB: where a BASIC program starts.
-const TXTTAB: u16 = 0x40A4;
-/// VARTAB: one past the end of the program.
-const VARTAB: u16 = 0x40F9;
+use trs80_basic::{TXTTAB, VARTAB};
 
 /// Run a stub with the stack somewhere harmless and return the level transitions it
 /// produced, as `(cycle, level)`.

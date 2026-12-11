@@ -764,6 +764,33 @@ mod tests {
         assert!(MachineConfig::ei_48k().has_interrupts());
     }
 
+    /// Every name `preset` answers to is one `PRESETS` lists: the other direction from
+    /// `every_preset_validates`. A preset added to the match alone could be asked for by name and
+    /// never offered; read from the source, since a match cannot be listed.
+    #[test]
+    fn preset_answers_only_to_the_listed_names() {
+        let source = include_str!("config.rs");
+        let from = source.find("pub fn preset(name: &str)").expect("preset");
+        let to = from
+            + source[from..]
+                .find("_ => return None")
+                .expect("its fallback");
+        let mut named = alloc::vec::Vec::new();
+        for line in source[from..to].lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix('"') {
+                if let Some(end) = rest.find("\" =>") {
+                    named.push(&rest[..end]);
+                }
+            }
+        }
+        assert_eq!(
+            named,
+            MachineConfig::PRESETS,
+            "the match and the list differ"
+        );
+    }
+
     #[test]
     fn every_preset_validates() {
         for name in MachineConfig::PRESETS {

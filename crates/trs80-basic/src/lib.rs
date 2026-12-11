@@ -49,6 +49,13 @@ pub const STREND: u16 = 0x40FD;
 /// MEMSIZ: the top of memory BASIC may use.
 pub const MEMSIZ: u16 = 0x40B1;
 
+/// Where a Level II program starts on a 16K machine with no disk system: TXTTAB's value there.
+///
+/// It only affects the next-line links inside an image, and `CLOAD` rebuilds those against
+/// wherever the loading machine actually keeps the program (it reads [`TXTTAB`]), so this is a
+/// reasonable default for writing a tape rather than a fact about any one machine.
+pub const DEFAULT_TXTTAB: u16 = 0x42E9;
+
 /// The longest line body Level II will accept.
 pub const MAX_LINE_BODY: usize = 240;
 /// The highest line number.

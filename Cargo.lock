@@ -3341,6 +3341,7 @@ version = "0.1.0"
 dependencies = [
  "postcard",
  "serde",
+ "trs80-basic",
  "trs80-disk",
  "trs80-tape",
  "trs80-z80",

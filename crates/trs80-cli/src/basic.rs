@@ -10,13 +10,6 @@ use trs80_agent::{Agent, Request};
 use trs80_basic::Tokens;
 use trs80_host::Session;
 
-/// Where a Level II program starts on a 16K machine with no disk system.
-///
-/// It only affects the next-line links inside the image, and `CLOAD` rebuilds those
-/// against wherever the loading machine actually keeps `TXTTAB` (40A4h) — so this is a
-/// reasonable default rather than a fact about the file, and `--txttab` overrides it.
-const DEFAULT_TXTTAB: u16 = 0x42E9;
-
 #[derive(Args)]
 pub struct BasicArgs {
     #[command(subcommand)]
@@ -112,7 +105,8 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
 
     let txttab = match &a.txttab {
         Some(s) => trs80_agent::encode::addr("--txttab", s)?,
-        None => DEFAULT_TXTTAB,
+        // `--txttab` overrides the default.
+        None => trs80_basic::DEFAULT_TXTTAB,
     };
     let image = program.image_at(txttab);
 

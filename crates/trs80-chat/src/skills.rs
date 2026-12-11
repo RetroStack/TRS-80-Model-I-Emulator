@@ -52,7 +52,6 @@ const NOT_NEEDED: &str = "not needed: you are inside the emulator, and your trs8
                           already connected";
 /// The sentence the descriptions carry for a terminal session, which is wrong here.
 const REQUIRES: &str = "Requires the TRS-80 emulator on the PATH";
-const SECONDS: u32 = 20;
 
 /// What a request of the skills' is for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -647,7 +646,7 @@ impl Skills {
 fn head() -> Request {
     let mut r = Request::get(
         format!("https://api.github.com/repos/{REPOSITORY}/commits/main"),
-        SECONDS,
+        crate::providers::CHECK_SECONDS,
     );
     // Just the commit's id: without this, the answer carries the whole diff.
     r.headers
@@ -661,7 +660,7 @@ fn head() -> Request {
 fn tree_request(commit: &str) -> Request {
     let mut r = Request::get(
         format!("https://api.github.com/repos/{REPOSITORY}/git/trees/{commit}?recursive=1"),
-        SECONDS,
+        crate::providers::CHECK_SECONDS,
     );
     r.headers
         .push(("accept".into(), "application/vnd.github+json".into()));
@@ -677,7 +676,7 @@ fn raw(commit: &str, path: &str) -> Request {
             "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{}",
             encoded(path)
         ),
-        SECONDS,
+        crate::providers::CHECK_SECONDS,
     );
     r.follow = true;
     // One file, which is refused past LARGEST anyway.

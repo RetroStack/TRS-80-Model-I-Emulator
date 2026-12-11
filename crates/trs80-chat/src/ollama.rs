@@ -11,6 +11,7 @@ use crate::history::{
     arguments, function_tools, given_or_made_id, kept, parse_reply, Answer, Call, Conversation,
     Replay, Sent, Stop,
 };
+use crate::providers::CHECK_SECONDS;
 use crate::wire::Request;
 use serde_json::{json, Value};
 
@@ -18,10 +19,9 @@ use serde_json::{json, Value};
 /// conversation and the reply. Ollama's own default would not fit the first two.
 pub const CONTEXT: u32 = 16_384;
 
-/// How long a reply may take, in seconds: a model running on a CPU can be slow.
-const REPLY_SECONDS: u32 = 600;
-/// How long a list or a model's details may take, in seconds.
-const LIST_SECONDS: u32 = 20;
+/// How long a reply may take, in seconds: a model running on a CPU can be slow, so longer than
+/// the hosted providers' [`REPLY_SECONDS`](crate::providers::REPLY_SECONDS).
+const OLLAMA_REPLY_SECONDS: u32 = 600;
 
 /// Whether `address` is one Ollama can be at: `http://` or `https://`, a host and a port, with
 /// nothing after them but an optional `/`. Anything more is a mistake, or an attempt to send the
@@ -106,7 +106,7 @@ pub fn body(c: &Conversation) -> Value {
 
 /// The request for the next reply.
 pub fn chat(body: &Value, address: &str) -> Request {
-    let mut r = Request::post_json(url(address, "/api/chat"), body, REPLY_SECONDS);
+    let mut r = Request::post_json(url(address, "/api/chat"), body, OLLAMA_REPLY_SECONDS);
     r.cleartext = true;
     r
 }
@@ -159,7 +159,7 @@ pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
 
 /// The request for the models the server has.
 pub fn tags(address: &str) -> Request {
-    let mut r = Request::get(url(address, "/api/tags"), LIST_SECONDS);
+    let mut r = Request::get(url(address, "/api/tags"), CHECK_SECONDS);
     r.max_bytes = crate::wire::LIST_MOST;
     r.cleartext = true;
     r
@@ -183,7 +183,7 @@ pub fn show(address: &str, model: &str) -> Request {
     let mut r = Request::post_json(
         url(address, "/api/show"),
         &json!({"model": model}),
-        LIST_SECONDS,
+        CHECK_SECONDS,
     );
     r.cleartext = true;
     r.max_bytes = crate::wire::LIST_MOST;

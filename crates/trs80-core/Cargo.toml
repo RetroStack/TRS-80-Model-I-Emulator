@@ -31,6 +31,9 @@ postcard = { workspace = true }
 # bytes, so the cassette round-trips need them. No cycle — trs80-tape knows nothing
 # about the machine.
 trs80-tape = { workspace = true }
+# Tests only: BASIC's pointer addresses, from the crate that owns them. No cycle either:
+# trs80-basic depends on nothing.
+trs80-basic = { workspace = true }
 
 [lints]
 workspace = true

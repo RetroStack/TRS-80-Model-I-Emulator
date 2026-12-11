@@ -17,8 +17,7 @@ use std::sync::Arc;
 use trs80_core::{CasEvent, MachineConfig, TapeImage};
 use trs80_tape::{file, pulse, pulse::Geometry};
 
-const TXTTAB: u16 = 0x40A4;
-const VARTAB: u16 = 0x40F9;
+use trs80_basic::{TXTTAB, VARTAB};
 
 macro_rules! rom {
     ($name:literal) => {

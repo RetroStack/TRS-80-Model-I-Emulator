@@ -43,7 +43,8 @@ pub struct Model {
 pub const MAX_TOKENS: u32 = 8192;
 /// How long a reply may take, in seconds.
 pub const REPLY_SECONDS: u32 = 300;
-/// How long a key check or a list of models may take, in seconds.
+/// How long a short request may take, in seconds: a key check, a list of models or a model's
+/// details, a skills file.
 pub const CHECK_SECONDS: u32 = 20;
 
 /// Where Ollama is unless the person says otherwise.

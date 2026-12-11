@@ -142,51 +142,83 @@
   Label F12
   Label show or hide the assembler
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
-== Machine ==
+== Machine › Model ==
   Button General
   Button Display
   Button Input
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
-  Label The machine
-  Label Start from
-  ComboBox Start from: ei-48k-disk
+  Button Model
+  Button Expansion
+  Button Drives
+  Label The Machine
+  Label Start From
+  Button About Start From
+  ComboBox Start From: ei-48k-disk
   Label RAM
+  Button About RAM
   ComboBox RAM: 48K
-  Label Lowercase modification
-  CheckBox Lowercase modification fitted
-  Label Memory at power-on
-  Label RAM at power-on
-  RadioButton zeroed
-  RadioButton one byte throughout
-  RadioButton random
+  Label Lowercase Modification
+  Button About Lowercase Modification
+  CheckBox Lowercase Modification
+  Label Memory at Power-On
+  Label RAM at Power-On
+  Button About RAM at Power-On
+  Button Zeroed
+  Button One Byte Throughout
+  Button Random
+== Machine › Expansion ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Label Changes wait for Apply and Restart, which builds the machine again.
+  Button Model
+  Button Expansion
+  Button Drives
   Label Expansion Interface
-  Label Expansion Interface
-  CheckBox Expansion Interface fitted
-  Label Real-time clock
-  CheckBox Real-time clock 40 Hz interrupt
-  Label Parallel printer
-  RadioButton no printer card
-  RadioButton card fitted, nothing listening (LPRINT waits for ever)
-  RadioButton card fitted, bytes captured
-  Label RS-232 card
-  CheckBox RS-232 card fitted
-  Label Floppy controller
-  CheckBox Floppy controller fitted
+  Button About Expansion Interface
+  CheckBox Expansion Interface
+  Label Real-Time Clock
+  Button About Real-Time Clock
+  CheckBox Real-Time Clock
+  Label Parallel Printer
+  Button About Parallel Printer
+  Button None
+  Button Fitted
+  Button Capturing
+  Label RS-232 Card
+  Button About RS-232 Card
+  CheckBox RS-232 Card
+== Machine › Drives ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Label Changes wait for Apply and Restart, which builds the machine again.
+  Button Model
+  Button Expansion
+  Button Drives
+  Label Floppy Controller
+  CheckBox Floppy Controller
   Label Doubler
+  Button About Doubler
   ComboBox Doubler: none
   Label Drives
   Label Drive 0
-  CheckBox Drive 0 on the cable
+  CheckBox Drive 0
   ComboBox Drive 0 tracks: 40 tracks — most Model I drives
   Label Drive 1
-  CheckBox Drive 1 on the cable
+  CheckBox Drive 1
   ComboBox Drive 1 tracks: 40 tracks — most Model I drives
   Label Drive 2
-  CheckBox Drive 2 on the cable
+  CheckBox Drive 2
   Label Drive 3
-  CheckBox Drive 3 on the cable
+  CheckBox Drive 3
+  Label How far each drive's head can seek. A 40-track disk in a 35-track drive cannot read its outer tracks, exactly as it could not in 1979.
   Label a disk system with no system disk in drive 0 hangs at power-on, exactly as the real one does
 == Video ==
   Button General

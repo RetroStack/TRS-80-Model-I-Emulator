@@ -199,6 +199,8 @@ pub(crate) struct App {
     pub(crate) show_about: bool,
     pub(crate) show_licences: bool,
     pub(crate) tab: settings::window::Tab,
+    /// The part each Settings tab with parts shows.
+    pub(crate) parts: settings::window::Parts,
     /// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
     /// the system picked to boot, and the two questions that wait for an answer.
     pub(crate) storage: storage::Storage,
@@ -423,6 +425,7 @@ impl App {
             show_about: false,
             show_licences: false,
             tab: settings::window::Tab::default(),
+            parts: settings::window::Parts::default(),
             storage: storage::Storage::default(),
             disk_dir,
             program: program::Program::default(),

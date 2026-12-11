@@ -50,7 +50,7 @@
 
 use crate::icons::Icon;
 use crate::settings::model::Printer;
-use crate::settings::window::Tab;
+use crate::settings::window::Part;
 use crate::window_state::Pane;
 use egui::{Color32, Visuals};
 use trs80_core::MachineConfig;
@@ -80,7 +80,7 @@ pub fn row_width(item_spacing: f32) -> f32 {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Opens {
     Pane(Pane),
-    Tab(Tab),
+    Part(Part),
 }
 
 impl Opens {
@@ -88,7 +88,7 @@ impl Opens {
     fn name(self) -> &'static str {
         match self {
             Opens::Pane(pane) => pane.name(),
-            Opens::Tab(tab) => tab.title(),
+            Opens::Part(part) => part.tab().title(),
         }
     }
 }
@@ -151,7 +151,9 @@ impl Drawn for Which {
             Which::Floppy | Which::Cassette | Which::Sound | Which::Printer | Which::Rs232 => {
                 Opens::Pane(Pane::Storage)
             }
-            Which::Clock | Which::Lowercase => Opens::Tab(Tab::Machine),
+            // The clock is a card on the interface; the lowercase mod is the machine's own.
+            Which::Clock => Opens::Part(Part::Expansion),
+            Which::Lowercase => Opens::Part(Part::Model),
         }
     }
 }

@@ -906,12 +906,10 @@ impl App {
             Command::Unthrottled => {
                 self.speed_to(Speed::Unthrottled, speed_said(Speed::Unthrottled))
             }
-            Command::Settings => {
-                if !self.show_settings {
-                    self.tab = self.opening_tab();
-                }
-                self.show_settings = !self.show_settings;
-            }
+            Command::Settings => match self.show_settings {
+                true => self.show_settings = false,
+                false => self.open_settings(),
+            },
             Command::Step => DebugAction::Step.act(&self.session),
             Command::StepOver => DebugAction::Over.act(&self.session),
             // The debugger's listing, moved to where the processor is.

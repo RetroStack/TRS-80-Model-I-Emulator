@@ -242,8 +242,8 @@ impl App {
             self.model.set(Edit::Lowercase(true));
         }
         if self.restart_plan().needs_confirmation() {
-            self.tab = crate::settings::window::Tab::Machine;
-            self.show_settings = true;
+            // On Machine, where the switch's edits are, at the first part they changed.
+            self.open_settings();
             self.confirm_restart = true;
             self.say("the switch is waiting in Settings, which asks before this restart");
         } else {

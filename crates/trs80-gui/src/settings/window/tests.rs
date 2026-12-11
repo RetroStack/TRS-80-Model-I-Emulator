@@ -72,7 +72,7 @@ fn the_open_preset_list_marks_the_current_machine() {
             .build_ui(|ui| app.settings_machine_tab(ui));
         harness.run();
         harness
-            .get_by_role_and_label(Role::ComboBox, "Start from")
+            .get_by_role_and_label(Role::ComboBox, "Start From")
             .click();
         harness.run();
         let entries: Vec<(String, Option<Toggled>)> = crate::testkit::nodes(&harness)
@@ -96,6 +96,24 @@ fn the_open_preset_list_marks_the_current_machine() {
         );
     }
     app.session.shutdown();
+}
+
+/// Every page of Settings: each tab, and each part of a tab that has parts.
+fn pages() -> Vec<(Tab, Option<Part>)> {
+    (Tab::ALL.into_iter())
+        .flat_map(|tab| match tab.parts() {
+            [] => vec![(tab, None)],
+            parts => parts.iter().map(|&p| (tab, Some(p))).collect(),
+        })
+        .collect()
+}
+
+/// Show `tab`, at `part` when it has one.
+fn show(app: &mut App, tab: Tab, part: Option<Part>) {
+    app.tab = tab;
+    if let Some(part) = part {
+        app.parts.set(part);
+    }
 }
 
 /// Render every tab and write down what it contains.
@@ -131,9 +149,13 @@ fn snapshot() -> String {
     let view = (**app.session.view()).clone();
 
     let mut out = String::new();
-    for tab in Tab::ALL {
-        app.tab = tab;
-        out.push_str(&format!("== {} ==\n", tab.title()));
+    // Each tab, and each part of a tab that has parts, under its own heading.
+    for (tab, part) in pages() {
+        show(&mut app, tab, part);
+        match part {
+            Some(part) => out.push_str(&format!("== {} › {} ==\n", tab.title(), part.title())),
+            None => out.push_str(&format!("== {} ==\n", tab.title())),
+        }
         {
             // Tall on purpose. egui does not draw what is scrolled out of sight, and
             // what it does not draw has no node here — at the default 800x600 the
@@ -157,8 +179,8 @@ fn every_picker_and_tick_box_has_a_name_of_its_own() {
     let mut app = crate::testkit::app(MachineConfig::ei_48k_disk(), Speed::Paused);
     let view = (**app.session.view()).clone();
     let mut pickers: Vec<String> = Vec::new();
-    for tab in Tab::ALL {
-        app.tab = tab;
+    for (tab, part) in pages() {
+        show(&mut app, tab, part);
         let mut ticks: Vec<String> = Vec::new();
         {
             let mut harness = Harness::builder()
@@ -189,7 +211,7 @@ fn every_picker_and_tick_box_has_a_name_of_its_own() {
         }
     }
     for name in [
-        "Start from",
+        "Start From",
         "RAM",
         "Doubler",
         "Drive 0 tracks",
@@ -208,7 +230,7 @@ fn every_picker_and_tick_box_has_a_name_of_its_own() {
     app.session.shutdown();
 }
 
-/// Clicking "random" when RAM is already random keeps its seed, and the seed has a field
+/// Clicking Random when RAM is already random keeps its seed, and the seed has a field
 /// of its own. Every click set seed 1, and nothing could set another.
 #[test]
 fn a_random_fill_keeps_its_seed_and_the_seed_can_be_edited() {
@@ -220,10 +242,10 @@ fn a_random_fill_keeps_its_seed_and_the_seed_can_be_edited() {
             .with_size(egui::vec2(700.0, 1400.0))
             .build_ui(|ui| app.settings_machine_tab(ui));
         harness.run();
-        harness.get_by_label("random").click();
+        harness.get_by_label("Random").click();
         harness.run();
         assert!(
-            harness.query_by_label("Random seed").is_some(),
+            harness.query_by_label("Random Seed").is_some(),
             "no seed field"
         );
     }
@@ -334,8 +356,9 @@ fn the_restart_question_goes_with_the_changes_and_with_settings() {
 fn settings_drawn_inside_the_main_window_can_apply() {
     use egui_kittest::kittest::Queryable;
     let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
-    app.show_settings = true;
     app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+    // Opened as the gear opens it, on the Machine tab, where the change waits.
+    app.open_settings();
     let view = (**app.session.view()).clone();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(900.0, 800.0))
@@ -468,8 +491,8 @@ fn every_tab_fits_inside_the_window() {
     let mut app = crate::testkit::app(MachineConfig::ei_48k_disk(), Speed::Paused);
     let view = (**app.session.view()).clone();
     for width in [WIDTH, MIN_SETTINGS.x] {
-        for tab in Tab::ALL {
-            app.tab = tab;
+        for (tab, part) in pages() {
+            show(&mut app, tab, part);
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(width, 1600.0))
                 .build(|ctx| {
@@ -500,8 +523,96 @@ fn every_tab_fits_inside_the_window() {
                     )
                 })
                 .collect();
-            assert!(past.is_empty(), "{} at {width}: {past:?}", tab.title());
+            assert!(past.is_empty(), "{tab:?} {part:?} at {width}: {past:?}");
         }
+    }
+    app.session.shutdown();
+}
+
+/// A change is marked where it is made: a dot before its row, a dot on its part, and on its tab
+/// a badge counting the changes waiting there, the tabs' counts adding up to the toolbar's.
+#[test]
+fn a_change_is_marked_on_its_row_its_part_and_its_tab() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = crate::testkit::app(MachineConfig::ei_48k_disk(), Speed::Paused);
+    app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+    app.model.set(Edit::DrivePresent(3, true));
+    let wide = !app.model.config().video.allow_wide;
+    app.model.set(Edit::AllowWide(wide));
+    let total: usize = Tab::ALL.into_iter().map(|t| app.waiting_on(t)).sum();
+    assert_eq!(
+        total,
+        app.model.changes().len(),
+        "the tabs' counts add up to the gear's"
+    );
+    assert_eq!(app.waiting_on(Tab::Machine), 2);
+    show(&mut app, Tab::Machine, Some(Part::Model));
+    let view = (**app.session.view()).clone();
+    {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 1400.0))
+            .build_ui(|ui| app.settings_ui(ui, &view));
+        harness.run();
+        assert!(harness.query_by_label("Machine (2 waiting)").is_some());
+        assert!(harness.query_by_label("Video (1 waiting)").is_some());
+        assert!(
+            harness.query_by_label("General").is_some(),
+            "nothing waits on General"
+        );
+        assert!(harness.query_by_label("Model (changed)").is_some());
+        assert!(harness.query_by_label("Drives (changed)").is_some());
+        assert!(
+            harness.query_by_label("Expansion").is_some(),
+            "nothing changed there"
+        );
+        // The dot comes just before the row it marks, and only RAM and "Start from", which
+        // names a machine that is no longer the running one, are marked on Model.
+        let said = crate::testkit::describe(&harness);
+        assert!(said.contains("Label Changed\n  Label RAM\n"), "{said}");
+        assert!(
+            said.contains("Label Changed\n  Label Start From\n"),
+            "{said}"
+        );
+        assert_eq!(said.matches("Label Changed").count(), 2, "{said}");
+    }
+    app.session.shutdown();
+}
+
+/// Settings opens at the first part of its tab with a change waiting, as it opens on the tab.
+#[test]
+fn settings_opens_on_the_part_a_change_waits_in() {
+    let mut app = crate::testkit::app(MachineConfig::ei_48k_disk(), Speed::Paused);
+    app.model.set(Edit::DrivePresent(3, true));
+    app.open_settings();
+    assert!(app.show_settings);
+    assert_eq!(app.tab, Tab::Machine);
+    assert_eq!(app.parts.of(Tab::Machine), Some(Part::Drives));
+    app.session.shutdown();
+}
+
+/// Apply and restart is on the tabs whose changes wait for it, and only there; what an action
+/// said is in the footer on every tab.
+#[test]
+fn apply_is_on_the_staged_tabs_alone() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+    app.say("settings saved to ./trs80.toml");
+    let view = (**app.session.view()).clone();
+    for tab in Tab::ALL {
+        app.tab = tab;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 900.0))
+            .build(|ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| app.settings_layout(ui, &view));
+            });
+        harness.run();
+        let staged = tab.kind() == 1;
+        let apply = harness.query_by_label("Apply and restart").is_some();
+        assert_eq!(apply, staged, "{}", tab.title());
+        let said = crate::testkit::text(&harness, crate::testkit::any);
+        assert!(said.contains("settings saved"), "{}: {said}", tab.title());
     }
     app.session.shutdown();
 }

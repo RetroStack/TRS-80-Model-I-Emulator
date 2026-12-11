@@ -343,10 +343,7 @@ impl App {
         });
         match open {
             Some(lamps::Opens::Pane(pane)) => self.show_pane(ui.ctx(), pane),
-            Some(lamps::Opens::Tab(tab)) => {
-                self.tab = tab;
-                self.show_settings = true;
-            }
+            Some(lamps::Opens::Part(part)) => self.open_settings_on(part),
             None => {}
         }
     }
@@ -419,7 +416,13 @@ mod tests {
         harness.get_by_label_contains("clock:").click();
         harness.run();
         assert!(harness.state().show_settings);
-        assert_eq!(harness.state().tab, crate::settings::window::Tab::Machine);
+        use crate::settings::window::{Part, Tab};
+        assert_eq!(harness.state().tab, Tab::Machine);
+        // The clock is a card on the interface, so its part is Expansion.
+        assert_eq!(
+            harness.state().parts.of(Tab::Machine),
+            Some(Part::Expansion)
+        );
         harness.state().session.shutdown();
     }
 

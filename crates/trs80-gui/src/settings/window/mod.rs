@@ -88,13 +88,15 @@ impl Tab {
 
     /// The tab a change to `field` is made on.
     pub(crate) fn of(field: Field) -> Tab {
-        match field {
-            Field::AllowWide
-            | Field::GlyphLine
-            | Field::Chargen
-            | Field::CharSet
-            | Field::CharSetB => Tab::Video,
-            _ => Tab::Machine,
+        Part::of(field).tab()
+    }
+
+    /// Its parts, in the order its switch shows them; none on a tab that is one page.
+    pub(crate) fn parts(self) -> &'static [Part] {
+        match self {
+            Tab::Machine => &[Part::Model, Part::Expansion, Part::Drives],
+            // Video's three come with its own restyle.
+            _ => &[],
         }
     }
 
@@ -105,6 +107,88 @@ impl Tab {
             Tab::Display => "Display",
             Tab::Input => "Input",
             Tab::General => "General",
+        }
+    }
+}
+
+/// A part of a tab: the segments under the strip, on a tab with more than fits one page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Part {
+    /// What the machine starts from, its RAM and what RAM holds at power-on.
+    Model,
+    /// The Expansion Interface and its cards.
+    Expansion,
+    /// The floppy controller, its doubler and its drives.
+    Drives,
+    /// The system ROM.
+    Roms,
+    /// The character generators.
+    Characters,
+    /// The jumper, wide mode and the glyph's first line.
+    Options,
+}
+
+impl Part {
+    /// The tab it is a part of.
+    pub(crate) fn tab(self) -> Tab {
+        match self {
+            Part::Model | Part::Expansion | Part::Drives => Tab::Machine,
+            Part::Roms | Part::Characters | Part::Options => Tab::Video,
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Part::Model => "Model",
+            Part::Expansion => "Expansion",
+            Part::Drives => "Drives",
+            Part::Roms => "ROMs",
+            Part::Characters => "Characters",
+            Part::Options => "Options",
+        }
+    }
+
+    /// The part a change to `field` is made in.
+    pub(crate) fn of(field: Field) -> Part {
+        match field {
+            Field::Preset | Field::Ram | Field::Lowercase | Field::RamFill => Part::Model,
+            Field::Ei | Field::Rtc | Field::Printer | Field::Rs232 => Part::Expansion,
+            Field::Controller | Field::Doubler | Field::Drive(_) => Part::Drives,
+            Field::CharSet | Field::CharSetB => Part::Characters,
+            Field::Chargen | Field::AllowWide | Field::GlyphLine => Part::Options,
+        }
+    }
+}
+
+/// The part each tab with parts showed last, which it shows again when it comes back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Parts {
+    machine: Part,
+    video: Part,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        Parts {
+            machine: Part::Model,
+            video: Part::Roms,
+        }
+    }
+}
+
+impl Parts {
+    /// The part `tab` shows, when it has parts.
+    pub(crate) fn of(&self, tab: Tab) -> Option<Part> {
+        [self.machine, self.video]
+            .into_iter()
+            .find(|p| p.tab() == tab && tab.parts().contains(p))
+    }
+
+    /// Show `part` when its tab is next shown.
+    pub(crate) fn set(&mut self, part: Part) {
+        match part.tab() {
+            Tab::Machine => self.machine = part,
+            _ => self.video = part,
         }
     }
 }
@@ -206,8 +290,14 @@ impl App {
     /// is no second, as `editor_layout` is for the assembler: the fallback drew the tabs alone,
     /// so nothing changed there could be applied.
     fn settings_layout(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        egui::TopBottomPanel::bottom("settings-footer")
-            .show_inside(ui, |ui| self.settings_footer(ui));
+        // The staged footer on the tabs whose changes wait for it; on the others, the status
+        // line alone, where what an action here said is shown.
+        egui::TopBottomPanel::bottom("settings-footer").show_inside(ui, |ui| {
+            match self.tab.kind() {
+                1 => self.settings_footer(ui),
+                _ => self.status_line(ui),
+            }
+        });
         egui::CentralPanel::default().show_inside(ui, |ui| self.settings_ui(ui, view));
     }
 
@@ -219,6 +309,18 @@ impl App {
                 .weak();
             ui.add(egui::Label::new(scope).wrap());
         });
+        if let Some(mut part) = self.parts.of(self.tab) {
+            let choices: Vec<(Part, &str)> =
+                (self.tab.parts().iter()).map(|&p| (p, p.title())).collect();
+            let marked = self.changed_parts();
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                let focus = crate::Focus::Takes;
+                if crate::form::segmented_marked(ui, &mut part, &choices, &marked, focus) {
+                    self.parts.set(part);
+                }
+            });
+        }
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Machine => self.settings_machine_tab(ui),
@@ -252,7 +354,21 @@ impl App {
                         }
                         let on = self.tab == tab;
                         let focus = crate::Focus::Takes;
-                        if crate::form::tile(ui, tab.icon(), tab.title(), on, focus).clicked() {
+                        // The changes waiting on it, counted as the toolbar's Settings counts
+                        // them all, and read out the same way.
+                        let waiting = self.waiting_on(tab);
+                        let title = tab.title();
+                        let name = match waiting {
+                            0 => title.to_owned(),
+                            n => format!("{title} ({n} waiting)"),
+                        };
+                        let icon = tab.icon();
+                        let tile = crate::form::tile_named(ui, icon, title, &name, on, focus);
+                        if waiting > 0 {
+                            let at = egui::pos2(tile.rect.center().x + 12.0, tile.rect.top() + 8.0);
+                            crate::toolbar::badge(ui.painter(), at, waiting);
+                        }
+                        if tile.clicked() {
                             self.tab = tab;
                         }
                     }
@@ -261,26 +377,58 @@ impl App {
         });
     }
 
+    /// The parts with a change waiting in them, where the part switch puts its dots. "Start
+    /// from" has no change of its own, but marks Model while the machine it names is not the
+    /// running one.
+    fn changed_parts(&self) -> Vec<Part> {
+        let mut parts: Vec<Part> = (self.model.changes().iter())
+            .map(|c| Part::of(c.field))
+            .collect();
+        if self.model.differs(Field::Preset) {
+            parts.push(Part::Model);
+        }
+        parts
+    }
+
+    /// How many changes wait on `tab`: its badge. Across the tabs they add up to the count on
+    /// the toolbar's Settings.
+    pub(crate) fn waiting_on(&self, tab: Tab) -> usize {
+        (self.model.changes().iter())
+            .filter(|c| Tab::of(c.field) == tab)
+            .count()
+    }
+
     /// The tab Settings opens on: General, unless changes are waiting, when it is the tab they
     /// were made on — Machine where any are, else Video.
     pub(crate) fn opening_tab(&self) -> Tab {
-        use Field::*;
-        let fields = [
-            Ram, Ei, Rtc, Printer, Rs232, Controller, Doubler, Lowercase, RamFill, Preset,
-            AllowWide, GlyphLine, Chargen, CharSet, CharSetB,
-        ];
-        let drives = (0..4).map(Drive);
-        let waiting: Vec<Tab> = (fields.into_iter().chain(drives))
-            .filter(|&f| self.model.differs(f))
-            .map(Tab::of)
-            .collect();
-        if waiting.contains(&Tab::Machine) {
+        if self.waiting_on(Tab::Machine) > 0 {
             Tab::Machine
-        } else if waiting.contains(&Tab::Video) {
+        } else if self.waiting_on(Tab::Video) > 0 {
             Tab::Video
         } else {
             Tab::General
         }
+    }
+
+    /// Open Settings as ⌘, F10, the menu and the toolbar do: on [`opening_tab`](Self::opening_tab),
+    /// at the first of its parts with a change waiting. A change, not "Start from"'s mark,
+    /// which lights for any change that leaves the preset behind: a drive fitted opened Model.
+    pub(crate) fn open_settings(&mut self) {
+        let tab = self.opening_tab();
+        let changes = self.model.changes();
+        let changed: Vec<Part> = changes.iter().map(|c| Part::of(c.field)).collect();
+        if let Some(&part) = tab.parts().iter().find(|p| changed.contains(p)) {
+            self.parts.set(part);
+        }
+        self.tab = tab;
+        self.show_settings = true;
+    }
+
+    /// Open Settings on `part` of its tab, as a lamp does.
+    pub(crate) fn open_settings_on(&mut self, part: Part) {
+        self.tab = part.tab();
+        self.parts.set(part);
+        self.show_settings = true;
     }
 
     /// A row's label, marked when the row differs from the running machine. Made before the row

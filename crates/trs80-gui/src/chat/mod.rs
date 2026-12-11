@@ -237,8 +237,9 @@ impl ChatTab {
         self.serve();
     }
 
-    /// The tab that talks to the world: curl, and the system's keychain. The skills are kept
-    /// beside the settings file at `settings`, if there is one.
+    /// The tab that talks to the world: curl, and the system's keychain. The skills are kept in
+    /// the user's own folder while there is a settings file at `settings`, and nowhere without
+    /// one: see [`skills_file`].
     pub(crate) fn system(saved: &trs80_host::settings::Chat, settings: Option<&Path>) -> ChatTab {
         let keys = Arc::new(SystemKeys::default());
         ChatTab::new(saved, Arc::new(curl), keys, false, skills_file(settings))

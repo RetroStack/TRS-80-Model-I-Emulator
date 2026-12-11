@@ -1,9 +1,10 @@
 //! What the model can call, and what it is told before it starts.
 //!
 //! The machine's tools are the MCP server's own seven, called through the same dispatcher, so a
-//! call from the chat is an MCP call and the two cannot drift apart. Beside them are two that only
-//! the chat has: [`EDITOR`], which reads and changes the source in the person's editor, and
-//! [`GUIDE`], the guide an MCP client would read as a resource. They are kept out of the MCP list.
+//! call from the chat is an MCP call and the two cannot drift apart. Beside them are three that
+//! only the chat has: [`EDITOR`], which reads and changes the source in the person's editor,
+//! [`GUIDE`], the guide an MCP client would read as a resource, and the skills' own,
+//! [`crate::skills::TOOL`], which reads a downloaded skill. They are kept out of the MCP list.
 
 use crate::history::{Call, Outcome, Tool};
 use crate::providers::Format;

@@ -11,7 +11,8 @@
 //! every provider speaks, and `ollama` is Ollama's own. [`providers`] says what is particular to
 //! each provider: where it is, where the key goes, and which of its models can call tools.
 //! `tools` is what the model can call, and what it is told before it starts, and `skills` the
-//! RetroStack plugin's skills, fetched fresh from GitHub for whichever model it is.
+//! RetroStack plugin's skills, for whichever model it is: downloaded from GitHub only when the
+//! person asks (Check, then Download), and kept as one copy the front end writes and hands back.
 //!
 //! [`Chat`] is the conversation itself, and what a front end drives; `transcript` is what the
 //! person sees of it, and how much of it is sent.

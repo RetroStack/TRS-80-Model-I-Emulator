@@ -156,10 +156,16 @@ void trs80_key(trs80_t *handle, int code, bool down, int source);
  */
 void trs80_tap(trs80_t *handle, int code, bool shift_up);
 
-/** The drawn keyboard, and anything else a finger presses directly. */
-#define TRS80_SOURCE_KEYBOARD 0
-/** The game pad drawn over the screen. */
-#define TRS80_SOURCE_PAD 1
+/**
+ * Which control presses a key, in `trs80_key`'s `source`. Pinned against the mobile crate's
+ * keys.rs by NativeContractTests.
+ */
+enum {
+    /** The drawn keyboard, and anything else a finger presses directly. */
+    TRS80_SOURCE_KEYBOARD = 0,
+    /** The game pad drawn over the screen. */
+    TRS80_SOURCE_PAD = 1,
+};
 
 /* ---- writing assembly -------------------------------------------------------------- */
 

@@ -112,8 +112,8 @@ struct NativeContractTests {
 
             let name = variant == "Keyboard" ? "TRS80_SOURCE_KEYBOARD" : "TRS80_SOURCE_PAD"
             let inHeader = try #require(
-                try Regex("#define \(name) (\\d+)").firstMatch(in: header)?[1].substring,
-                "\(name) is not defined in trs80.h"
+                try Regex("\(name)\\s*=\\s*(\\d+)\\s*,").firstMatch(in: header)?[1].substring,
+                "\(name) is not declared in trs80.h"
             )
             #expect(Int(inHeader) == Int(swift.rawValue), "\(name)")
         }

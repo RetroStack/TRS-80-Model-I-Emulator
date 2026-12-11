@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// What is in the library, and what is in the machine, on one tab, and the RetroStore's titles
+/// The inspector's Media pane: the files in the library on one tab, and the RetroStore's titles
 /// on the other (`StoreTab`).
 ///
 /// Files arrive through the document picker and are **copied** into the app's container
 /// rather than opened where they lie. A security-scoped URL is not guaranteed past the
 /// launch that produced it, and a disk that could not be written back after a restart
 /// would lose whatever was saved to it.
-struct MediaSheet: View {
+struct MediaPane: View {
     let machine: Machine
     let files: [URL]
     let details: [String: Any]
@@ -17,114 +17,48 @@ struct MediaSheet: View {
     var onChanged: () -> Void
     /// The machine was switched for a title, and is to be kept as Apply keeps it.
     var onSwitched: () -> Void
-
-    @Environment(\.dismiss) private var dismiss
+    /// Something went into the machine: the pane goes, where it is over the screen.
+    var onDone: () -> Void
 
     private var disk: [String: Any]? { details["disk"] as? [String: Any] }
-    private var drives: [[String: Any]] { disk?["drives"] as? [[String: Any]] ?? [] }
-    private var decks: [[String: Any]] {
-        (details["cassette"] as? [String: Any])?["decks"] as? [[String: Any]] ?? []
-    }
     private var cassette: [String: Any] { details["cassette"] as? [String: Any] ?? [:] }
-    /// The name typed for a take, and whether Record is waiting for a yes.
-    @State private var typedTake = ""
-    @State private var askingRecord = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            HStack {
                 MediaTabs(tab: $tab)
-                switch tab {
-                case .library:
-                    library
-                case .store:
-                    StoreTab(
-                        store: store,
-                        onLoad: { id in
-                            if machine.storeLoad(id) {
-                                onChanged()
-                                dismiss()
-                            }
-                        },
-                        // Kept open: the title the switch was for is now one tap from loading.
-                        onSwitch: { id in
-                            if machine.storeSwitch(id) {
-                                onSwitched()
-                                store.refresh()
-                            }
-                        }
-                    )
+                if tab == .library {
+                    Button("Add a file…", action: onPick).padding(.trailing, 16)
                 }
             }
-            .navigationTitle("Media")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if tab == .library {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Add a file…", action: onPick)
+            switch tab {
+            case .library:
+                library
+            case .store:
+                StoreTab(
+                    store: store,
+                    onLoad: { id in
+                        if machine.storeLoad(id) {
+                            onChanged()
+                            onDone()
+                        }
+                    },
+                    // Kept open: the title the switch was for is now one tap from loading.
+                    onSwitch: { id in
+                        if machine.storeSwitch(id) {
+                            onSwitched()
+                            store.refresh()
+                        }
                     }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+                )
             }
         }
     }
 
-    /// The drives, the decks and the files in the library.
+    /// The files in the library, each with what it can go into.
     private var library: some View {
         List {
-            Section("Drives") {
-                if disk?["fitted"] as? Bool != true {
-                    Text(
-                        "No floppy controller fitted. Switch one on in Settings — the "
-                            + "controller lives on the Expansion Interface, so that "
-                            + "comes with it."
-                    )
-                    .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    // A drive that is not on the cable is not "empty", and listing it sent people
-                    // looking for somewhere to put a disk.
-                    ForEach(Array(drives.enumerated()), id: \.offset) { index, drive in
-                        if drive["present"] as? Bool ?? true {
-                            let label = drive["label"] as? String
-                            let protected = drive["writeProtect"] as? Bool ?? false
-                            slot(
-                                title: "Drive \(index)",
-                                label: label,
-                                extra: extra(for: drive),
-                                actions: driveActions(index, holding: label != nil, protected: protected)
-                            ) {
-                                machine.ejectDisk(index)
-                                onChanged()
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section("Decks") {
-                // Deck 1 only where an Expansion Interface can select it.
-                ForEach(Array(decks.enumerated()), id: \.offset) { index, deck in
-                    if deck["usable"] as? Bool ?? true {
-                        let label = deck["label"] as? String
-                        slot(
-                            title: "Deck \(index)",
-                            label: label,
-                            extra: (deck["at"] as? Double).map { String(format: "at %.1fs", $0) },
-                            actions: deckActions(index, holding: label != nil)
-                        ) {
-                            machine.ejectTape(index)
-                            onChanged()
-                        }
-                    }
-                }
-                recordingRow
-            }
-
-            printerSection
-
-            Section("Library") {
+            Section {
                 if files.isEmpty {
                     Text("Nothing here yet. Add a tape, a disk or a program above.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -145,10 +79,108 @@ struct MediaSheet: View {
                             }
                         }
                         onChanged()
-                        dismiss()
+                        onDone()
                     }
                 }
             }
+        }
+    }
+}
+
+/// The inspector's Storage pane: Write Back and Speaker, which act on everything here at once, then
+/// the drives, the decks with the recorder, and the printer, each a fold, as the desktop's pane.
+struct StoragePane: View {
+    let machine: Machine
+    let details: [String: Any]
+    @Binding var sound: Bool
+    let disksDirty: Bool
+    var onChanged: () -> Void
+
+    private var disk: [String: Any]? { details["disk"] as? [String: Any] }
+    private var drives: [[String: Any]] { disk?["drives"] as? [[String: Any]] ?? [] }
+    private var decks: [[String: Any]] {
+        (details["cassette"] as? [String: Any])?["decks"] as? [[String: Any]] ?? []
+    }
+    private var cassette: [String: Any] { details["cassette"] as? [String: Any] ?? [:] }
+    /// The name typed for a take, and whether Record is waiting for a yes.
+    @State private var typedTake = ""
+    @State private var askingRecord = false
+    @SceneStorage("storage.drives") private var drivesOpen = true
+    @SceneStorage("storage.cassette") private var cassetteOpen = true
+    @SceneStorage("storage.printer") private var printerOpen = true
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 8) {
+                    Tile(icon: .writeDisks, caption: String(localized: "Write Back"), enabled: disksDirty) {
+                        machine.flushDisks()
+                        onChanged()
+                    }
+                    Tile(icon: .speaker, caption: String(localized: "Speaker"), on: sound) { sound.toggle() }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
+
+            Section {
+                Fold(
+                    title: String(localized: "Drives"),
+                    summary: disk?["fitted"] as? Bool == true
+                        ? String(localized: "\(drives.filter { $0["label"] is String }.count) in") : nil,
+                    open: $drivesOpen
+                ) {
+                    if disk?["fitted"] as? Bool != true {
+                        Text(
+                            "No floppy controller fitted. Switch one on in Settings — the "
+                                + "controller lives on the Expansion Interface, so that "
+                                + "comes with it."
+                        )
+                        .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        // A drive that is not on the cable is not "empty", and listing it sent
+                        // people looking for somewhere to put a disk.
+                        ForEach(Array(drives.enumerated()), id: \.offset) { index, drive in
+                            if drive["present"] as? Bool ?? true {
+                                let label = drive["label"] as? String
+                                let protected = drive["writeProtect"] as? Bool ?? false
+                                slot(
+                                    title: "Drive \(index)",
+                                    label: label,
+                                    extra: extra(for: drive),
+                                    actions: driveActions(index, holding: label != nil, protected: protected)
+                                ) {
+                                    machine.ejectDisk(index)
+                                    onChanged()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Fold(title: String(localized: "Cassette"), open: $cassetteOpen) {
+                    // Deck 1 only where an Expansion Interface can select it.
+                    ForEach(Array(decks.enumerated()), id: \.offset) { index, deck in
+                        if deck["usable"] as? Bool ?? true {
+                            let label = deck["label"] as? String
+                            slot(
+                                title: "Deck \(index)",
+                                label: label,
+                                extra: (deck["at"] as? Double).map { String(format: "at %.1fs", $0) },
+                                actions: deckActions(index, holding: label != nil)
+                            ) {
+                                machine.ejectTape(index)
+                                onChanged()
+                            }
+                        }
+                    }
+                    recordingRow
+                }
+            }
+
+            printerSection
         }
     }
 
@@ -160,22 +192,24 @@ struct MediaSheet: View {
         let printout = details["printout"] as? [String: Any] ?? [:]
         if printout["capturing"] as? Bool ?? false {
             let held = printout["held"] as? Int ?? 0
-            Section("Printer") {
-                Text(printout["line"] as? String ?? "")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                let shown = machine.printout()
-                if !shown.isEmpty {
-                    ScrollView {
-                        Text(shown).font(.readout).frame(maxWidth: .infinity, alignment: .leading)
+            Section {
+                Fold(title: String(localized: "Printer"), open: $printerOpen) {
+                    Text(printout["line"] as? String ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    let shown = machine.printout()
+                    if !shown.isEmpty {
+                        ScrollView {
+                            Text(shown).font(.readout).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 180)
                     }
-                    .frame(maxHeight: 180)
+                    Button("Clear") {
+                        machine.clearPrintout()
+                        onChanged()
+                    }
+                    .disabled(held == 0)
                 }
-                Button("Clear") {
-                    machine.clearPrintout()
-                    onChanged()
-                }
-                .disabled(held == 0)
             }
         }
     }

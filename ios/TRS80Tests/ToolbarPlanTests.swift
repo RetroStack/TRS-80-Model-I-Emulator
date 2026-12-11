@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 @testable import TRS80
 
@@ -26,5 +27,20 @@ struct ToolbarPlanTests {
             let plan = toolbarPlan(width: width)
             #expect(toolbarWidth(plan) <= width, "\(width)")
         }
+    }
+
+    /// The bar takes the width it is offered and no more, so its measurement sees a column that
+    /// narrows. It took its widest layout's width once laid out, and an iPad's inspector opening
+    /// beside the screen left the whole bar running off both ends of the narrower column.
+    @MainActor
+    @Test func theBarClaimsOnlyTheWidthItIsOffered() {
+        let bar = ToolbarView(
+            paused: false, speed: 1, disksDirty: false, keyboardShown: true,
+            onPower: {}, onReset: {}, onPlayPause: {}, onSpeed: { _ in }, onMedia: {},
+            onSaveState: {}, onLoadState: {}, onWriteDisks: {}, onScreenshot: {}, onKeyboard: {},
+            onPad: {}, onEditor: {}, onDebug: {}, onSettings: {})
+        let host = UIHostingController(rootView: bar)
+        let size = host.sizeThatFits(in: CGSize(width: 500, height: 200))
+        #expect(size.width <= 500, "the bar claimed \(size.width) of 500")
     }
 }

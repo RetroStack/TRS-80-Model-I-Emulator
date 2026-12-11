@@ -58,6 +58,9 @@ struct ContentView: View {
     @State private var settingsOpening: SettingsPage?
     /// Whether the Machine page has changes waiting for Apply, so leaving it asks first.
     @State private var machineDirty = false
+    /// The inspector's pane, nil while it is closed.
+    @State private var inspector: InspectorPane?
+    @Environment(\.horizontalSizeClass) private var widthClass
     /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
     @State private var hardware: HardwareInput
 
@@ -83,16 +86,21 @@ struct ContentView: View {
     }
 
     private enum Sheet: String, Identifiable {
-        case settings, media, debugger
+        case settings
         var id: String { rawValue }
     }
 
     private var disksDirty: Bool { Lamp.disksDirty(machine.lamps) }
 
+    /// Whether the inspector is a sheet over the screen, as on an iPhone, rather than a column
+    /// beside it, as on an iPad: SwiftUI's `.inspector` decides by the width's size class.
+    private var inspectorOver: Bool { widthClass != .regular }
+
     /// Whether the screen has the hardware keyboard and the controllers: nothing is over it.
     /// Every sheet and the editor have text fields of their own.
     private var keysActive: Bool {
-        sheet == nil && !editorOpen && !messagesOpen && shot == nil && !picking
+        sheet == nil && (inspector == nil || !inspectorOver) && !editorOpen && !messagesOpen
+            && shot == nil && !picking
     }
 
     /// Whether there is a quick save to load: Load waits for one.
@@ -148,8 +156,8 @@ struct ContentView: View {
         // An open sheet's panel details, read again a few times a second, paused or not: the
         // sheets refresh after their own actions, but not after a write the machine makes, a
         // Write from the toolbar or the lifecycle's flush.
-        .task(id: sheet) {
-            guard sheet != nil else { return }
+        .task(id: "\(sheet?.rawValue ?? "")/\(inspector?.rawValue ?? "")") {
+            guard sheet != nil || inspector != nil else { return }
             while !Task.isCancelled {
                 details = machine.details()
                 try? await Task.sleep(for: .milliseconds(250))
@@ -179,6 +187,21 @@ struct ContentView: View {
                 UIAccessibility.post(notification: .screenChanged, argument: nil)
             }
         }
+        // The inspector: beside the machine on an iPad, a sheet that leaves the screen in sight
+        // at half height on an iPhone.
+        .inspector(isPresented: Binding(get: { inspector != nil }, set: { if !$0 { inspector = nil } })) {
+            VStack(spacing: 0) {
+                if inspectorOver { SheetFailure(machine: machine) }
+                Inspector(
+                    pane: Binding(get: { inspector ?? .media }, set: { inspect($0) }),
+                    onClose: { inspector = nil }
+                ) { pane in
+                    inspectorPane(pane)
+                }
+            }
+            .inspectorColumnWidth(min: 300, ideal: 330, max: 440)
+            .presentationDetents([.medium, .large])
+        }
         // The chat's settings, closed with Settings: nothing typed in them is kept.
         .sheet(item: $sheet, onDismiss: { if chat.settings.form != nil { chat.close() } }) { which in
             VStack(spacing: 0) {
@@ -197,25 +220,6 @@ struct ContentView: View {
                 .presentationBackground(
                     fromPad ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.systemGroupedBackground)))
                 .presentationBackgroundInteraction(fromPad ? .enabled(upThrough: .medium) : .automatic)
-
-            case .media:
-                MediaSheet(
-                    machine: machine,
-                    files: files,
-                    details: details,
-                    store: store,
-                    tab: $mediaTab,
-                    onPick: { picking = true },
-                    onChanged: refreshPanels,
-                    // A switch changes the machine as Apply does, so it is kept as Apply's is.
-                    onSwitched: {
-                        savedConfig = machine.configJSON()
-                        refreshPanels()
-                    }
-                )
-
-            case .debugger:
-                DebuggerSheet(machine: machine, paused: machine.status.paused)
             }
             }
         }
@@ -259,10 +263,7 @@ struct ContentView: View {
                     machine.status.paused ? machine.resume() : machine.pause()
                 },
                 onSpeed: { machine.setSpeed($0) },
-                onMedia: {
-                    refreshPanels()
-                    sheet = .media
-                },
+                onMedia: { inspect(.media, toggle: true) },
                 onSaveState: { if machine.saveState(Machine.quickSlot) { quickSaved = true } },
                 onLoadState: { machine.loadState(Machine.quickSlot) },
                 onWriteDisks: {
@@ -275,7 +276,7 @@ struct ContentView: View {
                 onKeyboard: { keyboardChoice = keyboardShown ? 2 : 1 },
                 onPad: { openSettings(.controls) },
                 onEditor: { editorOpen = true },
-                onDebug: { sheet = .debugger },
+                onDebug: { inspect(.debugger, toggle: true) },
                 onSettings: { openSettings(nil) }
             )
             BarRule()
@@ -354,9 +355,56 @@ struct ContentView: View {
 
     /// Opens Settings on `page`: nil for its list. A lamp opens the Machine page at its row.
     private func openSettings(_ page: SettingsPage?, lamp: Lamp? = nil) {
+        // One sheet at a time: the inspector goes where it is one.
+        if inspectorOver { inspector = nil }
         setupLamp = lamp
         settingsOpening = page
         sheet = .settings
+    }
+
+    /// Opens the inspector on `pane`, with what it lists read fresh; with `toggle`, closes it if
+    /// it shows that pane already, as the desktop's toolbar does.
+    private func inspect(_ pane: InspectorPane, toggle: Bool = false) {
+        if toggle && inspector == pane {
+            inspector = nil
+            return
+        }
+        refreshPanels()
+        inspector = pane
+    }
+
+    /// What each of the inspector's panes holds.
+    @ViewBuilder
+    private func inspectorPane(_ pane: InspectorPane) -> some View {
+        switch pane {
+        case .media:
+            MediaPane(
+                machine: machine,
+                files: files,
+                details: details,
+                store: store,
+                tab: $mediaTab,
+                onPick: { picking = true },
+                onChanged: refreshPanels,
+                // A switch changes the machine as Apply does, so it is kept as Apply's is.
+                onSwitched: {
+                    savedConfig = machine.configJSON()
+                    refreshPanels()
+                },
+                onDone: { if inspectorOver { inspector = nil } }
+            )
+        case .storage:
+            StoragePane(
+                machine: machine,
+                details: details,
+                // On or off, by the speaker lamp or by this tile: one state.
+                sound: Binding(get: { audio.on }, set: { setSound($0) }),
+                disksDirty: disksDirty,
+                onChanged: refreshPanels
+            )
+        case .debugger:
+            DebuggerPane(machine: machine, paused: machine.status.paused)
+        }
     }
 
     /// One of Settings' pages, with what it changes.
@@ -429,8 +477,7 @@ struct ContentView: View {
         }
         refreshPanels()
         if lamp.section == .storage {
-            mediaTab = .library
-            sheet = .media
+            inspect(.storage)
         } else {
             openSettings(.machine, lamp: lamp)
         }

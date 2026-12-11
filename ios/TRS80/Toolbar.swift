@@ -215,7 +215,9 @@ struct ToolbarView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .frame(maxWidth: .infinity)
+        // The width offered, never the row's own: with no least width the frame took the full
+        // row's, so a column that narrowed (an iPad's inspector opening) was never measured.
+        .frame(minWidth: 0, maxWidth: .infinity)
         .background(Palette.bar)
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
     }

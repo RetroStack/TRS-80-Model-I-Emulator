@@ -1,44 +1,49 @@
 import SwiftUI
 
-/// Registers, a disassembly window and a memory window, live while the machine runs.
+/// The inspector's Debugger pane: registers, a disassembly window and a memory window, live while
+/// the machine runs, each a fold under the controls.
 ///
 /// Which is only safe because every read goes through the machine's read-only path. A
 /// reader that went through the CPU's path would acknowledge interrupts and consume the
 /// floppy's data register just by being open — so opening the debugger to find out why a
 /// driver was stuck would be what stopped it.
-struct DebuggerSheet: View {
+struct DebuggerPane: View {
     let machine: Machine
     let paused: Bool
 
-    @Environment(\.dismiss) private var dismiss
     @State private var from = ""
     @State private var memoryAt = "3C00"
+    @SceneStorage("debugger.registers") private var registersOpen = true
+    @SceneStorage("debugger.disassembly") private var disassemblyOpen = true
+    @SceneStorage("debugger.memory") private var memoryOpen = true
 
     private var disassemblyAt: Int { Int(from, radix: 16) ?? machine.status.pc }
     private var memoryAddress: Int { Int(memoryAt, radix: 16) ?? 0x3C00 }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 4) {
-                        // The editor's strip draws the same five.
-                        DebugControls(machine: machine, paused: paused, atPC: true) { from = "" }
-                        Spacer()
-                    }
-                    // A halted processor and dropped audio frames: read every frame and shown
-                    // nowhere.
-                    if let condition = machine.debug().condition {
-                        Text(condition).font(.caption).foregroundStyle(Palette.error)
-                    }
+        List {
+            Section {
+                HStack(spacing: 4) {
+                    // The editor's strip draws the same five.
+                    DebugControls(machine: machine, paused: paused, atPC: true) { from = "" }
+                    Spacer()
                 }
+                // A halted processor and dropped audio frames: read every frame and shown
+                // nowhere.
+                if let condition = machine.debug().condition {
+                    Text(condition).font(.caption).foregroundStyle(Palette.error)
+                }
+            }
 
-                Section("Registers") {
+            Section {
+                Fold(title: String(localized: "Registers"), open: $registersOpen) {
                     let debug = machine.debug()
                     RegisterPills(groups: debug.groups, flash: debug.flash)
                 }
+            }
 
-                Section("Disassembly") {
+            Section {
+                Fold(title: String(localized: "Disassembly"), open: $disassemblyOpen) {
                     TextField("From (hex, blank for PC)", text: $from)
                         .font(.readout)
                         .autocorrectionDisabled()
@@ -56,8 +61,10 @@ struct DebuggerSheet: View {
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
+            }
 
-                Section("Memory") {
+            Section {
+                Fold(title: String(localized: "Memory"), open: $memoryOpen) {
                     TextField("At (hex)", text: $memoryAt)
                         .font(.readout)
                         .autocorrectionDisabled()
@@ -71,13 +78,6 @@ struct DebuggerSheet: View {
                             .font(.dump)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                }
-            }
-            .navigationTitle("Debugger")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
                 }
             }
         }

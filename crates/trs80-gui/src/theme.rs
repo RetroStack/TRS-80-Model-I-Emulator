@@ -7,6 +7,47 @@
 //! line: as text it measured 2.81:1 on the light panel.
 
 use egui::{Color32, Visuals};
+use trs80_asm::hl::{self, Kind};
+use trs80_host::screen;
+
+/// A fill for anything to look twice at: a dot, a badge, the band behind a line. Not for text:
+/// on the light panel it measured 2.81:1, and [`warn`] is the text colour.
+pub(crate) const WARN: Color32 = Color32::from_rgb(220, 120, 60);
+
+/// The visible phosphor colour, [`screen::PHOSPHOR`]: a P4 white-ish tube, warmed very slightly.
+/// The picture is coloured by [`screen::shade`]; the tests check it against this.
+#[cfg(test)]
+pub(crate) const PHOSPHOR: Color32 = rgb(screen::PHOSPHOR);
+
+/// The green-screen conversion, [`screen::GREEN`], for anyone who had a monitor rather than a
+/// television.
+pub(crate) const GREEN: Color32 = rgb(screen::GREEN);
+
+/// Round the screen: the near-black of a tube's bezel, so the picture's own black reads as the
+/// glass.
+pub(crate) const SURROUND: Color32 = Color32::from_gray(16);
+
+const fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// What each kind of assembler run is drawn in: [`hl::LIGHT`] or [`hl::DARK`], the phones'
+/// palette too. The register pills take theirs from it.
+///
+/// `Punct` and `Name` take the ordinary text colour, which the tables leave unset. `Bad` takes
+/// this window's error colour, the one the error text under the editor is in, rather than the
+/// table's: the caret and the message it belongs to should be the same red.
+pub(crate) fn syntax(v: &Visuals, kind: Kind) -> Color32 {
+    match kind {
+        Kind::Bad => error(v),
+        Kind::Punct | Kind::Name => text(v),
+        _ => {
+            let table = if v.dark_mode { &hl::DARK } else { &hl::LIGHT };
+            let c = table[kind as usize];
+            Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+        }
+    }
+}
 
 /// Ordinary text: the theme's own.
 pub(crate) fn text(v: &Visuals) -> Color32 {
@@ -147,7 +188,7 @@ mod tests {
                 }
             }
             for kind in kinds {
-                let ratio = contrast(crate::editor::colour(&v, kind), v.extreme_bg_color);
+                let ratio = contrast(syntax(&v, kind), v.extreme_bg_color);
                 assert!(
                     ratio >= 4.5,
                     "{theme}: the editor's {kind:?} is {ratio:.2}:1"

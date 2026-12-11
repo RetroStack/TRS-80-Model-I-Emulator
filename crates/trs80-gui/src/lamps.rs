@@ -56,7 +56,7 @@ use trs80_core::MachineConfig;
 use trs80_host::{CassetteView, DiskView, EndpointKind, PrinterView, SerialView};
 
 /// The green-screen phosphor, reused as "this is live" on a dark theme.
-use crate::GREEN;
+use crate::theme::GREEN;
 
 use trs80_host::lamps::drives_present;
 pub use trs80_host::lamps::{Level, Lit, Live, Which};
@@ -363,7 +363,7 @@ pub fn tip(
 ///
 /// So an explicit ramp, with `lamp_colours_are_far_enough_apart_to_read` holding it to a
 /// 3:1 floor in both themes.
-pub fn color(level: Level, v: &Visuals) -> Color32 {
+pub fn colour(level: Level, v: &Visuals) -> Color32 {
     match level {
         // Ghosted much harder than `weak_text_color`. The reason was originally that the
         // emoji these used to be had wildly different ink densities — a solid absent lamp
@@ -1286,7 +1286,7 @@ mod tests {
             let bg = v.panel_fill;
             let name = if v.dark_mode { "dark" } else { "light" };
             for level in [Level::Idle, Level::Live, Level::Attention] {
-                let ratio = contrast(color(level, &v), bg);
+                let ratio = contrast(colour(level, &v), bg);
                 assert!(
                     ratio >= 3.0,
                     "{name}: {level:?} is only {ratio:.2}:1 against the panel"
@@ -1305,10 +1305,10 @@ mod tests {
             // hue alone. `Live` and `Attention` are held to a wider gap than the rest:
             // green against red is precisely the pair a deuteranope cannot separate, so
             // brightness has to do that work by itself.
-            let idle = luminance(over(color(Level::Idle, &v), bg));
-            let live = luminance(over(color(Level::Live, &v), bg));
-            let attention = luminance(over(color(Level::Attention, &v), bg));
-            let absent = luminance(over(color(Level::Absent, &v), bg));
+            let idle = luminance(over(colour(Level::Idle, &v), bg));
+            let live = luminance(over(colour(Level::Live, &v), bg));
+            let attention = luminance(over(colour(Level::Attention, &v), bg));
+            let absent = luminance(over(colour(Level::Absent, &v), bg));
             let panel = luminance([bg.r(), bg.g(), bg.b()]);
             assert!(
                 (live - attention).abs() > 0.04,

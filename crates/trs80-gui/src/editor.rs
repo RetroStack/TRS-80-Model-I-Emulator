@@ -33,13 +33,14 @@
 
 use crate::debugger::DebugAction;
 use crate::shortcuts::EditorCommand;
-use crate::{App, WARN};
+use crate::theme::WARN;
+use crate::App;
 use egui::text::LayoutJob;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use trs80_agent::asm::{Here, Rest, Said, Went};
-use trs80_asm::hl::{self, Kind};
+use trs80_asm::hl;
 use trs80_host::MachineView;
 
 /// The editor's own state.
@@ -293,8 +294,11 @@ impl Highlighter {
                 if start > cut {
                     job.sections.push(section(cut..start, &font, plain));
                 }
-                job.sections
-                    .push(section(start..end, &font, colour(ui.visuals(), s.kind)));
+                job.sections.push(section(
+                    start..end,
+                    &font,
+                    crate::theme::syntax(ui.visuals(), s.kind),
+                ));
                 cut = end;
             }
             let line_end = at + line.len();
@@ -397,23 +401,6 @@ fn dialog_start(source: Option<&Path>, media: Option<&Path>) -> (Option<PathBuf>
         |n| n.to_string_lossy().into_owned(),
     );
     (dir, name)
-}
-
-/// What each kind of run is drawn in: [`hl::LIGHT`] or [`hl::DARK`], the phones' palette too.
-///
-/// `Punct` and `Name` take the ordinary text colour, which the tables leave unset. `Bad` takes
-/// this window's error colour, the one the error text under the editor is in, rather than the
-/// table's: the caret and the message it belongs to should be the same red.
-pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
-    match kind {
-        Kind::Bad => crate::theme::error(v),
-        Kind::Punct | Kind::Name => crate::theme::text(v),
-        _ => {
-            let table = if v.dark_mode { &hl::DARK } else { &hl::LIGHT };
-            let c = table[kind as usize];
-            egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
-        }
-    }
 }
 
 /// The smallest the assembler window may be made.
@@ -1910,7 +1897,7 @@ impl Marks<'_> {
     /// breakpoints are still real, but the lines they are drawn beside may have moved.
     fn dot_colour(&self, ui: &egui::Ui) -> egui::Color32 {
         match self.breaks.state() {
-            trs80_agent::asm::MapState::Live => crate::WARN,
+            trs80_agent::asm::MapState::Live => WARN,
             _ => ui.visuals().weak_text_color(),
         }
     }
@@ -1924,6 +1911,7 @@ impl Marks<'_> {
 mod tests {
     use super::*;
     use crate::testkit;
+    use trs80_asm::hl::Kind;
 
     /// A tab with something not yet seen says so: a build's problems while another tab shows,
     /// until the Errors tab is shown. Nothing cued that Errors or Chat had anything new.
@@ -2033,13 +2021,21 @@ mod tests {
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
         let (light, dark) = (egui::Visuals::light(), egui::Visuals::dark());
         for (kind, on_light, on_dark) in was {
-            assert_eq!(rgb(colour(&light, kind)), on_light, "{kind:?} on light");
-            assert_eq!(rgb(colour(&dark, kind)), on_dark, "{kind:?} on dark");
+            assert_eq!(
+                rgb(crate::theme::syntax(&light, kind)),
+                on_light,
+                "{kind:?} on light"
+            );
+            assert_eq!(
+                rgb(crate::theme::syntax(&dark, kind)),
+                on_dark,
+                "{kind:?} on dark"
+            );
         }
         for v in [&light, &dark] {
-            assert_eq!(colour(v, Kind::Bad), crate::theme::error(v));
-            assert_eq!(colour(v, Kind::Punct), crate::theme::text(v));
-            assert_eq!(colour(v, Kind::Name), crate::theme::text(v));
+            assert_eq!(crate::theme::syntax(v, Kind::Bad), crate::theme::error(v));
+            assert_eq!(crate::theme::syntax(v, Kind::Punct), crate::theme::text(v));
+            assert_eq!(crate::theme::syntax(v, Kind::Name), crate::theme::text(v));
         }
     }
 

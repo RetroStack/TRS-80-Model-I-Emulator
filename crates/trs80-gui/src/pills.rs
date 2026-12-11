@@ -128,7 +128,7 @@ fn pill(ui: &mut egui::Ui, group: &str, cell: &Cell, lit: bool) -> egui::Respons
         let painter = ui.painter();
         let look = lit_look(&v);
         // The editor's own colour for a register, so a pill reads as the word it names.
-        let accent = crate::editor::colour(ui.visuals(), Kind::Register);
+        let accent = crate::theme::syntax(ui.visuals(), Kind::Register);
         let mut x = rect.left();
         if let (Some(g), Some(p)) = (&name, pill) {
             let at = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - p.y / 2.0), p);

@@ -23,7 +23,7 @@
 //! inside its box, with no context, no frame and no GL. `paint` is then one line.
 
 use crate::icons::{self, Icon};
-use crate::WARN;
+use crate::theme::WARN;
 
 /// The size of one button. Wide enough for a five-character caption at [`CAPTION`],
 /// which `every_caption_fits_its_button` holds us to.

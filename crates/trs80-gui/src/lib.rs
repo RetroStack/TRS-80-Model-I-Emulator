@@ -139,19 +139,6 @@ fn first_scale(monitor: egui::Vec2, extra_width: f32) -> f32 {
         .unwrap_or(1.0)
 }
 
-/// The visible phosphor colour, [`screen::PHOSPHOR`]: a P4 white-ish tube, warmed very slightly.
-/// The picture is coloured by [`screen::shade`]; the tests check it against this.
-#[cfg(test)]
-const PHOSPHOR: Color32 = rgb(screen::PHOSPHOR);
-
-/// The green-screen conversion, [`screen::GREEN`], for anyone who had a monitor rather than a
-/// television.
-const GREEN: Color32 = rgb(screen::GREEN);
-
-const fn rgb(c: [u8; 3]) -> Color32 {
-    Color32::from_rgb(c[0], c[1], c[2])
-}
-
 /// Everything the screen texture is built from.
 ///
 /// The picture used to be cached on `(vram_version, alt_charset)` alone, and the two
@@ -516,9 +503,6 @@ pub(crate) fn read_chargen(path: &std::path::Path) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-
-/// The colour the window already uses for anything the user should look twice at.
-const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
 /// The screen as RGB bytes, shaded the way the window is showing it.
 ///
@@ -2766,7 +2750,7 @@ impl App {
                 // blend would land somewhere different every time.
                 let colour = match lit.flashing {
                     true => lamps::flash(ui.visuals()),
-                    false => lamps::color(lit.level, ui.visuals()),
+                    false => lamps::colour(lit.level, ui.visuals()),
                 };
                 // A uniform box per lamp. It mattered more when these were emoji, whose
                 // ink heights differ wildly, but it still fixes the spacing and it is
@@ -3208,7 +3192,7 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::from_gray(16)))
+            .frame(egui::Frame::NONE.fill(theme::SURROUND))
             .show(ctx, |ui| self.screen_panel(ui, &view));
 
         if self.show_debugger {
@@ -3850,7 +3834,11 @@ mod tests {
         assert_eq!(top, pixel(&plain, w, 0, 3), "no scanline, no difference");
         assert_eq!(
             top,
-            (PHOSPHOR.r(), PHOSPHOR.g(), PHOSPHOR.b()),
+            (
+                theme::PHOSPHOR.r(),
+                theme::PHOSPHOR.g(),
+                theme::PHOSPHOR.b()
+            ),
             "a lit dot should be the phosphor colour"
         );
         assert_eq!(
@@ -3868,7 +3856,7 @@ mod tests {
             },
         );
         let lit = pixel(&green, w, 0, 0);
-        assert_eq!(lit, (GREEN.r(), GREEN.g(), GREEN.b()));
+        assert_eq!(lit, (theme::GREEN.r(), theme::GREEN.g(), theme::GREEN.b()));
         assert!(
             lit.1 > lit.0 && lit.1 > lit.2,
             "the green tint should actually be green, got {lit:?}"
@@ -5790,9 +5778,9 @@ mod tests {
         );
         let two_thirds = |c: u8| (c as u16 * 2 / 3) as u8;
         let dim = Color32::from_rgba_premultiplied(
-            two_thirds(PHOSPHOR.r()),
-            two_thirds(PHOSPHOR.g()),
-            two_thirds(PHOSPHOR.b()),
+            two_thirds(theme::PHOSPHOR.r()),
+            two_thirds(theme::PHOSPHOR.g()),
+            two_thirds(theme::PHOSPHOR.b()),
             255,
         );
         assert_eq!(striped.len(), bmp.w * bmp.h * ROWS_PER_DOT);
@@ -5808,7 +5796,7 @@ mod tests {
                     .map(|sub| striped[(y * ROWS_PER_DOT + sub) * bmp.w + x])
                     .collect();
                 assert_eq!(
-                    rows.iter().filter(|c| **c == PHOSPHOR).count(),
+                    rows.iter().filter(|c| **c == theme::PHOSPHOR).count(),
                     ROWS_PER_DOT / 2,
                     "{x},{y} is not half bright"
                 );
@@ -5843,10 +5831,13 @@ mod tests {
             .map(|(r, x)| striped[r * bmp.w + x])
             .expect("no lit pixel on a dimmed sub-row");
         assert!(
-            lit.r() as u32 * 2 > PHOSPHOR.r() as u32,
+            lit.r() as u32 * 2 > theme::PHOSPHOR.r() as u32,
             "the dimmed half lost more than half its brightness: {lit:?}"
         );
-        assert!(lit.r() < PHOSPHOR.r(), "the dimmed half was not dimmed");
+        assert!(
+            lit.r() < theme::PHOSPHOR.r(),
+            "the dimmed half was not dimmed"
+        );
     }
 
     /// Green is a different picture too, and was dead for the same reason.
@@ -6026,7 +6017,11 @@ mod tests {
         let ink = trs80_icon::PHOSPHOR;
         assert_eq!(
             (ink.0, ink.1, ink.2),
-            (PHOSPHOR.r(), PHOSPHOR.g(), PHOSPHOR.b())
+            (
+                theme::PHOSPHOR.r(),
+                theme::PHOSPHOR.g(),
+                theme::PHOSPHOR.b()
+            )
         );
 
         let runs: Vec<_> = trs80_icon::picture()

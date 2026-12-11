@@ -48,6 +48,11 @@ impl<'a> Parser<'a> {
         self.toks
     }
 
+    /// The token at `i`, anywhere in the slice.
+    pub(crate) fn toks_at(&self, i: usize) -> Option<&Tok> {
+        self.slice().get(i).map(|s| &s.tok)
+    }
+
     pub fn at_end(&self) -> bool {
         self.pos >= self.toks.len()
     }
@@ -108,13 +113,13 @@ impl<'a> Parser<'a> {
             Tok::Punct('^') => one(Kind::Xor, 2),
             Tok::Punct('&') => one(Kind::And, 3),
             Tok::Punct('=') => one(Kind::Eq, 4),
-            Tok::Punct('<') => match self.toks.get(self.pos + 1).map(|s| &s.tok) {
+            Tok::Punct('<') => match self.toks_at(self.pos + 1) {
                 Some(Tok::Punct('<')) => two(Kind::Shl, 5),
                 Some(Tok::Punct('>')) => two(Kind::Ne, 4),
                 Some(Tok::Punct('=')) => two(Kind::Le, 4),
                 _ => one(Kind::Lt, 4),
             },
-            Tok::Punct('>') => match self.toks.get(self.pos + 1).map(|s| &s.tok) {
+            Tok::Punct('>') => match self.toks_at(self.pos + 1) {
                 Some(Tok::Punct('>')) => two(Kind::Shr, 5),
                 Some(Tok::Punct('=')) => two(Kind::Ge, 4),
                 _ => one(Kind::Gt, 4),

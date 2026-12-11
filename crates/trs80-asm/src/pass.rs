@@ -427,4 +427,198 @@ impl Pass {
             other => Err(AsmError::about(other, format!("unknown directive {other}"))),
         }
     }
+
+    /// Parse up to three comma-separated operands. The third exists only for the
+    /// undocumented indexed `CB` forms, `SET 3,(IY-1),C`.
+    ///
+    /// `branch` marks the four instructions whose first operand may be a condition
+    /// code, which is the only way to tell the `C` in `JR C,nn` (carry) from the `C`
+    /// in `LD A,C` (register).
+    pub(crate) fn operands(
+        &mut self,
+        p: &mut Parser,
+        syms: &mut Symbols,
+        branch: bool,
+    ) -> Result<(Op, Op, Op), AsmError> {
+        let a = self.operand(p, syms, branch)?;
+        let mut b = Op::None;
+        let mut c = Op::None;
+        if p.eat_punct(',') {
+            b = self.operand(p, syms, false)?;
+            if p.eat_punct(',') {
+                c = self.operand(p, syms, false)?;
+            }
+        }
+        Ok((a, b, c))
+    }
+
+    pub(crate) fn operand(
+        &mut self,
+        p: &mut Parser,
+        syms: &mut Symbols,
+        prefer_cond: bool,
+    ) -> Result<Op, AsmError> {
+        if p.at_end() {
+            return Ok(Op::None);
+        }
+        // A parenthesised operand is a memory or port reference only when the whole
+        // operand is bracketed. `LD BC,(1+2)*3` is arithmetic, and that is the one
+        // genuine ambiguity every Z80 assembler has.
+        if p.peek() == Some(&Tok::Punct('(')) && self.bracketed_operand(p) {
+            p.pos += 1;
+            let inner = self.paren_body(p, syms)?;
+            if !p.eat_punct(')') {
+                return Err("expected a closing parenthesis".into());
+            }
+            return Ok(inner);
+        }
+
+        if let Some(Tok::Ident(name)) = p.peek().cloned() {
+            // On a branch, a bare condition name wins over the register of the same
+            // spelling: `JR C,nn` tests carry, it does not name register C.
+            if prefer_cond {
+                if let Some(c) = inst::cond(&name) {
+                    let next = p.toks_at(p.pos + 1);
+                    if matches!(next, Some(Tok::Punct(','))) || p.slice().len() == p.pos + 1 {
+                        p.pos += 1;
+                        return Ok(Op::Cond(c));
+                    }
+                }
+            }
+            if let Some(r) = inst::reg8(&name) {
+                p.pos += 1;
+                return Ok(r);
+            }
+            if let Some(r) = inst::reg16(&name) {
+                p.pos += 1;
+                return Ok(Op::R16(r));
+            }
+            if name.eq_ignore_ascii_case("I") {
+                p.pos += 1;
+                return Ok(Op::I);
+            }
+            if name.eq_ignore_ascii_case("R") {
+                p.pos += 1;
+                return Ok(Op::R);
+            }
+            // A condition code, but only when it is the whole operand: `C` is also
+            // a register and `NC` could in principle be a label.
+            if let Some(c) = inst::cond(&name) {
+                let next = p.toks_at(p.pos + 1);
+                if matches!(next, None | Some(Tok::Punct(','))) {
+                    p.pos += 1;
+                    return Ok(Op::Cond(c));
+                }
+            }
+        }
+
+        let pc = self.pc;
+        let lenient = self.lenient;
+        let mut ctx = EvalCtx { syms, pc, lenient };
+        Ok(Op::Imm(p.expr(&mut ctx)?))
+    }
+
+    /// Contents of a bracketed operand: a register, an indexed reference, or an
+    /// address.
+    pub(crate) fn paren_body(
+        &mut self,
+        p: &mut Parser,
+        syms: &mut Symbols,
+    ) -> Result<Op, AsmError> {
+        if let Some(Tok::Ident(name)) = p.peek().cloned() {
+            let after = p.toks_at(p.pos + 1);
+            let ends = matches!(after, Some(Tok::Punct(')')));
+            if let Some(r) = inst::reg16(&name) {
+                if ends {
+                    p.pos += 1;
+                    return Ok(Op::MemR16(r));
+                }
+                // (IX+d) / (IX-d)
+                if matches!(r, Reg16::Ix | Reg16::Iy) {
+                    p.pos += 1;
+                    let prefix = if r == Reg16::Ix { 0xDD } else { 0xFD };
+                    let pc = self.pc;
+                    let lenient = self.lenient;
+                    let mut ctx = EvalCtx { syms, pc, lenient };
+                    let d = p.expr(&mut ctx)?;
+                    return Ok(Op::MemIdx(prefix, d));
+                }
+            }
+            if name.eq_ignore_ascii_case("C") && ends {
+                p.pos += 1;
+                return Ok(Op::PortC);
+            }
+        }
+        let pc = self.pc;
+        let lenient = self.lenient;
+        let mut ctx = EvalCtx { syms, pc, lenient };
+        let v = p.expr(&mut ctx)?;
+        Ok(Op::Mem(v))
+    }
+
+    /// True when the `(` at the cursor closes at the end of this operand, which is
+    /// what distinguishes `(nn)` from `(1+2)*3`.
+    pub(crate) fn bracketed_operand(&self, p: &Parser) -> bool {
+        let mut depth = 0i32;
+        let mut i = p.pos;
+        while let Some(tok) = p.toks_at(i) {
+            match tok {
+                Tok::Punct('(') => depth += 1,
+                Tok::Punct(')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // The operand ends here only if a comma or the line follows.
+                        return matches!(p.toks_at(i + 1), None | Some(Tok::Punct(',')));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub(crate) fn record(&mut self, l: &SrcLine, bytes: &[u8]) {
+        if self.lenient {
+            return;
+        }
+        let addr = self.line_pc.get(&l.index).copied().unwrap_or(self.pc);
+        // The same address and the same count the listing is about to print, kept as
+        // numbers rather than only as text. `record` is the one choke point every emitting
+        // line passes through, and it runs on the second pass only — `lenient` returned
+        // above — so this is pass 2's answer, in source order, with no duplicates.
+        if !bytes.is_empty() && l.file.is_none() {
+            self.line_addr.push(LineAddr {
+                line: l.number,
+                pc: addr,
+                // A `DB` line's string has no length limit; a count past 16 bits is pinned
+                // rather than wrapped to a length the map documents as never 0.
+                len: u16::try_from(bytes.len()).unwrap_or(u16::MAX),
+            });
+        }
+        let mut hex = String::new();
+        for (i, b) in bytes.iter().take(4).enumerate() {
+            if i > 0 {
+                hex.push(' ');
+            }
+            hex.push_str(&format!("{b:02X}"));
+        }
+        if bytes.is_empty() {
+            self.listing
+                .push_str(&format!("{:<18}{}\n", "", l.text.trim_end()));
+        } else {
+            self.listing
+                .push_str(&format!("{addr:04X}  {hex:<12}{}\n", l.text.trim_end()));
+            for chunk in bytes.chunks(4).skip(1) {
+                let mut more = String::new();
+                for (i, b) in chunk.iter().enumerate() {
+                    if i > 0 {
+                        more.push(' ');
+                    }
+                    more.push_str(&format!("{b:02X}"));
+                }
+                self.listing.push_str(&format!("      {more}\n"));
+            }
+        }
+    }
 }

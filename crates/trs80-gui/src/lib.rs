@@ -1787,6 +1787,7 @@ mod tests {
         own!("settings/apply.rs"),
         own!("settings/mod.rs"),
         own!("settings/saved.rs"),
+        own!("settings/setup/general.rs"),
         own!("settings/setup/machine.rs"),
         own!("settings/setup/mod.rs"),
         own!("settings/setup/program.rs"),

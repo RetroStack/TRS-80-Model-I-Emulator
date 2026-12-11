@@ -43,7 +43,7 @@ object KeyLayout {
     data class Assignable(val code: Int, val label: String)
 
     /** The machine's own colours, decided in Rust so both platforms draw one keyboard. */
-    data class Palette(
+    data class KeyPalette(
         val case: Long,
         val panel: Long,
         val cap: Long,
@@ -57,7 +57,7 @@ object KeyLayout {
     )
 
     /** The whole drawn keyboard: its rows, the scale they share, and its colours. */
-    data class Layout(val width: Int, val rows: List<List<Cap>>, val palette: Palette)
+    data class Layout(val width: Int, val rows: List<List<Cap>>, val palette: KeyPalette)
 
     /**
      * The drawn keyboard's layout, from Rust.
@@ -90,7 +90,7 @@ object KeyLayout {
             // The widest row, so every row is drawn to one scale and the columns line up.
             width = o.optInt("width", 1).coerceAtLeast(1),
             rows = caps,
-            palette = Palette(
+            palette = KeyPalette(
                 case = colour("case"),
                 panel = colour("panel"),
                 cap = colour("cap"),
@@ -141,7 +141,7 @@ object KeyLayout {
      * What to draw if the layout could not be read at all — which would mean the native library
      * failed to load, and a blank panel says that more honestly than a keyboard of black keys.
      */
-    val DEAD_PALETTE = Palette(
+    val DEAD_PALETTE = KeyPalette(
         case = 0xFF303030,
         panel = 0xFF303030,
         cap = 0xFF303030,

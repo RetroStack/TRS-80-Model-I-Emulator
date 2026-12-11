@@ -39,7 +39,7 @@ enum KeyLayout {
     }
 
     /// The machine's own colours, decided in Rust so both platforms draw one keyboard.
-    struct Palette: Hashable {
+    struct KeyPalette: Hashable {
         let panel: Color
         let cap: Color
         let enter: Color
@@ -56,7 +56,7 @@ enum KeyLayout {
     struct Layout {
         let width: Int
         let rows: [[Cap]]
-        let palette: Palette
+        let palette: KeyPalette
     }
 
     /// The drawn keyboard's layout, from Rust.
@@ -95,7 +95,7 @@ enum KeyLayout {
             // The widest row, so every row is drawn to one scale and the columns line up.
             width: max(top["width"] as? Int ?? 1, 1),
             rows: caps,
-            palette: Palette(
+            palette: KeyPalette(
                 panel: colour("panel"),
                 cap: colour("cap"),
                 enter: colour("enter"),
@@ -148,7 +148,7 @@ enum KeyLayout {
 
     /// What to draw if the layout could not be read at all — which would mean the library
     /// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
-    static let deadLayoutPalette = Palette(
+    static let deadLayoutPalette = KeyPalette(
         panel: Color(argb: 0xFF30_3030),
         cap: Color(argb: 0xFF30_3030),
         enter: Color(argb: 0xFF30_3030),

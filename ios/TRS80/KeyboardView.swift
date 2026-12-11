@@ -217,7 +217,7 @@ struct KeyboardView: View {
 
 private struct KeyCap: View {
     let cap: KeyLayout.Cap
-    let palette: KeyLayout.Palette
+    let palette: KeyLayout.KeyPalette
     let lit: Bool
     let width: CGFloat
     let height: Double

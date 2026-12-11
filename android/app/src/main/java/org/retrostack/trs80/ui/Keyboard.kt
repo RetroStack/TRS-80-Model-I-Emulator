@@ -268,7 +268,7 @@ class ShiftLatch(
 private fun Cap(
     cap: KeyLayout.Cap,
     height: Float,
-    palette: KeyLayout.Palette,
+    palette: KeyLayout.KeyPalette,
     shifted: Boolean,
     held: Boolean,
     modifier: Modifier,

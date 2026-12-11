@@ -7,18 +7,14 @@ impl App {
     /// Start the program in memory at `addr`, leaving it running. What went wrong comes back
     /// in words for people.
     pub(crate) fn start_at(&mut self, addr: &str) -> Result<(), String> {
-        let mut agent =
-            trs80_agent::Agent::new(self.session.clone(), &self.roms).map_err(|e| e.to_string())?;
-        agent
-            .dispatch(trs80_agent::Request::Trs80Run(Box::new(
-                trs80_agent::RunReq {
-                    start: Some(addr.to_string()),
-                    ms: Some(0.0),
-                    echo: Some("none".into()),
-                    ..Default::default()
-                },
-            )))
-            .map_err(|e| e.for_people())?;
+        self.ask_agent(trs80_agent::Request::Trs80Run(Box::new(
+            trs80_agent::RunReq {
+                start: Some(addr.to_string()),
+                ms: Some(0.0),
+                echo: Some("none".into()),
+                ..Default::default()
+            },
+        )))?;
         self.drawn = None;
         Ok(())
     }

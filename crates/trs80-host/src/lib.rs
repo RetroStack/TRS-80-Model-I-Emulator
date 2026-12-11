@@ -47,8 +47,12 @@ pub mod settings;
 pub mod setup;
 #[cfg(test)]
 mod testutil;
+mod view;
 
-pub use runner::{cassette_view, disk_view};
+pub use view::{
+    cassette_view, disk_view, CassetteView, DiskSlot, DiskView, MachineView, PrinterView,
+    SerialView,
+};
 
 pub use audio::{AudioBridge, AudioSink};
 pub use cassette::{format_of as tape_format_of, DeckError, Format as TapeFormat, TapeHost};
@@ -109,140 +113,6 @@ impl From<ConfigError> for HostError {
     fn from(e: ConfigError) -> Self {
         HostError::Config(e)
     }
-}
-
-/// A cheap, lock-free snapshot of what the machine looks like right now.
-///
-/// Republished once per slice. Front-ends read this to draw; they do not need to
-/// interrupt the machine thread to do it.
-#[derive(Clone, Debug)]
-pub struct MachineView {
-    pub cycles: u64,
-    pub millis: f64,
-    pub vram: [u8; VRAM_LEN],
-    pub vram_version: u64,
-    pub cursor: (u8, u8),
-    pub wide: bool,
-    /// Port `FF` bit 7: the second character generator is selected. Always false on a
-    /// machine with only one fitted.
-    pub alt_charset: bool,
-    pub pc: u16,
-    pub sp: u16,
-    pub halted: bool,
-    pub speed: Speed,
-    pub paused: bool,
-    /// Emulated megahertz actually achieved, for a status readout.
-    pub measured_mhz: f64,
-    pub config: MachineConfig,
-    /// Every register, the flags decoded, the shadow set and the top of the stack.
-    ///
-    /// In the view rather than fetched on demand, which is the opposite of what it looks like it
-    /// should be. It is about 48 bytes against the kilobyte of video RAM this view already copies
-    /// on every publish — and putting it here removes three blocking mailbox round trips *per
-    /// frame* from the desktop debugger window, and a freshly built agent plus a round trip per
-    /// frame from both phones. A paused machine publishes its view before it blocks waiting for
-    /// work, so a stopped machine's registers here are exact, which is the only case where
-    /// exactness matters.
-    pub regs: trs80_core::Registers,
-    /// Every armed breakpoint, ascending.
-    ///
-    /// An `Arc` rather than a `Vec` because every reader clones this view every frame. Rebuilt on
-    /// each publish, which is 1,024 word tests and one small allocation — cheap enough not to
-    /// warrant a generation counter, and it is what lets an editor draw a gutter full of
-    /// breakpoint marks without asking the machine thread anything.
-    pub breaks: std::sync::Arc<[u16]>,
-    /// Every watched range: `(low, high, watches_writes)`, reads first.
-    pub watches: std::sync::Arc<[(u16, u16, bool)]>,
-    /// Why the machine is stopped, when it decided that for itself rather than being asked.
-    ///
-    /// `None` covers both "running" and "paused because somebody pressed Pause": this is the
-    /// record of a *breakpoint or watchpoint*, and it is what lets a front end tell the two
-    /// apart without interrupting the machine thread to ask. It is withdrawn once the program
-    /// counter moves away from where the machine stopped, so it never describes a stop the
-    /// machine has since been taken away from.
-    pub stopped: Option<trs80_core::debug::Stopped>,
-    /// Set while a long agent-driven run is in flight.
-    pub running_job: bool,
-    pub cassette: CassetteView,
-    pub disk: DiskView,
-    /// How much printout the host is holding. The bytes themselves are read through the
-    /// mailbox, from [`Ctx::printer`]: a megabyte is too much to copy into every view.
-    pub printer: PrinterView,
-    /// What the RS-232 card is plugged into, and how much has gone each way.
-    pub serial: SerialView,
-    /// When the CPU last touched each device, for an activity lamp.
-    ///
-    /// Stamps rather than flags, and that is the reason they can travel through this view
-    /// at all. A view is published once per slice — 8 ms of wall clock — while a window
-    /// repaints every 16, so a front-end reading booleans would miss every other edge with
-    /// no way to notice. A cycle count is still true whenever it is read; the reader
-    /// compares it against [`cycles`](Self::cycles) to decide how long a lamp stays lit.
-    pub activity: Activity,
-}
-
-/// The printout the host is holding, counted.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PrinterView {
-    /// Bytes held.
-    pub held: usize,
-    /// Bytes that fell off the front of what is held.
-    pub dropped: u64,
-}
-
-/// What the RS-232 card is plugged into, counted. The bytes themselves are read through the
-/// mailbox, from [`Ctx::serial`], as the printout is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SerialView {
-    pub endpoint: serial::EndpointKind,
-    /// Every byte the machine has sent, including those that rolled off the transcript.
-    pub sent: u64,
-    /// Every byte that came back from a socket, likewise.
-    pub received: u64,
-}
-
-/// What is in each drive, for a front-end that wants to show a head position.
-#[derive(Clone, Debug, Default)]
-pub struct DiskView {
-    /// Whether a controller card is fitted at all.
-    pub fitted: bool,
-    pub drives: [Option<DiskSlot>; 4],
-    /// `Z47`'s outputs — which drives are selected right now, and so whether the motor
-    /// is turning. Both go away together when the one-shot expires.
-    pub select: u8,
-    pub motor: bool,
-    /// Which chip a doubler has switched in, and which side it has selected.
-    pub double_density: bool,
-    pub side: u8,
-}
-
-/// One drive's contents.
-#[derive(Clone, Debug)]
-pub struct DiskSlot {
-    pub label: String,
-    /// Where the head is, which is a drive's most useful single number.
-    pub track: u8,
-    pub write_protect: bool,
-    /// Written to since the disk went in, and so not yet on disk.
-    pub dirty: bool,
-}
-
-/// Deck status, for a front-end that wants to show a tape counter.
-#[derive(Clone, Debug, Default)]
-pub struct CassetteView {
-    /// Per deck: the loaded tape's name, and its position in seconds.
-    pub decks: [Option<(String, f64)>; 2],
-    pub motor: bool,
-    /// Which deck `37E4` currently selects.
-    pub unit: u8,
-    pub recording: Option<usize>,
-    /// Transitions lost from an armed recording. Non-zero means the tape would be
-    /// silently short, so committing it is refused.
-    pub dropped: u64,
-    /// A device is installed and unmuted.
-    pub audio_on: bool,
-    /// A recording running, or a stopped take not yet written to a file: arming the recorder
-    /// again would throw it away.
-    pub unsaved: bool,
 }
 
 /// How a run should be paced while it is in flight.
@@ -505,7 +375,7 @@ impl Session {
         F: FnOnce(&mut Ctx) -> Result<(), HostError> + Send + 'static,
     {
         let machine = Machine::new(cfg, roms)?;
-        let view = Arc::new(ArcSwap::from_pointee(runner::build_view(
+        let view = Arc::new(ArcSwap::from_pointee(view::build_view(
             &machine,
             &Pacer::new(speed, 0),
             false,

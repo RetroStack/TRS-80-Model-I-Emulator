@@ -9,9 +9,8 @@ use crate::cassette::TapeHost;
 use crate::disk::DiskHost;
 use crate::pacer::{Pacer, Speed};
 use crate::serial::SerialHost;
-use crate::{
-    Around, CassetteView, Ctx, DiskSlot, DiskView, Envelope, Job, MachineView, Pace, RunRequest,
-};
+use crate::view::{build_view, cassette_view, disk_view};
+use crate::{Around, Ctx, Envelope, Job, MachineView, Pace, RunRequest};
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::BTreeMap;
@@ -398,110 +397,9 @@ fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
     view.store(Arc::new(v));
 }
 
-/// What is in the decks right now.
-///
-/// Public for the same reason [`disk_view`] is, and it is worth stating twice: a
-/// caller that has just changed something cannot use the published view to see it.
-/// The publish happens at the end of a slice, and a `with` job runs at the start of
-/// one — so a load followed by a read of `Session::view` sees the state from *before*
-/// the load, every time, unless something else happens to run a slice in between.
-pub fn cassette_view(ctx: &Ctx) -> CassetteView {
-    let cas = ctx.machine.cassette();
-    let now = ctx.machine.cycles();
-    let deck = |i: usize| {
-        cas.tape(i).map(|_| {
-            (
-                ctx.tape.decks[i].label.clone(),
-                cas.decks[i].position(now) as f64 / trs80_core::CPU_HZ as f64,
-            )
-        })
-    };
-    CassetteView {
-        decks: [deck(0), deck(1)],
-        motor: cas.motor_on(),
-        unit: cas.unit(),
-        recording: ctx.tape.recording,
-        dropped: ctx.tape.dropped(),
-        audio_on: ctx.audio.as_ref().is_some_and(|a| !a.muted),
-        unsaved: ctx.tape.unsaved(),
-    }
-}
-
-/// What is in the drives right now.
-///
-/// Public because a caller that has just changed something cannot use the published
-/// view to see it: that is republished once a slice, and a machine sitting idle at a
-/// prompt may not run one for milliseconds. Asking through the mailbox is exact.
-pub fn disk_view(ctx: &Ctx) -> DiskView {
-    let m = &ctx.machine;
-    let Some(fdc) = m.hw.fdc.as_ref() else {
-        return DiskView::default();
-    };
-    let now = m.cycles();
-    let select = m.hw.ei.as_ref().map_or(0, |ei| ei.drive_select(now));
-    let slot = |i: usize| {
-        fdc.drives[i].loaded().then(|| DiskSlot {
-            label: ctx.disk.drives[i].label.clone(),
-            track: fdc.drives[i].head(),
-            write_protect: fdc.drives[i].write_protected(),
-            dirty: fdc.drives[i].dirty(),
-        })
-    };
-    DiskView {
-        fitted: true,
-        drives: [slot(0), slot(1), slot(2), slot(3)],
-        select,
-        motor: m.hw.ei.as_ref().is_some_and(|ei| ei.motor_on(now)),
-        double_density: fdc.density() == trs80_core::Density::Double,
-        side: fdc.side(),
-    }
-}
-
-pub(crate) fn build_view(
-    m: &Machine,
-    pacer: &Pacer,
-    running_job: bool,
-    stopped: Option<trs80_core::debug::Stopped>,
-) -> MachineView {
-    MachineView {
-        cycles: m.cycles(),
-        millis: m.millis(),
-        vram: *m.hw.video.ram(),
-        vram_version: m.hw.video.version(),
-        cursor: m.cursor(),
-        wide: m.hw.video.wide,
-        alt_charset: m.hw.video.alt_charset,
-        pc: m.cpu.pc,
-        sp: m.cpu.sp,
-        halted: m.cpu.halted,
-        speed: pacer.speed(),
-        paused: pacer.is_paused(),
-        measured_mhz: pacer.measured_mhz(),
-        config: m.config().clone(),
-        regs: trs80_core::Registers::of(m),
-        breaks: m.breakpoints.iter().collect(),
-        watches: m.hw.watch.list().into(),
-        // Only while the machine is still where it stopped. Pausing does not clear the record —
-        // it cannot, since a breakpoint stop *is* a pause — so a Load, a reset or a restored state
-        // that moves the program counter of a paused machine would otherwise go on publishing
-        // "stopped at breakpoint 7D03" over a machine sitting somewhere else entirely.
-        stopped: stopped.filter(|stop| stop.at == m.cpu.pc),
-        running_job,
-        cassette: CassetteView::default(),
-        disk: DiskView::default(),
-        printer: crate::PrinterView::default(),
-        serial: crate::SerialView::default(),
-        // Copied wholesale rather than reduced to booleans here. Deciding *how long* a
-        // lamp stays lit is the front-end's business — it knows its own repaint rate —
-        // and `cycles` above is the other half of every one of these comparisons.
-        activity: m.hw.activity,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trs80_core::{MachineConfig, Roms};
 
     /// A run whose dates are the only thing a test looks at.
     fn dated(started_at: u64, deadline: u64, polls_at_start: u64) -> PendingRun {
@@ -541,52 +439,6 @@ mod tests {
         assert_eq!(
             (p.started_at, p.deadline, p.polls_at_start),
             (5_000, 9_000, 40)
-        );
-    }
-
-    /// The activity stamps survive the trip from the CPU into the published view.
-    ///
-    /// The seam, not the field: `build_view` is the only constructor of a `MachineView`,
-    /// and a stamp that the core records but nobody copies is a lamp that never lights.
-    /// So this executes a real `OUT (FF),A` rather than assigning `hw.activity` — the path
-    /// under test is CPU → `Hardware::activity` → view, and the middle of it is what the
-    /// core's own tests pin.
-    #[test]
-    fn the_view_carries_what_the_cpu_last_touched() {
-        let mut m = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
-        m.reset();
-        let pacer = Pacer::new(Speed::Unthrottled, 0);
-        assert_eq!(
-            build_view(&m, &pacer, false, None).activity.cassette,
-            None,
-            "a machine that has run nothing reported traffic"
-        );
-
-        // `LD A,MOTOR / OUT (FF),A` — the relay closed, which is a tape moving.
-        for (i, byte) in [0x3E, 0x04, 0xD3, 0xFF].into_iter().enumerate() {
-            m.poke(0x4000 + i as u16, byte);
-        }
-        m.cpu.pc = 0x4000;
-        m.step(); // LD A,MOTOR
-                  // `Machine::step` mirrors the clock into `Hardware` before running the
-                  // instruction, so a stamp names the moment its `OUT` began rather than the moment
-                  // it finished. Read it here rather than write the number down: 7 T-states for an
-                  // `LD A,n` is true but has nothing to do with what this test is about.
-        let at_out = m.cycles();
-        m.step(); // OUT (FF),A
-
-        let v = build_view(&m, &pacer, false, None);
-        assert_eq!(
-            v.activity.cassette,
-            Some(at_out),
-            "the view did not carry the stamp the OUT left behind"
-        );
-        assert!(v.cycles > at_out, "the OUT should have advanced the clock");
-        // And nothing else was claimed. A view that lit every lamp on any access would
-        // pass the assertion above and be useless.
-        assert_eq!(
-            (v.activity.sound, v.activity.floppy, v.activity.printer),
-            (None, None, None)
         );
     }
 }

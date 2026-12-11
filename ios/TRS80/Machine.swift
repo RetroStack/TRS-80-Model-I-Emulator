@@ -666,13 +666,25 @@ final class Machine {
     }
 
     /// Which engine this is: version and commit, snapshot format and target, where to report.
-    static func about() -> [String] {
+    static func about() -> About {
         let o = Readout.object("about", Native.takingString(trs80_text(nil, Native.Text.about.rawValue, 0, 0))) ?? [:]
-        return [
-            "engine \(o["engine"] as? String ?? "?"), commit \(o["commit"] as? String ?? "unknown")",
-            "snapshot format \(o["snapshot"] as? Int ?? 0), built for \(o["target"] as? String ?? "?")",
-            "report problems at \(o["report"] as? String ?? "?")",
-        ]
+        return About(
+            name: o["name"] as? String ?? "TRS-80 Model I",
+            engine: [
+                "engine \(o["engine"] as? String ?? "?"), commit \(o["commit"] as? String ?? "unknown")",
+                "snapshot format \(o["snapshot"] as? Int ?? 0), built for \(o["target"] as? String ?? "?")",
+            ],
+            copyright: o["copyright"] as? [String] ?? [],
+            report: o["report"] as? String ?? ""
+        )
+    }
+
+    /// The project's licence and `NOTICE.md`, each as its title and its text. Static.
+    static func licences() -> [(title: String, text: String)] {
+        let o = Readout.object("licences", Native.takingString(trs80_text(nil, Native.Text.licences.rawValue, 0, 0))) ?? [:]
+        return (o["licences"] as? [[String: Any]] ?? []).map {
+            (title: $0["title"] as? String ?? "", text: $0["text"] as? String ?? "")
+        }
     }
 
     /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
@@ -847,7 +859,7 @@ final class Machine {
     /// What a hardware keyboard's keys press on this machine, or nil if it could not be read.
     func hostKeys() -> HostKeys? { text(.keys).flatMap(HostKeys.parse) }
 
-    /// What Copy diagnostics carries after the app's own lines, built in Rust.
+    /// What Copy Diagnostics carries after the app's own lines, built in Rust.
     func diagnostics() -> String { text(.diagnostics) ?? "" }
     func screenText() -> String { text(.screen) ?? "" }
     func disassemble(from address: Int, lines: Int) -> String {

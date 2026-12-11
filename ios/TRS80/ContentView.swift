@@ -386,7 +386,7 @@ struct ContentView: View {
         case .chat:
             ChatPage(chat: chat)
         case .about:
-            Form { AboutSection(machine: machine) }.formStyle(.grouped)
+            AboutPage(machine: machine)
         }
     }
 

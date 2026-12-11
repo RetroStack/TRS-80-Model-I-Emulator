@@ -22,12 +22,24 @@ final class AboutTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("16K\n"), "one newline at the end: \(text)")
     }
 
-    /// The engine says which it is, with no machine running.
+    /// The engine says which it is, with no machine running: its name, its build, the copyright
+    /// lines the About page's foot carries, and where to report a problem.
     func testTheEngineSaysWhichItIs() {
-        let lines = Machine.about()
-        XCTAssertEqual(lines.count, 3, "\(lines)")
-        XCTAssertTrue(lines[0].hasPrefix("engine "), "\(lines)")
-        XCTAssertTrue(lines[1].contains("snapshot format"), "\(lines)")
-        XCTAssertTrue(lines[2].contains("/issues"), "\(lines)")
+        let about = Machine.about()
+        XCTAssertEqual(about.name, "TRS-80 Model I")
+        XCTAssertEqual(about.engine.count, 2, "\(about.engine)")
+        XCTAssertTrue(about.engine[0].hasPrefix("engine "), "\(about.engine)")
+        XCTAssertTrue(about.engine[1].contains("snapshot format"), "\(about.engine)")
+        XCTAssertTrue(about.report.hasSuffix("/issues"), about.report)
+        XCTAssertTrue(about.copyright.first?.hasPrefix("© ") == true, "\(about.copyright)")
+        XCTAssertTrue(about.copyright.contains("Released under the MIT License"), "\(about.copyright)")
+    }
+
+    /// Licences shows the project's licence and its NOTICE, as they are compiled in, the same the
+    /// desktop's Licences window shows.
+    func testLicencesAreTheProjectsLicenceAndNotice() {
+        let all = Machine.licences()
+        XCTAssertEqual(all.map(\.title), ["LICENSE", "NOTICE.md"])
+        XCTAssertTrue(all.allSatisfy { !$0.text.isEmpty }, "a licence came without its text")
     }
 }

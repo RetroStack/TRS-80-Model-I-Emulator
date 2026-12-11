@@ -132,7 +132,7 @@ enum Native {
         /// Which engine this is, and where to report. Static.
         case about = 17
 
-        /// What Copy diagnostics carries after the app's own lines. Needs a machine.
+        /// What Copy Diagnostics carries after the app's own lines. Needs a machine.
         case diagnostics = 18
 
         /// What a hardware keyboard's keys press on this machine. Needs a machine.

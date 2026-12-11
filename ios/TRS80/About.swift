@@ -18,7 +18,7 @@ func appLines(version: String, build: String, system: String, systemVersion: Str
     ]
 }
 
-/// What Copy diagnostics puts on the clipboard: the app's lines under their own heading, then the
+/// What Copy Diagnostics puts on the clipboard: the app's lines under their own heading, then the
 /// engine's sections as Rust wrote them. Nothing else: no key, no transcript, no source.
 func diagnosticsText(app: [String], engine: String) -> String {
     let trimmed = engine.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
@@ -46,27 +46,98 @@ private func thisApp() -> [String] {
     )
 }
 
-/// The foot of Setup: which build this is, and Copy diagnostics, which says it copied.
-struct AboutSection: View {
+/// Which engine this is: its name and build lines, the copyright lines, and where to report.
+struct About {
+    let name: String
+    let engine: [String]
+    let copyright: [String]
+    let report: String
+}
+
+/// Settings' About page, as the desktop's About panel has it: the icon and the name, which build
+/// this is, Licences, Copy Diagnostics and Report a Problem, and the copyright lines at its foot.
+struct AboutPage: View {
     let machine: Machine
     @State private var said: String?
+    @Environment(\.openURL) private var openURL
     private let app = thisApp()
-    private let engine = Machine.about()
+    private let about = Machine.about()
 
     var body: some View {
-        Section("About") {
-            ForEach(app + engine, id: \.self) { line in
-                Text(line).font(.caption).foregroundStyle(.secondary)
+        Form {
+            Section {
+                HStack(spacing: 16) {
+                    AppIcon().frame(width: 64, height: 64)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(about.name).font(.title2.weight(.semibold))
+                        Text(app.first ?? "").font(.callout)
+                    }
+                }
+                .padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(app.dropFirst()) + about.engine, id: \.self) { line in
+                        Text(line).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .textSelection(.enabled)
             }
-            Button("Copy diagnostics") {
-                let text = diagnosticsText(app: app, engine: machine.diagnostics())
-                UIPasteboard.general.string = text
-                said = "copied \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines: "
-                    + "the app, the engine and this machine"
+            Section {
+                NavigationLink("Licences") { Licences() }
+                Button("Copy Diagnostics") { said = copyDiagnostics() }
+                Button("Report a Problem") {
+                    if let url = URL(string: about.report) { openURL(url) }
+                }
+                if let said {
+                    Text(said).font(.caption).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text(about.copyright.joined(separator: "\n"))
             }
-            if let said {
-                Text(said).font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+    }
+
+    /// The app's lines and the engine's on the clipboard, and what to say of it.
+    private func copyDiagnostics() -> String {
+        let text = diagnosticsText(app: app, engine: machine.diagnostics())
+        UIPasteboard.general.string = text
+        return "copied \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines: "
+            + "the app, the engine and this machine"
+    }
+}
+
+/// The project's licence and `NOTICE.md`, as they are compiled in.
+private struct Licences: View {
+    private let all = Machine.licences()
+
+    var body: some View {
+        List {
+            ForEach(all, id: \.title) { licence in
+                Section(licence.title) {
+                    Text(licence.text)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                }
             }
+        }
+        .navigationTitle("Licences")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The app's own icon, as the home screen shows it: the bundle names the file it was built into.
+private struct AppIcon: View {
+    private static let image: UIImage? = {
+        let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
+        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
+        let files = primary?["CFBundleIconFiles"] as? [String] ?? []
+        return files.last.flatMap { UIImage(named: $0) }
+    }()
+
+    var body: some View {
+        if let image = Self.image {
+            Image(uiImage: image).resizable().clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityHidden(true)
         }
     }
 }

@@ -85,14 +85,8 @@ struct SettingsView<Page: View>: View {
     private var columns: some View {
         NavigationStack {
             HStack(spacing: 0) {
-                List(selection: Binding<SettingsPage?>(
-                    get: { page },
-                    set: { next in if let next, next != page { go(.page(next)) } }
-                )) {
-                    ForEach(SettingsPage.allCases) { Text($0.title).tag($0) }
-                }
-                .listStyle(.sidebar)
-                .frame(width: 220)
+                PageList(page: page) { next in if next != page { go(.page(next)) } }
+                    .frame(width: 200)
                 Divider()
                 content(page)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -151,6 +145,36 @@ struct SettingsView<Page: View>: View {
         case nil: break
         }
         asking = nil
+    }
+}
+
+/// The pages beside the page shown, the one shown tinted with the accent. Drawn rather than a
+/// sidebar list, whose rows and margins left About below the edge of a phone on its side.
+private struct PageList: View {
+    let page: SettingsPage
+    let pick: (SettingsPage) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(SettingsPage.allCases) { p in
+                    Button { pick(p) } label: {
+                        Text(p.title)
+                            .foregroundStyle(p == page ? Palette.accent : Color.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(
+                                p == page ? Palette.accent.opacity(0.14) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(p == page ? .isSelected : [])
+                }
+            }
+            .padding(10)
+        }
     }
 }
 

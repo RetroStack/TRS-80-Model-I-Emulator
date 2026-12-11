@@ -207,6 +207,44 @@ This entry grows as each phase lands.
 - **Looked at on an API 29 emulator,** at tablet and phone widths: every Settings page, the
   inspector's three panes, and the More menu.
 
+### L6 — iOS
+
+- **Lectern's colours.** The window's roles from `trs80_host::palette` become SwiftUI colours that
+  follow the system's appearance.
+  - The app is tinted with Lectern's accent, and the toolbar is the window's colour.
+  - Whatever says something failed is drawn in the error role, not the system red.
+  - Type stays as text styles, so Dynamic Type still applies.
+- **The chat's settings run on the desktop's controller,** through new FFI calls, as Android's do.
+  - iOS's own port of the flow goes, with the two FFI calls it used.
+  - iOS gains the desktop's Ollama confirmation.
+- **Settings replaces the setup sheet:** General, Machine, Display, Controls, Chat and About, in
+  grouped forms.
+  - Two columns where there is room (a phone on its side, and an iPad's page-sized sheet), and
+    otherwise a list with the page pushed onto it.
+  - Every row's ⓘ is a popover, a popover on an iPhone too.
+  - Machine is in the desktop's three parts, with marks, Apply and Revert. A machine without an
+    Expansion Interface no longer opens with its part marked as changed.
+  - A lamp opens Machine at its part and row. Pad opens Controls at half height, with the pad
+    still answering. The chat's gear opens Chat over the editor.
+- **About:** the icon, the name and the build; Licences; Copy Diagnostics; Report a Problem; the
+  copyright lines at its foot.
+- **The inspector** replaces the Media and Debugger sheets, through SwiftUI's `.inspector`.
+  - A column beside the screen on an iPad, and a sheet on an iPhone.
+  - Its panes are Media, Storage (with Write Back and Speaker tiles) and the Debugger, with
+    folding sections.
+  - The toolbar now measures the width it is offered, so it folds into More beside the column. It
+    claimed its widest layout's width once laid out, which Split View would also have shown.
+- **One command table:**
+  - it drives the menu bar on an iPad (`.commands`), More (now always on the bar and grouped),
+    the hardware keyboard and Keyboard Reference;
+  - the keys are the desktop's macOS ones, held to `menus.snapshot` by a test.
+  - The function keys stay on the key catcher's presses rather than `UIKeyCommand`, which repeats
+    while a key is held.
+- **The bridge's old chat check and list calls go.** Their test now runs through the controller.
+- **Looked at in the simulator** on an iPhone 17 Pro held sideways and an iPad Pro 11-inch: every
+  Settings page, the ⓘ popover, the marks and the discard question, About and Licences, the
+  inspector as a sheet and as a column, and More.
+
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 
 A sweep of the whole repository as it stood at `bc72d53`: dead code, documentation, messages,

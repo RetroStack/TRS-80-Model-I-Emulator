@@ -97,7 +97,7 @@ evidence, and it exercises the same path an agent takes.
 
 Depends on `trs80-core`, `trs80-host` and all four codecs (`trs80-tape`, `trs80-disk`,
 `trs80-basic`, `trs80-asm`), plus `serde`, `serde_json`, `png`, `postcard` and
-`thiserror`. Used by `trs80-mcp`, `trs80-http`, `trs80-gui` (the debugger panel) and
-`trs80-cli`.
+`thiserror`. Used by `trs80-mcp`, `trs80-http`, `trs80-gui` (the debugger panel), `trs80-chat`,
+`trs80-mobile` (and through it both phones) and `trs80-cli`.
 
 Part of [TRS-80 Model I](../../README.md).

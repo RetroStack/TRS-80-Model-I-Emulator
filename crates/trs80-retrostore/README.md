@@ -103,7 +103,7 @@ never reaches the network.
 ## Where it sits
 
 Depends on `trs80-core`, for the memory map, the machine configuration and the DOS catalogue,
-and `trs80-asm`, for the `/CMD` reader. Used by `trs80-gui`, for the media window's RetroStore
-tab.
+`trs80-asm`, for the `/CMD` reader, and `trs80-tape`, for its tapes. Used by `trs80-gui`, for
+the media window's RetroStore tab, and by `trs80-mobile`, for both phones' store.
 
 Part of [TRS-80 Model I](../../README.md).

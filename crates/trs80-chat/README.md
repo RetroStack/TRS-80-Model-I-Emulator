@@ -87,6 +87,8 @@ in a report.
 
 ## Where it sits
 
-Depends on `trs80-agent`, `trs80-mcp`, `trs80-core` (its SHA-1, to check downloaded skills)
-and `serde_json`. Nothing here reaches the network, the
-disk or a key.
+Depends on `trs80-agent`, `trs80-mcp`, `trs80-host` (the request type it hands the front end to
+carry, and the key check), `trs80-core` (its SHA-1, to check downloaded skills) and `serde_json`. Nothing here
+reaches the network, the disk or a key. Used by `trs80-gui` and `trs80-mobile`.
+
+Part of [TRS-80 Model I](../../README.md).

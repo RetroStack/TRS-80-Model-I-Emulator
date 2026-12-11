@@ -85,11 +85,11 @@ near-certainty is exactly what made relying on it a bad idea.
 ## Where it sits
 
 Depends on `trs80-core`, `trs80-tape` and `trs80-disk`, plus `crossbeam-channel`, `arc-swap`,
-`spin_sleep`, `serde` and `thiserror`. It deliberately links no platform library:
+`spin_sleep`, `serde`, `thiserror` and `toml`. It deliberately links no platform library:
 `AudioSink` is defined here and implemented in `trs80-audio`, which is what keeps
 `cargo test --workspace` runnable on a machine with no sound card.
 
-Used by `trs80-agent`, `trs80-audio`, `trs80-gui`, `trs80-http`, `trs80-mcp` and
-`trs80-cli`.
+Used by `trs80-agent`, `trs80-audio`, `trs80-chat`, `trs80-gui`, `trs80-http`, `trs80-mcp`,
+`trs80-mobile` and `trs80-cli`.
 
 Part of [TRS-80 Model I](../../README.md).

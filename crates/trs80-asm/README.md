@@ -80,6 +80,7 @@ hand.
 ## Where it sits
 
 No dependencies. `trs80-z80` and `trs80-core` are dev-dependencies, for the round-trip
-proof and its ROM. Used by `trs80-agent` and `trs80-cli` (`trs80 asm`).
+proof and its ROM. Used by `trs80-agent`, `trs80-cli` (`trs80 asm`), `trs80-gui` (the editor),
+`trs80-retrostore` (the `/CMD` reader) and `trs80-mobile`.
 
 Part of [TRS-80 Model I](../../README.md).

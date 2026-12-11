@@ -84,7 +84,8 @@ Set `TRS80_LOG=1` for a line per request. A report wants that log and `trs80 --v
 
 ## Where it sits
 
-Depends on `trs80-agent`, and on `trs80-core` and `trs80-host` for the machine its tests
-build. Used by `trs80-cli`, which is what `trs80 mcp` runs.
+Depends on `trs80-agent` and `trs80-host`, and on `trs80-core` for the machine its tests
+build. Used by `trs80-cli`, which is what `trs80 mcp` runs, and by `trs80-chat`, whose model
+calls the same tools.
 
 Part of [TRS-80 Model I](../../README.md).

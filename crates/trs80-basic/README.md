@@ -69,6 +69,6 @@ arbitrary RAM.
 
 No dependencies; `trs80-core` is a dev-dependency, for the differential test's machine.
 Used by `trs80-agent` (the `trs80_file kind:bas` surface, which injects a program instead
-of typing it) and `trs80-cli` (`trs80 basic`).
+of typing it) and `trs80-cli` (`trs80 basic`), and by `trs80-core` as a dev-dependency.
 
 Part of [TRS-80 Model I](../../README.md).

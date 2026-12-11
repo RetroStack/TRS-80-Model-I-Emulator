@@ -103,7 +103,9 @@ Depends on `trs80-z80` (with `serde`, so the CPU can be snapshotted), `trs80-dis
 floppy controller reads tracks, and the track is that crate's type — and `serde`.
 `trs80-tape` is a dev-dependency only — the tape codecs are what turn captured port `FF`
 output back into bytes for the cassette tests, and the dependency does not run the other
-way. Everything above the machine uses this crate: `trs80-host`, `trs80-agent`,
-`trs80-gui`, `trs80-http`, `trs80-mcp`, `trs80-cli`.
+way — as are `trs80-basic` and `postcard`. Everything above the machine uses this crate:
+`trs80-host`, `trs80-agent`, `trs80-chat`, `trs80-gui`, `trs80-http`, `trs80-icon`,
+`trs80-retrostore`, `trs80-mobile` and `trs80-cli`; `trs80-asm`, `trs80-basic` and `trs80-mcp`
+use it in their tests.
 
 Part of [TRS-80 Model I](../../README.md).

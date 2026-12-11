@@ -104,8 +104,8 @@ you did and what you saw. A panic is kept as `crash-<time>.txt` beside the downl
 
 ## Where it sits
 
-Depends on `trs80-core`, `trs80-host`, `trs80-agent`, `trs80-icon`, `trs80-retrostore`,
-`trs80-chat`, optionally `trs80-audio`, `image` with only its PNG decoder for the store's pictures (eframe
+Depends on `trs80-core`, `trs80-host`, `trs80-agent`, `trs80-asm`, `trs80-icon`,
+`trs80-retrostore`, `trs80-chat`, optionally `trs80-audio`, `rfd` for the file dialogs, `image` with only its PNG decoder for the store's pictures (eframe
 builds it anyway), and `eframe`/`egui` pinned to `=0.32.3` — 0.35 removed the docked panel
 containers and reshaped the `App` trait, which the control panel and the status bar are
 built on. Used by `trs80-cli`, behind its own optional `gui` feature.

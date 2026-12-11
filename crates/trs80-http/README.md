@@ -188,7 +188,8 @@ body. A report wants that and `trs80 --version`.
 
 ## Where it sits
 
-Depends on `trs80-agent`, `trs80-core` and `trs80-host`, plus `serde_json`. No HTTP
+Depends on `trs80-agent`, `trs80-core` and `trs80-host`, plus `serde_json` and `getrandom` for
+the token. No HTTP
 crate, no TLS, no async runtime. Used by `trs80-cli`, which is what `trs80 serve` runs.
 
 Part of [TRS-80 Model I](../../README.md).

@@ -67,6 +67,6 @@ and `rgb` refusing an image with anything left uncovered.
 
 Depends on `trs80-core` alone, for the character generator and the cell renderer. It links
 nothing, so it builds anywhere the emulator does. Used by `trs80-gui`, which paints it for the
-window's icon.
+window's icon, and by both phone bridges' tests, which write the app icons from it.
 
 Part of [TRS-80 Model I](../../README.md).

@@ -63,8 +63,9 @@ way rather than derived from T-state tables, and that test keeps the measurement
 
 ## Where it sits
 
-No dependencies. Used by `trs80-host` (the decks and the recorder), `trs80-agent` and
-`trs80-cli` (`trs80 tape`), and by `trs80-core` as a dev-dependency only — the codecs
+No dependencies. Used by `trs80-host` (the decks and the recorder), `trs80-agent`,
+`trs80-retrostore` and `trs80-cli` (`trs80 tape`), and by `trs80-core`, `trs80-gui` and
+`trs80-mobile` as a dev-dependency only — the codecs
 know nothing about the machine, which is what lets the machine's tests point them at the
 ROM and compare.
 

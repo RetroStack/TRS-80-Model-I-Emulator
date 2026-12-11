@@ -160,6 +160,6 @@ headers. Without them, `trs80 gui` and `trs80 mcp --gui` refuse with an explanat
 
 The leaf. Nothing depends on it. It depends on `trs80-core`, `trs80-host`, `trs80-agent`,
 `trs80-mcp`, `trs80-http`, all four codecs, and optionally `trs80-gui` and `trs80-audio`,
-plus `clap` and `anyhow`.
+plus `clap`, `anyhow`, `ctrlc` (to end `serve` on a signal) and `flate2` (for `trs80 dos fetch`).
 
 Part of [TRS-80 Model I](../../README.md).

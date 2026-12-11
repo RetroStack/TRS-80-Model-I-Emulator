@@ -443,3 +443,417 @@ fn painted(harness: &egui_kittest::Harness<'_>) -> Vec<(egui::Shape, egui::Rect)
     }
     shapes
 }
+
+/// Where in `shapes` the band on the current line is, if one was painted.
+fn band_in(shapes: &[(egui::Shape, egui::Rect)]) -> Option<usize> {
+    let colour = WARN.gamma_multiply(0.18);
+    shapes
+        .iter()
+        .position(|(s, _)| matches!(s, egui::Shape::Rect(r) if r.fill == colour))
+}
+
+/// The line the machine is stopped on is painted where it can be seen.
+///
+/// The band went into a slot reserved before the text box, so that the glyphs are drawn over
+/// it — but the text box reserves a slot of its own after that one and fills it with an opaque
+/// background, which covered the band on every stop. Nothing looked at the order things are
+/// painted in, so a band that was never visible passed every test. This reads what the frame
+/// actually paints.
+#[test]
+fn the_current_line_is_not_painted_over() {
+    let mut app = app();
+    app.editor.set_text(
+        "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+        None,
+    );
+    app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+    let view = view_at(&app, 0x7D00);
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(760.0, 400.0))
+        .build_ui(|ui| {
+            let _ = app.editor_ui(ui, &view);
+        });
+    harness.run();
+
+    let shapes = painted(&harness);
+    let at = band_in(&shapes).expect("a band on the line the machine is stopped on");
+    let (egui::Shape::Rect(band), clip) = &shapes[at] else {
+        panic!("the band is a rectangle");
+    };
+    // A little way into the band, clear of anything drawn along the right edge.
+    let probe = band.rect.left_center() + egui::vec2(16.0, 0.0);
+    let covering = shapes[at + 1..].iter().find(
+        |(s, _)| matches!(s, egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains(probe)),
+    );
+    assert!(
+        covering.is_none(),
+        "the band is painted over by {covering:?}"
+    );
+    assert!(
+        (band.rect.right() - clip.right()).abs() < 1.0,
+        "the band should reach the right edge of the view: {:?} in {clip:?}",
+        band.rect
+    );
+
+    // And nothing else changed: the text box is still drawn on its own background, under the
+    // band rather than over it.
+    let background = harness.ctx.style().visuals.text_edit_bg_color();
+    assert!(
+        shapes[..at].iter().any(
+            |(s, _)| matches!(s, egui::Shape::Rect(r) if r.fill == background && r.rect.contains(probe))
+        ),
+        "the text box's background should still be painted, under the band"
+    );
+}
+
+/// Press At PC on the strip, and answer the line it asked the text to scroll to.
+fn press_show_pc(app: &mut App, view: &MachineView) -> Option<u32> {
+    use egui_kittest::kittest::Queryable;
+    app.editor.show = None;
+    {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 120.0))
+            .build_ui(|ui| app.editor_debug_bar(ui, view));
+        harness.run();
+        harness.get_by_label("At PC").click();
+        harness.run();
+    }
+    app.editor.show
+}
+
+/// At PC goes to the line the band is on, and nowhere when there is no band.
+///
+/// It used to ask the raw map, which answers even when the map no longer describes the
+/// machine — so it scrolled to a line that the band, rightly, declined to mark.
+#[test]
+fn show_pc_goes_where_the_band_is_and_nowhere_else() {
+    let mut app = app();
+    app.editor.set_text(
+        "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+        None,
+    );
+    app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+    let view = view_at(&app, 0x7D00);
+    assert_eq!(
+        press_show_pc(&mut app, &view),
+        Some(2),
+        "stopped on the LD at the entry"
+    );
+
+    let mut running = view.clone();
+    running.paused = false;
+    assert_eq!(
+        press_show_pc(&mut app, &running),
+        None,
+        "no line while it runs"
+    );
+
+    app.editor.breaks.edited();
+    assert_eq!(
+        press_show_pc(&mut app, &view),
+        None,
+        "edited since the build, so the map cannot say which line — and the band does not"
+    );
+}
+
+/// While the machine runs no line is marked: the program counter is somewhere different on
+/// every frame, and a band chasing it says nothing.
+#[test]
+fn no_line_is_marked_while_the_machine_runs() {
+    let mut app = app();
+    app.editor.set_text(
+        "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+        None,
+    );
+    app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+    let mut view = view_at(&app, 0x7D00);
+    view.paused = false;
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(760.0, 400.0))
+        .build_ui(|ui| {
+            let _ = app.editor_ui(ui, &view);
+        });
+    harness.run();
+    assert_eq!(band_in(&painted(&harness)), None);
+}
+
+/// Everything the status bar says, read out of the accessibility tree.
+fn status_text(app: &mut App, view: &MachineView) -> String {
+    // Wide, so no sentence is shortened to fit.
+    text_sized(app, egui::vec2(1400.0, 120.0), |app, ui| {
+        app.editor_status_bar(ui, view)
+    })
+}
+
+/// With no line to mark, the status bar says why instead of leaving an unmarked view to puzzle
+/// over: where the processor is when it has left the source, and what is missing when the
+/// source cannot say.
+#[test]
+fn the_status_bar_says_why_no_line_is_marked() {
+    let mut app = app();
+    app.editor.set_text(
+        "\tORG\t7D00h\n\tCALL\t0049h\n\tEND\t7D00h\n".to_owned(),
+        None,
+    );
+    app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+    let view = view_at(&app, 0x7D00);
+    let said = status_text(&mut app, &view);
+    assert!(said.contains("paused at 7D00 (line 2)"), "{said}");
+
+    // Into the ROM routine the CALL names.
+    app.session.step();
+    let view = view_at(&app, 0x0049);
+    let said = status_text(&mut app, &view);
+    assert!(
+        said.contains("paused at 0049 — in the ROM, not in this source"),
+        "{said}"
+    );
+
+    // Compiled again, and not loaded: the addresses may hold something else entirely.
+    app.editor_compile(None);
+    let said = status_text(&mut app, &view);
+    assert!(said.contains("compiled but not loaded"), "{said}");
+}
+
+/// The caption of every greyed button that `draw` puts on screen, in order.
+fn greyed(app: &mut App, mut draw: impl FnMut(&mut App, &mut egui::Ui)) -> Vec<String> {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1400.0, 700.0))
+        .build_ui(|ui| draw(app, ui));
+    harness.run();
+    testkit::labels(&harness, |n| testkit::button(n) && n.is_disabled())
+}
+
+/// The strip offers what can be done now, and nothing else.
+///
+/// Every button used to be live all the time: Resume on a running machine did nothing, and
+/// Step on one stopped it on whatever instruction it had reached.
+#[test]
+fn the_strip_offers_only_what_can_be_done_now() {
+    let mut app = app();
+    app.editor.set_text(
+        "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+        None,
+    );
+    app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+    let view = view_at(&app, 0x7D00);
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &view)),
+        ["Pause"],
+        "stopped on a line"
+    );
+
+    let mut running = view.clone();
+    running.paused = false;
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &running)),
+        ["Resume", "Step", "Over", "At PC"],
+        "running"
+    );
+
+    app.editor.breaks.edited();
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &view)),
+        ["Pause", "At PC"],
+        "stopped, with no line it can show"
+    );
+}
+
+/// A blank buffer has nothing to assemble or save, and a file just opened has no changes to.
+#[test]
+fn a_blank_buffer_offers_nothing_to_assemble_or_save() {
+    let mut app = app();
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.editor_bar(ui)),
+        [
+            "New",
+            "Save",
+            "Save as…",
+            "Compile",
+            "Load",
+            "Compile & run"
+        ]
+    );
+
+    let program = "\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n";
+    app.editor.set_text(program.to_owned(), None);
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.editor_bar(ui)),
+        Vec::<String>::new(),
+        "untitled work can be saved and assembled"
+    );
+
+    app.editor
+        .set_text(program.to_owned(), Some(PathBuf::from("program.asm")));
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.editor_bar(ui)),
+        ["Save"],
+        "nothing has changed since it was opened"
+    );
+}
+
+/// Find waits for something to look for, and a range is not watched the same way twice.
+///
+/// A second identical watch left the machine holding two copies, and the one remove button
+/// beside them took both.
+#[test]
+fn find_and_watch_wait_for_something_new_to_do() {
+    let mut app = app();
+    let mut view = (**app.session.view()).clone();
+    let next = || "Next".to_owned();
+    assert!(greyed(&mut app, |app, ui| app.memory_pane(ui, &view)).contains(&next()));
+    app.editor.memory.needle = "3E 05".to_owned();
+    assert!(!greyed(&mut app, |app, ui| app.memory_pane(ui, &view)).contains(&next()));
+
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.watch_pane(ui, &view)),
+        ["Watch writes", "Watch reads"],
+        "nothing typed to watch"
+    );
+    app.editor.memory.watch_lo = "3C00".to_owned();
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.watch_pane(ui, &view)),
+        Vec::<String>::new()
+    );
+    view.watches = std::sync::Arc::from(vec![(0x3C00, 0x3C00, true)]);
+    assert_eq!(
+        greyed(&mut app, |app, ui| app.watch_pane(ui, &view)),
+        ["Watch writes"],
+        "writes to 3C00 are already watched; reads are not"
+    );
+}
+
+/// The panel opens on the registers, and its tabs come in the order they are documented in.
+#[test]
+fn the_panel_opens_on_the_registers_with_its_tabs_in_order() {
+    let mut app = app();
+    assert_eq!(app.editor.pane, Pane::Registers);
+    let view = (**app.session.view()).clone();
+
+    let buttons = {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .build_ui(|ui| {
+                let _ = app.editor_layout(ui, &view);
+            });
+        harness.run();
+        testkit::labels(&harness, testkit::button)
+    };
+    let at = buttons
+        .iter()
+        .position(|b| b == "Registers")
+        .expect("a Registers tab");
+    assert_eq!(
+        buttons[at..at + 7],
+        [
+            "Registers",
+            "Errors",
+            "Report",
+            "Memory",
+            "Watch",
+            "Chat",
+            "Hide the panel"
+        ],
+        "{buttons:?}"
+    );
+    let said = text_of(&mut app, |app, ui| app.editor_panel(ui, &view));
+    assert!(
+        said.lines()
+            .any(|l| l == format!("PC {:04X}", view.regs.pc)),
+        "the registers are what it shows: {said}"
+    );
+}
+
+/// The chevron folds the panel down to its tabs and brings it back, and a tab pressed while it
+/// is folded brings it back on that tab. Neither takes the keyboard from the machine.
+#[test]
+fn the_chevron_folds_the_panel_and_a_tab_brings_it_back() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app();
+    let view = (**app.session.view()).clone();
+    let pc = format!("PC {:04X}", view.regs.pc);
+    {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .build_ui(|ui| {
+                let _ = app.editor_layout(ui, &view);
+            });
+        harness.run();
+        assert!(
+            harness.query_by_label(&pc).is_some(),
+            "open, on the registers"
+        );
+
+        harness.get_by_label("Hide the panel").click();
+        harness.run();
+        assert!(
+            harness.query_by_label(&pc).is_none(),
+            "folded, the pane is gone"
+        );
+        assert!(
+            harness.query_by_label("Report").is_some(),
+            "but the tabs stay"
+        );
+        assert!(
+            harness.query_by_label_contains("paused at").is_some(),
+            "and so does the status bar"
+        );
+        assert!(!harness.ctx.wants_keyboard_input());
+
+        harness.get_by_label("Report").click();
+        harness.run();
+        assert!(
+            harness.query_by_label("Hide the panel").is_some(),
+            "open again"
+        );
+        assert!(!harness.ctx.wants_keyboard_input());
+    }
+    assert!(app.editor.panel_open);
+    assert_eq!(app.editor.pane, Pane::Report);
+}
+
+/// A build that fails opens a folded panel on its errors: folding it away is no reason not to
+/// see why nothing was built.
+#[test]
+fn a_failed_build_opens_a_folded_panel() {
+    let mut app = app();
+    app.editor.panel_open = false;
+    app.editor.text = "\tLD\tA,MISSA\n".into();
+    app.editor_compile(None);
+    assert!(app.editor.panel_open);
+    assert_eq!(app.editor.pane, Pane::Errors);
+}
+
+/// The status bar is the lowest thing in the window, under the panel whether it is open or
+/// folded, and the controls stay above both.
+#[test]
+fn the_status_bar_lies_under_the_panel() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app();
+    app.editor
+        .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+    app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+    let view = view_at(&app, 0x7D00);
+    for open in [true, false] {
+        app.editor.panel_open = open;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .build_ui(|ui| {
+                let _ = app.editor_layout(ui, &view);
+            });
+        harness.run();
+        let status = harness.get_by_label_contains("paused at 7D00").rect();
+        let tab = harness.get_by_label("Registers").rect();
+        let step = harness.get_by_label("Step").rect();
+        assert!(
+            status.top() >= tab.bottom(),
+            "open {open}: the status bar {status:?} must be under the tabs {tab:?}"
+        );
+        assert!(
+            status.bottom() > 560.0,
+            "open {open}: and at the foot of the window: {status:?}"
+        );
+        assert!(step.bottom() <= tab.top(), "the controls stay at the top");
+    }
+}

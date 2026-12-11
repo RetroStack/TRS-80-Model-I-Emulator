@@ -203,6 +203,20 @@ impl Editor {
         !self.dirty && (self.path.is_some() || self.text.trim().is_empty())
     }
 
+    /// The buffer was changed, by typing or by the model: it is unsaved, and its line map no
+    /// longer describes it.
+    pub(crate) fn mark_edited(&mut self) {
+        self.dirty = true;
+        self.breaks.edited();
+    }
+
+    /// The model's text in place of the buffer's, as its undo puts the source back: an edit like
+    /// any other.
+    pub(crate) fn take_model_text(&mut self, text: String) {
+        self.text = text;
+        self.mark_edited();
+    }
+
     fn set_text(&mut self, text: String, path: Option<PathBuf>) {
         self.text = text;
         self.path = path;
@@ -229,6 +243,7 @@ pub(crate) struct Highlighter {
     galley: Option<(u64, u32, bool, Arc<egui::Galley>)>,
     /// How many times a line has had to be re-classified. Read by a test, and by nothing
     /// else — the point is to be able to assert on work done rather than on elapsed time.
+    #[cfg(test)]
     pub(crate) misses: usize,
 }
 
@@ -244,7 +259,10 @@ impl Highlighter {
     fn forget(&mut self) {
         self.lines.clear();
         self.galley = None;
-        self.misses = 0;
+        #[cfg(test)]
+        {
+            self.misses = 0;
+        }
     }
 
     /// The galley for `text`, laid out at `wrap`, built at most once per change.
@@ -321,7 +339,10 @@ impl Highlighter {
         if let Some(found) = self.lines.get(&key) {
             return found.clone();
         }
-        self.misses += 1;
+        #[cfg(test)]
+        {
+            self.misses += 1;
+        }
         let spans = Arc::new(hl::spans(line));
         self.lines.insert(key, spans.clone());
         spans
@@ -1912,6 +1933,19 @@ mod tests {
     use super::*;
     use crate::testkit;
     use trs80_asm::hl::Kind;
+
+    /// An edit the model made, and its undo, are recorded as typing records one: the buffer is
+    /// changed and its line map no longer describes it. The chat set both fields by hand.
+    #[test]
+    fn the_models_edit_and_its_undo_mark_the_buffer_changed() {
+        let mut editor = Editor::default();
+        editor.mark_edited();
+        assert!(editor.dirty);
+        let mut undone = Editor::default();
+        undone.take_model_text("\tRET\n".into());
+        assert!(undone.dirty);
+        assert_eq!(undone.text, "\tRET\n");
+    }
 
     /// A tab with something not yet seen says so: a build's problems while another tab shows,
     /// until the Errors tab is shown. Nothing cued that Errors or Chat had anything new.

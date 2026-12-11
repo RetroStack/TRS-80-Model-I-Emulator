@@ -1035,7 +1035,7 @@ impl Pass {
         p.pos += 1;
 
         if is_directive(&word) {
-            let bytes = self.directive(&word, &mut p, syms, label.as_deref(), l)?;
+            let bytes = self.directive(&word, &mut p, syms, label.as_deref())?;
             // The instruction path has always checked this; the directive path did
             // not, so `DB 1 2 3` assembled as `DB 1` and dropped the rest, and
             // `ORG 100h JUNK` was accepted — shifting every address after it.
@@ -1115,7 +1115,6 @@ impl Pass {
         p: &mut Parser,
         syms: &mut Symbols,
         label: Option<&str>,
-        l: &SrcLine,
     ) -> Result<Vec<u8>, AsmError> {
         let u = word.trim_start_matches('.').to_ascii_uppercase();
         if IGNORED.contains(&u.as_str()) {
@@ -1219,7 +1218,6 @@ impl Pass {
                     self.entry = Some(inst::imm16(v)?);
                 }
                 self.done = true;
-                let _ = l;
                 Ok(Vec::new())
             }
             // A quoted name is spliced in before any line reaches here, so this is one

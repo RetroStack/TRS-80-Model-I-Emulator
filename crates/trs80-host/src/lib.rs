@@ -1422,13 +1422,12 @@ mod tests {
 
         // Meanwhile this handle gets an answer promptly rather than waiting.
         let start = Instant::now();
-        let pc = s.with(|c| c.machine.cpu.pc);
+        s.with(|c| c.machine.cpu.pc);
         assert!(
             start.elapsed() < Duration::from_millis(80),
             "a query waited {:?} behind a running job",
             start.elapsed()
         );
-        let _ = pc;
 
         // Cancelling by pausing releases the run early.
         s.set_speed(Speed::Unthrottled);

@@ -403,10 +403,7 @@ pub fn detokenize_body(body: &[u8], t: &Tokens) -> String {
             }
             _ => match t.keyword(b) {
                 // Show exponentiation as `^`; the stored byte is the up-arrow glyph.
-                Some(k) if b == T_POWER => {
-                    let _ = k;
-                    out.push('^');
-                }
+                Some(_) if b == T_POWER => out.push('^'),
                 Some(k) => out.push_str(k),
                 // Not a token this ROM knows. Show it rather than panicking: this
                 // function gets pointed at arbitrary RAM.

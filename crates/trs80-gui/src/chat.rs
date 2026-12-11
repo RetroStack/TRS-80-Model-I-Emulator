@@ -598,8 +598,7 @@ impl App {
     pub(crate) fn chat_pump(&mut self, ctx: &egui::Context) {
         if self.chat.pump(ctx, &mut self.editor.text) {
             // As typing would, but for the undo: this edit is the model's.
-            self.editor.dirty = true;
-            self.editor.breaks.edited();
+            self.editor.mark_edited();
         }
         if self.chat.take_applied() {
             self.keep_chat_settings();
@@ -760,9 +759,7 @@ impl App {
         }
         if undo {
             if let Some(source) = chat.undo() {
-                self.editor.text = source;
-                self.editor.dirty = true;
-                self.editor.breaks.edited();
+                self.editor.take_model_text(source);
             }
         }
         if ask_first {

@@ -325,7 +325,7 @@ checksum = "7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2"
 
 [[package]]
 name = "trs80-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "png",
  "postcard",
@@ -342,15 +342,15 @@ dependencies = [
 
 [[package]]
 name = "trs80-asm"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "trs80-basic"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "trs80-chat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "trs80-agent",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "trs80-disk",
@@ -370,14 +370,14 @@ dependencies = [
 
 [[package]]
 name = "trs80-disk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "trs80-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "crossbeam-channel",
@@ -392,14 +392,14 @@ dependencies = [
 
 [[package]]
 name = "trs80-icon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trs80-core",
 ]
 
 [[package]]
 name = "trs80-ios"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "png",
  "serde_json",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "trs80-agent",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-mobile"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "postcard",
  "serde_json",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-retrostore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trs80-asm",
  "trs80-core",
@@ -442,11 +442,11 @@ dependencies = [
 
 [[package]]
 name = "trs80-tape"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "trs80-z80"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]

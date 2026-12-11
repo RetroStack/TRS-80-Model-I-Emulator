@@ -20,7 +20,7 @@
   Label A command-line flag always beats what is saved here.
   Label About
   Label TRS-80 Model I emulator
-  Label 0.1.0
+  Label 0.2.0
   Label Report a problem at
   Label https://github.com/RetroStack/TRS-80-Model-I-Emulator/issues
   Button Copy diagnostics

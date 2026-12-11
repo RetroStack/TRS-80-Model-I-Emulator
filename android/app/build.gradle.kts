@@ -61,7 +61,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
 
         ndk {
             // The four the Play Store serves. `armeabi-v7a` is still a third of the

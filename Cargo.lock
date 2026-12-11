@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "png",
  "postcard",
@@ -3282,7 +3282,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-asm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trs80-core",
  "trs80-z80",
@@ -3290,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "trs80-host",
@@ -3298,14 +3298,14 @@ dependencies = [
 
 [[package]]
 name = "trs80-basic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trs80-core",
 ]
 
 [[package]]
 name = "trs80-chat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "trs80-agent",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3337,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "postcard",
  "serde",
@@ -3349,14 +3349,14 @@ dependencies = [
 
 [[package]]
 name = "trs80-disk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "trs80-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui",
@@ -3377,7 +3377,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "crossbeam-channel",
@@ -3392,7 +3392,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "serde_json",
@@ -3403,14 +3403,14 @@ dependencies = [
 
 [[package]]
 name = "trs80-icon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trs80-core",
 ]
 
 [[package]]
 name = "trs80-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "trs80-agent",
@@ -3420,7 +3420,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-mobile"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "postcard",
  "serde_json",
@@ -3436,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "trs80-retrostore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "trs80-asm",
  "trs80-core",
@@ -3446,11 +3446,11 @@ dependencies = [
 
 [[package]]
 name = "trs80-tape"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "trs80-z80"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

@@ -122,6 +122,12 @@ impl Key {
         })
     }
 
+    /// Every ASCII byte some key types, ascending: the characters [`from_ascii`](Key::from_ascii)
+    /// maps. What the browser view lets through when text is pasted or typed into it.
+    pub fn typeable() -> impl Iterator<Item = u8> {
+        (0..128u8).filter(|&b| Key::from_ascii(b).is_some())
+    }
+
     /// Which key (and whether shifted) produces an ASCII character.
     ///
     /// Shifted letters give lowercase on real hardware; the caller decides whether to
@@ -370,6 +376,18 @@ pub fn expand_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The characters a key types, as the browser view offers them: the bytes `from_ascii`
+    /// maps and no others. The page kept its own copy of the set.
+    #[test]
+    fn the_typeable_characters_are_the_ones_a_key_types() {
+        let all: Vec<u8> = Key::typeable().collect();
+        assert!(all.contains(&b'A') && all.contains(&b'^') && all.contains(&b'\n'));
+        assert!(!all.contains(&b'{') && !all.contains(&0x7F));
+        for b in 0..128u8 {
+            assert_eq!(all.contains(&b), Key::from_ascii(b).is_some(), "{b:#04X}");
+        }
+    }
 
     /// The key at a matrix position is one table, which the phones' bridge asks: it kept a copy.
     /// Every position the matrix wires names its key, and the holes name none.

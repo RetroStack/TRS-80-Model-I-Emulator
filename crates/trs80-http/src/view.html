@@ -439,14 +439,12 @@
   // Sending keys
   // ---------------------------------------------------------------------------
 
-  // Exactly the set `Key::from_ascii` maps, in crates/trs80-core/src/keyboard.rs.
-  // Anything else is discarded server-side with no error, so it is filtered here,
-  // where it can at least be counted. `\n` is ENTER, `\t` the right arrow, `\x08` the
-  // left, and `[` really is what the up-arrow key produces.
-  const TYPEABLE = new Set(
-    ('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789' +
-     ' @`:;,-./!"#$%&\'()*+<=>?[^\n\t\x08').split('')
-  );
+  // Exactly the set `Key::from_ascii` maps, filled in by the server from
+  // `Key::typeable` in crates/trs80-core/src/keyboard.rs. Anything else is discarded
+  // server-side with no error, so it is filtered here, where it can at least be
+  // counted. `\n` is ENTER, `\t` the right arrow, `\x08` the left, and `[` really is
+  // what the up-arrow key produces.
+  const TYPEABLE = new Set('{{TYPEABLE}}'.split(''));
 
   const CHUNK = 64;
   const MIN_GAP_MS = 50;

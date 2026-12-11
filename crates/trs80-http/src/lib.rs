@@ -586,9 +586,7 @@ impl Server {
 
         // Before the route: every one of these reveals or drives the machine.
         if let Err(why) = self.may_view(peer, &host, &token) {
-            let mut sink = Vec::new();
-            let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
-            return refuse(&mut stream, 403, why.as_bytes());
+            return drain_and_refuse(&mut stream, (&mut reader).take(len as u64), 403, &why);
         }
 
         match (method, path) {
@@ -598,6 +596,7 @@ impl Server {
                 "text/html; charset=utf-8",
                 PAGE.replace("{{TOKEN}}", &self.token)
                     .replace("{{MAX_UPLOAD}}", &MAX_UPLOAD.to_string())
+                    .replace("{{TYPEABLE}}", &js_string(trs80_core::Key::typeable()))
                     .as_bytes(),
             ),
             // Which build is answering, for someone chasing a page that says "disconnected".
@@ -633,15 +632,14 @@ impl Server {
                 // A tool call drives the real machine and reads and writes files, so who
                 // is allowed to make one is decided before the body is even read.
                 // Host and token were settled before the route; this adds the
-                // `Origin` check, which only applies to a browser POST. Drained first:
-                // closing a socket with unread data sends RST, and an RST discards
-                // whatever the peer has not yet read — so the client loses the very
-                // explanation being sent. `len` is bounded above, so this reads at most
-                // `MAX_BODY`.
+                // `Origin` check, which only applies to a browser POST.
                 if let Err(why) = self.may_call(peer, &host, &origin, &token) {
-                    let mut sink = Vec::new();
-                    let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
-                    return refuse(&mut stream, 403, why.as_bytes());
+                    return drain_and_refuse(
+                        &mut stream,
+                        (&mut reader).take(len as u64),
+                        403,
+                        &why,
+                    );
                 }
                 allowed(&mut reader)?;
                 let mut body = vec![0u8; len];
@@ -679,9 +677,7 @@ impl Server {
             ("POST", "/upload") => {
                 let drain =
                     |stream: &mut TcpStream, reader: &mut BufReader<Timed>, code, why: &str| {
-                        let mut sink = Vec::new();
-                        let _ = reader.take(len as u64).read_to_end(&mut sink);
-                        refuse(stream, code, why.as_bytes())
+                        drain_and_refuse(stream, reader.take(len as u64), code, why)
                     };
                 let Some(uploads) = &self.uploads else {
                     return drain(
@@ -738,17 +734,13 @@ impl Server {
                         )
                     }
                     Err(e) => {
-                        // Whatever was not read is drained, for the reason `/tool`'s
-                        // refusal is: an unread body makes the close an RST, and an RST
-                        // discards the explanation being sent.
-                        let mut sink = Vec::new();
-                        let _ = body.read_to_end(&mut sink);
+                        // Whatever was not read is drained, as for every refusal.
                         let code = match e {
                             upload::UploadError::TooLarge | upload::UploadError::Spent => 413,
                             upload::UploadError::Exists => 409,
                             _ => 400,
                         };
-                        refuse(&mut stream, code, e.to_string().as_bytes())
+                        drain_and_refuse(&mut stream, body, code, &e.to_string())
                     }
                 }
             }
@@ -787,6 +779,40 @@ fn query_token(query: &str) -> String {
 /// It does not drain: the two callers do that themselves, because only they know how
 /// much body the request claimed and whether it is safe to read — the 413 gate runs
 /// first precisely so that an unbounded claim is refused without being read at all.
+/// Bytes as the inside of a single-quoted script string. `<` is escaped too, so nothing in
+/// it can close the `<script>` it sits in.
+fn js_string(bytes: impl Iterator<Item = u8>) -> String {
+    let mut out = String::new();
+    for b in bytes {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'\'' => out.push_str("\\'"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            b'<' => out.push_str("\\x3C"),
+            0x20..=0x7E => out.push(b as char),
+            _ => out.push_str(&format!("\\x{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Refuse a request whose body has not been read, after reading what is left of it.
+///
+/// Closing a socket with unread data sends RST, and an RST discards whatever the peer has not
+/// yet read — so the client would lose the very explanation being sent. The body is bounded by
+/// its Content-Length, which was held to the limits before any route.
+fn drain_and_refuse(
+    stream: &mut TcpStream,
+    mut body: impl Read,
+    status: u16,
+    why: &str,
+) -> std::io::Result<()> {
+    let _ = std::io::copy(&mut body, &mut std::io::sink());
+    refuse(stream, status, why.as_bytes())
+}
+
 fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
     trs80_host::diag::debug(|| {
         let why = diag::clean(&String::from_utf8_lossy(body));
@@ -1076,19 +1102,8 @@ mod tests {
         // A tool call over HTTP is the same call the MCP server would make. Post it
         // three ways: no Origin (curl), our own Origin (the bundled page), and a
         // foreign Origin (a hostile page) — only the last is refused.
-        let post = |extra: &str| -> String {
-            let mut s = std::net::TcpStream::connect(addr).unwrap();
-            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
-            write!(
-                s,
-                "POST /tool HTTP/1.1\r\nHost: {addr}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            let mut out = String::new();
-            let _ = s.read_to_string(&mut out);
-            out
-        };
+        let cpu = r#"{"tool":"trs80_state","what":["cpu"]}"#;
+        let post = |extra: &str| post_tool(addr, &format!("Host: {addr}\r\n{extra}"), cpu);
         assert!(
             post("").contains("PC="),
             "no Origin is a non-browser caller"
@@ -1108,37 +1123,21 @@ mod tests {
         // rebound to 127.0.0.1, reaches this socket; the browser then sends both a Host
         // and an Origin naming that domain. They match each other, which is why
         // comparing the two let this through — the name is simply not ours.
-        let rebound = {
-            let mut s = std::net::TcpStream::connect(addr).unwrap();
-            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
-            write!(
-                s,
-                "POST /tool HTTP/1.1\r\nHost: attacker.example\r\nOrigin: http://attacker.example\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            let mut out = String::new();
-            let _ = s.read_to_string(&mut out);
-            out
-        };
+        let rebound = post_tool(
+            addr,
+            "Host: attacker.example\r\nOrigin: http://attacker.example\r\n",
+            cpu,
+        );
         assert!(rebound.contains("403"), "rebound Host allowed: {rebound}");
         assert!(!rebound.contains("PC="), "and reached a tool: {rebound}");
 
         // The same request from the page we actually served carries this run's token,
         // which is how a deliberate non-loopback bind stays usable.
-        let with_token = {
-            let mut s = std::net::TcpStream::connect(addr).unwrap();
-            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
-            write!(
-                s,
-                "POST /tool HTTP/1.1\r\nHost: attacker.example\r\nX-TRS80-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            let mut out = String::new();
-            let _ = s.read_to_string(&mut out);
-            out
-        };
+        let with_token = post_tool(
+            addr,
+            &format!("Host: attacker.example\r\nX-TRS80-Token: {token}\r\n"),
+            cpu,
+        );
         assert!(with_token.contains("PC="), "token rejected: {with_token}");
 
         // And the page carries it, or the browser view could never call anything.
@@ -1174,18 +1173,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || server.serve(listener));
 
-        let call = |body: &str| -> String {
-            let mut s = std::net::TcpStream::connect(addr).unwrap();
-            write!(
-                s,
-                "POST /tool HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            let mut out = String::new();
-            let _ = s.read_to_string(&mut out);
-            out
-        };
+        let call = |body: &str| post_tool(addr, &format!("Host: {addr}\r\n"), body);
 
         call(r#"{"tool":"trs80_run","reset":"hard","until_text":"MEM SIZE"}"#);
         call(r#"{"tool":"trs80_key","text":"\n","until_text":"READY"}"#);
@@ -1301,6 +1289,45 @@ mod tests {
         assert!(
             !body("loadLibrary").contains("!r.data.items.length) return"),
             "an empty list still leaves the panel shut"
+        );
+    }
+
+    /// The page types exactly the characters a key types: the server fills the set in from the
+    /// core's key table, where the page kept a hand copy, and spells it so the script reads it
+    /// back byte for byte.
+    #[test]
+    fn the_page_types_exactly_what_a_key_types() {
+        let served = js_string(trs80_core::Key::typeable());
+        // Read back as the page's script reads its string literal.
+        let mut back = Vec::new();
+        let mut chars = served.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                back.push(c as u8);
+                continue;
+            }
+            match chars.next().unwrap() {
+                'n' => back.push(b'\n'),
+                'r' => back.push(b'\r'),
+                't' => back.push(b'\t'),
+                'x' => {
+                    let hex: String = chars.by_ref().take(2).collect();
+                    back.push(u8::from_str_radix(&hex, 16).unwrap());
+                }
+                other => back.push(other as u8),
+            }
+        }
+        let want: Vec<u8> = (0..128u8)
+            .filter(|&b| trs80_core::Key::from_ascii(b).is_some())
+            .collect();
+        assert_eq!(back, want, "{served}");
+        assert!(
+            !served.contains('<'),
+            "no `</script>` can be spelled: {served}"
+        );
+        assert!(
+            PAGE.contains("new Set('{{TYPEABLE}}'.split(''))"),
+            "the page takes the set it is given"
         );
     }
 
@@ -1519,6 +1546,20 @@ mod tests {
     }
 
     /// A served machine on a loopback port, with `adjust` applied to the server first.
+    /// POST `body` to `/tool` with `headers` (each line ending in CRLF), and read the whole reply.
+    fn post_tool(addr: std::net::SocketAddr, headers: &str, body: &str) -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(
+            s,
+            "POST /tool HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    }
+
     fn served(adjust: impl FnOnce(Server) -> Server) -> (Session, std::net::SocketAddr) {
         let session = Session::spawn(
             MachineConfig::base_16k(),
@@ -1657,16 +1698,8 @@ mod tests {
         let (session, addr) = served(|s| s);
         session.shutdown();
         for _ in 0..2 {
-            let mut s = TcpStream::connect(addr).unwrap();
-            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
-            write!(
-                s,
-                "POST /tool HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            let mut out = String::new();
-            let _ = s.read_to_string(&mut out);
+            let cpu = r#"{"tool":"trs80_state","what":["cpu"]}"#;
+            let out = post_tool(addr, &format!("Host: {addr}\r\n"), cpu);
             assert!(out.contains("500"), "{out}");
             assert!(out.contains("machine stopped"), "{out}");
         }

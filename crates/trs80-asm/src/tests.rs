@@ -886,13 +886,31 @@ fn the_end_hint_is_written_once() {
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    for file in [
-        "trs80-cli/src/asm.rs",
-        "trs80-agent/src/asm.rs",
-        "trs80-asm/src/out.rs",
-    ] {
-        let text = std::fs::read_to_string(crates.join(file)).unwrap();
-        assert!(!text.contains("add END <"), "{file} spells the hint itself");
+    let mut files = vec![
+        crates.join("trs80-cli/src/asm.rs"),
+        crates.join("trs80-asm/src/out.rs"),
+    ];
+    // The agent's assembler is a folder, so every file in it: naming `asm.rs` broke when
+    // it became `asm/mod.rs`, and a file that moved would be skipped rather than missed.
+    let mut dirs = vec![crates.join("trs80-agent/src/asm")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    assert!(files.len() > 3, "the agent's assembler was not found");
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !text.contains("add END <"),
+            "{} spells the hint itself",
+            file.display()
+        );
     }
     assert_eq!(
         out::OutError::NoEntry.to_string(),

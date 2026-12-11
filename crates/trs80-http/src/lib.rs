@@ -2,7 +2,7 @@
 //! view of the screen in a browser.
 //!
 //! Written against the standard library rather than a web framework. The surface is
-//! four routes and the machine already has a thread of its own, so a thread per
+//! six routes and the machine already has a thread of its own, so a thread per
 //! connection is the right shape and costs nothing in dependencies.
 //!
 //! | route | |
@@ -10,7 +10,9 @@
 //! | `GET /` | a page that polls the screen and renders it |
 //! | `GET /screen.png` | the current screen as a PNG |
 //! | `GET /screen.txt` | the current screen as text |
+//! | `GET /version` | which build is answering |
 //! | `POST /tool` | one tool call, JSON in and JSON out |
+//! | `POST /upload` | a file from the page, into the upload folder, when uploads are on |
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};

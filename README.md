@@ -222,7 +222,8 @@ those it offers that can call tools.
 The model's files are confined:
 - What it saves lands in a `chat` folder in the media folder, so it cannot write over a disk or a
   source of yours.
-- It is not shown the media library, for the reason an agent is not shown `./media`.
+- It is not shown the media library, for the reason an agent is not shown `./media` (see
+  [What an agent can reach](#what-an-agent-can-reach)).
 
 **Your own models, through [Ollama](https://ollama.com).** Pull one that can call tools, such as
 `ollama pull qwen3`, and choose Ollama in the settings.
@@ -419,6 +420,22 @@ schema budget is unchanged. Two are worth calling out:
   same call can be made again after an edit. `trs80_run start:` is the other half: it
   sets the program counter and leaves the program running, for a game loop or anything
   else that never returns.
+
+### What an agent can reach
+
+- **Files: one directory.** `trs80_file` reads and writes only under its file root: the working
+  directory, or `--file-root`. Absolute paths, `..` and links pointing out are refused, a save
+  never names a hidden file, and no settings file can name the root or widen it.
+- **The media library: only one you named.** An agent lists and loads from the folder
+  `--media-dir` or `$TRS80_MEDIA_DIR` names, never a `./media` found where it was started:
+  that could be a folder someone else made, and what is in it is not yours to hand over. The
+  window shows `./media`, because there a person picks.
+- **Over HTTP:** `trs80 serve` binds `127.0.0.1:8080`, where nothing but an upload asks for a
+  token. `--bind` to any other address and every route needs the token in the URL the banner
+  prints. Uploads are off unless `--allow-upload` or `--upload-dir` is given: `--upload-dir`
+  alone takes them from this machine only, `--allow-upload` from the page wherever it is
+  opened. Each file is at most 8 MiB, and a run takes 64 MiB in all.
+  [crates/trs80-http/README.md](crates/trs80-http/README.md) has the rest.
 
 ## What is emulated
 

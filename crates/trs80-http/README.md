@@ -4,7 +4,7 @@ The agent's tool calls over HTTP, and a live browser view of a TRS-80 Model I.
 
 The same tool dispatcher as MCP and the CLI, reached over HTTP instead of stdio, plus a
 page that shows what the machine is doing right now. It is written against the standard
-library rather than a web framework: the surface is four routes and the machine already
+library rather than a web framework: the surface is six routes and the machine already
 has a thread of its own, so a thread per connection is the right shape and costs nothing
 in dependencies.
 
@@ -36,6 +36,7 @@ server.serve(std::net::TcpListener::bind("127.0.0.1:8080").unwrap()).unwrap();
 | `GET /screen.txt` | the current screen as text |
 | `GET /version` | `{"name": "trs80", "version": …}`, which build is answering |
 | `POST /tool` | one tool call, JSON in and JSON out |
+| `POST /upload` | a file from the page, written to the upload folder; see Uploads below |
 
 A tool reply is `{"header": …, "body": {"text": …} | {"image": …, "mime": …} | {}}`, with
 a `data` field added when the call produced a structured value — the one place the tool
@@ -45,9 +46,8 @@ response carries `Cache-Control: no-store`, and refuses to be framed, sniffed or
 referrer: `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`,
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
-`serve` binds `127.0.0.1:8080` by default, where every route is open. Bind anywhere else
-and all four — the page, both screen endpoints, and `POST /tool` — require this run's
-token, minted from the operating system's randomness at startup and printed in the URL the
+`serve` binds `127.0.0.1:8080` by default, where every route but an upload is open. Bind
+anywhere else and every route requires this run's token, minted from the operating system's randomness at startup and printed in the URL the
 banner shows. The token travels in an `X-TRS80-Token` header or a `token=` query
 parameter, and the query form is a necessity rather than a convenience: an `<img>` tag
 cannot send a header, so a header-only gate would refuse the page its own frames.
@@ -145,23 +145,39 @@ a check that had to drain the claim in order to answer would be the worse of the
 problems. A refusal that *is* preceded by a bounded drain gets one, because closing a
 socket with unread data sends RST and an RST discards the explanation being sent.
 
+## Uploads
+
+The page can send a file from the computer it is open on, and it then sits beside the media
+library to load. That is the only thing the server writes to the disk, so it is off unless
+`serve` is given `--allow-upload` or `--upload-dir`:
+- **Who may upload.** An upload always needs this run's token, even on loopback, where no other
+  route asks for one. `--upload-dir` on its own takes uploads from this machine only;
+  `--allow-upload` takes them from the page wherever it is opened.
+- **Where they go.** To `--upload-dir`, or else to a folder under the system's temp
+  directory, made afresh for each run and removed when it ends. A file keeps its own name
+  behind a numbered prefix, `000-` and on, so two of one name do not collide. A name is
+  refused if it is a path, begins with a dot, is longer than 64 characters, holds anything but
+  letters, digits, dot, dash and underscore, or names a kind of file the machine cannot load.
+- **How much.** At most 8 MiB a file, and 64 MiB a run in all.
+- **What is said.** `200` with `{"name": …}`, the name it was stored under. Otherwise `403`
+  (uploads off, no token, or off loopback without `--allow-upload`), `409` (a file of that name
+  is already there), `411` (no `Content-Length`, or a chunked body) or `413` (too large), each
+  with a sentence saying why.
+
 ## How it is checked
 
 ```sh
 cargo test -p trs80-http --release
 ```
 
-Five inline tests, each binding port 0. The first checks that `/` really is a page and
-carries no unsubstituted token, that `/screen.png` returns PNG bytes with the right
-content type — with a query string on it, since that is how the page asks — that an
-unknown path is a 404, and that a `POST /tool` boot call comes back with `MEM SIZE` in it.
-The second empties a server's token — the state a failed randomness source leaves — and
-checks that a foreign `Host` is refused whether it presents no token or a wrong one, while
-loopback still passes. The third checks that loopback is recognised as `127.0.0.1`, as
-`localhost` in any case, and as a bracketed `[::1]`, with a port and without. The fourth
-boots a machine over HTTP and posts the page's own keystroke payload, verbatim, then reads
-`/screen.txt` back to prove that `settle:"none"` still types. The fifth is a two-line
-guard over the embedded page for the flags that decide it.
+The tests bind port 0 and talk to a real server:
+- every route answers as its row above says, and an unknown path is a 404;
+- the access rule: a foreign `Host`, a peer off loopback, a missing or wrong token, and a
+  server whose token is empty, as a failed randomness source leaves it;
+- the page's own keystroke payload, posted verbatim, still types;
+- uploads: the token on loopback, the limits, the names refused, collisions and what is
+  left behind when one fails;
+- the embedded page: it parses, and carries the flags and handlers that decide it.
 
 ## When something goes wrong
 

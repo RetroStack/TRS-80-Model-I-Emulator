@@ -1,5 +1,12 @@
 import Foundation
 
+/// `json` as an object, or nil when it is none: for JSON whose caller says its own failure, in its
+/// own words, where a readout's is said by ``Readout``.
+func jsonObject(_ json: String?) -> [String: Any]? {
+    guard let json else { return nil }
+    return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+}
+
 /// JSON the library hands over, read.
 ///
 /// A readout that will not parse is a bug in the Rust side's contract, and was met with an empty

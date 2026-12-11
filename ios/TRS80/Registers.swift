@@ -85,8 +85,7 @@ struct Tip: Equatable {
 
     /// Nil for Rust's `null`, which means the word holds nothing worth saying.
     static func of(_ json: String?) -> Tip? {
-        guard let json,
-              let t = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+        guard let t = jsonObject(json),
               let start = t["start"] as? Int,
               let len = t["len"] as? Int,
               let text = t["text"] as? String

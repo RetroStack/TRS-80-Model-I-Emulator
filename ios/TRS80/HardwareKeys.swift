@@ -33,9 +33,7 @@ struct HostKeys: Equatable {
 
     /// Read from `Machine.hostKeys`: `{"special":{name:code}, "chars":{c:[code,shifted]}}`.
     static func parse(_ json: String) -> HostKeys? {
-        guard let data = json.data(using: .utf8),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
+        guard let o = jsonObject(json) else { return nil }
         let special = (o["special"] as? [String: Any] ?? [:])
             .compactMapValues { ($0 as? NSNumber)?.int32Value }
         var chars: [Character: Press] = [:]

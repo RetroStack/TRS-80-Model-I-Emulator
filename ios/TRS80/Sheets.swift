@@ -393,10 +393,7 @@ func jsonText(_ value: Any?) -> String {
 
 /// A machine's JSON as the dictionary Setup edits, or an empty one.
 func machineObject(_ text: String) -> [String: Any] {
-    guard let data = text.data(using: .utf8),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    else { return [:] }
-    return object
+    jsonObject(text) ?? [:]
 }
 
 /// One spelling for a machine, whoever wrote it: keys sorted, so two identical machines are the

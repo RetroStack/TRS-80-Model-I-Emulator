@@ -505,12 +505,13 @@ final class Machine {
     /// Assembles `src`; with `inject` puts it in the machine, and with `run` starts it. `inject`
     /// alone is Load: in, pointed at the entry, and waiting there.
     func assemble(_ src: String, origin: Int, inject: Bool, run: Bool) -> String {
-        guard let h = handle else { return "{}" }
-        return src.withCString {
-            Native.takingString(
-                trs80_assemble(h, $0, Int32(origin), inject, run)
-            )
-        } ?? "{}"
+        value("{}") { h in
+            src.withCString {
+                Native.takingString(
+                    trs80_assemble(h, $0, Int32(origin), inject, run)
+                )
+            } ?? "{}"
+        }
     }
 
     /// Reads a source file, or nil if it could not be read — the reason is in `message`.
@@ -557,16 +558,16 @@ final class Machine {
     /// out why.
     @discardableResult
     func setPad(_ json: String) -> String {
-        guard let h = handle else { return "" }
-        return json.withCString {
-            Native.takingString(trs80_set_pad(h, $0))
-        } ?? ""
+        value("") { h in
+            json.withCString {
+                Native.takingString(trs80_set_pad(h, $0))
+            } ?? ""
+        }
     }
 
     /// How the pad is configured now.
     func padJSON() -> String {
-        guard let h = handle else { return "{}" }
-        return Native.takingString(trs80_pad_json(h)) ?? "{}"
+        value("{}") { h in Native.takingString(trs80_pad_json(h)) ?? "{}" }
     }
 
     /// Where the thumb is on the stick, as a fraction of its radius. `dy` is negative up.
@@ -585,8 +586,7 @@ final class Machine {
     /// Read back rather than tracked here, so what is drawn held is what is actually posted —
     /// including the second key of a diagonal, which no gesture handler would know about.
     func padLit() -> UInt64 {
-        guard let h = handle else { return 0 }
-        return trs80_pad_lit(h)
+        value(0) { h in trs80_pad_lit(h) }
     }
 
     func key(_ code: Int32, down: Bool, source: KeySource = .keyboard) {
@@ -642,8 +642,7 @@ final class Machine {
     /// behind it whole while the block runs. The port is the same one through every rebuild,
     /// and outlives the handle.
     func audioPort() -> UnsafeMutableRawPointer? {
-        guard let h = handle else { return nil }
-        return trs80_audio_port(h)
+        value(nil) { h in trs80_audio_port(h) }
     }
 
     // MARK: - Media
@@ -723,9 +722,7 @@ final class Machine {
                 ))
             }
         }
-        guard let json,
-              let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let object = jsonObject(json),
               let path = object["path"] as? String
         else {
             failed("\(name) could not be added")
@@ -740,9 +737,7 @@ final class Machine {
         let json = name.withCString {
             Native.takingString(trs80_load_program(h, $0))
         }
-        guard let json,
-              let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let object = jsonObject(json)
         else {
             failed(String(localized: "that program could not be loaded"))
             return nil
@@ -808,24 +803,24 @@ final class Machine {
 
     /// What the store's tab shows.
     func storeRows() -> StoreRows {
-        guard let h = handle else { return StoreRows() }
-        return StoreRows.of(Native.takingString(trs80_store_rows(h)) ?? "{}")
+        value(StoreRows()) { h in StoreRows.of(Native.takingString(trs80_store_rows(h)) ?? "{}") }
     }
 
     /// A title's picture, as PNG bytes, once it has come. Asked for by size first, so the
     /// buffer is made once and to fit.
     func storePicture(_ id: String) -> Data? {
-        guard let h = handle else { return nil }
-        return id.withCString { name -> Data? in
-            let size = trs80_store_picture(h, name, nil, 0)
-            guard size > 0 else { return nil }
-            var png = Data(count: size)
-            let got = png.withUnsafeMutableBytes {
-                trs80_store_picture(
-                    h, name, $0.bindMemory(to: UInt8.self).baseAddress, size
-                )
+        value(nil) { h in
+            id.withCString { name -> Data? in
+                let size = trs80_store_picture(h, name, nil, 0)
+                guard size > 0 else { return nil }
+                var png = Data(count: size)
+                let got = png.withUnsafeMutableBytes {
+                    trs80_store_picture(
+                        h, name, $0.bindMemory(to: UInt8.self).baseAddress, size
+                    )
+                }
+                return got == size ? png : nil
             }
-            return got == size ? png : nil
         }
     }
 
@@ -909,8 +904,7 @@ final class Machine {
 
     /// Moves on whenever anything the Chat tab shows changes.
     func chatVersion() -> UInt64 {
-        guard let h = handle else { return 0 }
-        return trs80_chat_version(h)
+        value(0) { h in trs80_chat_version(h) }
     }
 
     /// What the Chat tab and its settings show.
@@ -918,8 +912,7 @@ final class Machine {
 
     /// Ask the model. `false` while a question is being answered.
     func chatAsk(_ prompt: String) -> Bool {
-        guard let h = handle else { return false }
-        return prompt.withCString { trs80_chat_ask(h, $0) }
+        value(false) { h in prompt.withCString { trs80_chat_ask(h, $0) } }
     }
 
     /// The next thing the chat needs done, or nil while there is nothing.
@@ -956,16 +949,16 @@ final class Machine {
 
     /// Answer an editor job with the source as it is. The new source, when the call changed it.
     func chatEditor(_ ticket: UInt64, _ source: String) -> String? {
-        guard let h = handle else { return nil }
-        return source.withCString {
-            Native.takingString(trs80_chat_editor(h, ticket, $0))
+        value(nil) { h in
+            source.withCString {
+                Native.takingString(trs80_chat_editor(h, ticket, $0))
+            }
         }
     }
 
     /// The source as it was before the model's edits, or nil when there is none.
     func chatUndo() -> String? {
-        guard let h = handle else { return nil }
-        return Native.takingString(trs80_chat_undo(h))
+        value(nil) { h in Native.takingString(trs80_chat_undo(h)) }
     }
 
     /// The person typed in the source, so the model's edits before it are theirs now.
@@ -1040,8 +1033,7 @@ final class Machine {
     /// A tap on a line number. Returns the line that changed, or 0 if the machine is gone.
     @discardableResult
     func toggleBreak(_ line: Int) -> Int {
-        guard let h = handle else { return 0 }
-        return Int(trs80_toggle_break(h, Int32(line)))
+        value(0) { h in Int(trs80_toggle_break(h, Int32(line))) }
     }
 
     /// Watch a range for writes or reads, or stop watching it.
@@ -1055,8 +1047,7 @@ final class Machine {
     /// What the word at `at` in `source` holds — a register, an address in use or a label from
     /// the last build — or nil. Places are UTF-16 units both ways, as `NSString` counts them.
     func inspect(_ source: String, at: Int) -> Tip? {
-        guard let h = handle else { return nil }
-        return Tip.of(Native.takingString(trs80_inspect(h, source, Int32(at))))
+        value(nil) { h in Tip.of(Native.takingString(trs80_inspect(h, source, Int32(at)))) }
     }
 
     /// A page of memory, with what the bytes at `cursor` read as.
@@ -1137,6 +1128,13 @@ final class Machine {
         guard let h = handle else { return }
         body(h)
         if let why = Native.lastError { fail(why) }
+    }
+
+    /// What `body` makes of the handle, or `fallback` once the machine has been freed: for a
+    /// method whose whole answer comes from the library.
+    private func value<T>(_ fallback: T, _ body: (UnsafeMutableRawPointer) -> T) -> T {
+        guard let h = handle else { return fallback }
+        return body(h)
     }
 
     /// Show why the call just made failed: the library's reason, or `fallback` when it left none.

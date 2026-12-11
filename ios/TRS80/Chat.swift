@@ -45,7 +45,7 @@ enum ChatJob {
 
     /// The job, or one only its ticket could be read of; nil when not even that could.
     static func of(_ json: String) -> ChatJob? {
-        guard let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+        guard let o = jsonObject(json),
               let ticket = (o["ticket"] as? NSNumber)?.uint64Value
         else { return nil }
         let kind = o["kind"] as? String ?? ""

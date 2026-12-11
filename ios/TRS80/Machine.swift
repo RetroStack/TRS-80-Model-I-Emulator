@@ -96,7 +96,8 @@ struct MediaKind: Equatable {
 /// Nothing else holds the handle. The thread rules are the awkward part of any native port
 /// and are worth stating once, here:
 ///
-/// * The machine runs on a thread Rust owns. Nothing here blocks waiting for it.
+/// * The machine runs on a thread Rust owns. What ``poll()`` reads never waits for it; most
+///   other calls hand it a job and wait for the answer, up to one slice of emulation.
 /// * ``poll()`` runs on the display link and only reads what was last published.
 /// * The audio render block never touches this class: it pulls from a port of its own, from
 ///   ``audioPort()``, which a rebuild of the machine leaves in place.

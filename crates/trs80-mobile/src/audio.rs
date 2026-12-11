@@ -63,7 +63,8 @@ pub struct Ring {
     /// the ring past what it holds.
     flush_to: AtomicUsize,
     flush_asked: AtomicBool,
-    /// Frames the producer had to throw away. Never reset; the app reports the delta.
+    /// Frames the producer had to throw away. Never reset: the debug readout says how many, and
+    /// a count that climbs at 1x means the sound is not being fed fast enough.
     dropped: AtomicU64,
     rate: u32,
 }

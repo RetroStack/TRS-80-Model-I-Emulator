@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The three panels: settings, media and the debugger.
+/// The four panels: settings, media, the debugger and the game pad.
 ///
-/// All three are sheets rather than screens, for one reason that matters more on a phone
+/// All four are sheets rather than screens, for one reason that matters more on a phone
 /// than anywhere else: the machine is still running behind them, and a full screen would
 /// hide the one thing the person is trying to change something *about*. Putting a disk in
 /// and watching the drive light come on is the whole interaction.

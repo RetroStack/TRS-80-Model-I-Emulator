@@ -25,8 +25,10 @@
 //!
 //! # Panics
 //!
-//! Every entry point is wrapped in `catch_unwind`. Unwinding across an FFI boundary is
-//! undefined behaviour, and a `staticlib` linked into a Swift binary would take the whole
+//! Every entry point that reaches the machine is wrapped in `catch_unwind`. Those that
+//! cannot panic are not: the build's constants, freeing a string or an audio port, reading
+//! the last error or a panic's detail, and the audio pull, which must not take the lock that
+//! recording an error needs. Unwinding across an FFI boundary is undefined behaviour, and a `staticlib` linked into a Swift binary would take the whole
 //! process with it — so a panic becomes a returned error, which the app shows on the
 //! status bar. The last message is kept so the app can ask what happened, and the panic's own
 //! thread, place and message are kept apart from it, for the app's log.

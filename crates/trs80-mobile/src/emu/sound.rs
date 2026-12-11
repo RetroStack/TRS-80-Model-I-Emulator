@@ -5,8 +5,9 @@ use super::*;
 impl Emu {
     /// Open or close the audio path.
     ///
-    /// Closed on every launch, which is deliberate and is what the sound lamp is for: a
-    /// phone that made noise the moment it was opened would be the wrong default — and on
+    /// Closed when a machine starts, and opened again by the app only if the person left sound
+    /// on, which is what the sound lamp is for: a phone that made noise the first time it was
+    /// opened would be the wrong default — and on
     /// a device with a silent switch, one that made noise anyway would be worse. "Why can
     /// I not hear anything" has a visible answer in the status row.
     ///

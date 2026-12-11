@@ -143,6 +143,20 @@ impl Emu {
         (!said.is_empty()).then(|| said.join("; "))
     }
 
+    /// What the editor draws while debugging, as JSON:
+    /// - `paused`, `pc`, and `sp` and `hl` for the memory browser to go to;
+    /// - `stopped`: why it stopped when it stopped itself, at a breakpoint or a watchpoint, or
+    ///   null;
+    /// - `line`: the source line the processor is on, while it is stopped in this source, or
+    ///   null;
+    /// - `place`: why it stopped or where it is, in words, or why no line is marked;
+    /// - `rest`: which stop this is, so a view follows each one once, or null while running;
+    /// - `breaks`: the breakpoints, as source lines; `live` whether the marks can be trusted,
+    ///   and `note` why not when they cannot;
+    /// - `condition`: a halted processor or dropped audio frames, in words, or null;
+    /// - `groups`: the registers as named groups, for pills, and `flash`: `stop`, `changed` and
+    ///   `ms`, which of them the last stop changed and for how long they are lit;
+    /// - `watches`: each armed range, `{"lo", "hi", "write"}`.
     pub fn debug_json(&self) -> String {
         // Read once and used for everything below, so no field describes a running machine while
         // another describes a stopped one — which the grace on `paused` would otherwise allow.

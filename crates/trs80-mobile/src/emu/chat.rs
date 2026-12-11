@@ -101,13 +101,20 @@ impl Emu {
         self.chat.as_ref().map_or(0, Chat::version)
     }
 
-    /// What the Chat tab and its settings show, as JSON.
-    ///
-    /// `rows` is the transcript, each `{"kind": "you" | "prose" | "code" | "tool" | "note" |
-    /// "error", "text"}`. `check` and `models` are where the settings' key check and list of
-    /// models have got: `state` is `idle`, `checking` or `listing`, `passed` or `listed`, or
-    /// `failed` with `why`, each with the `provider` it is for. A list carries its `models`, each
-    /// `{"id", "name"}`, and the `best` of them to start with.
+    /// What the Chat tab and its settings show, as JSON: `{}` before the chat has begun, and
+    /// otherwise
+    /// - `version`, which moves whenever anything here changes, as [`Emu::chat_version`] does;
+    /// - `busy`, true while a question is being answered;
+    /// - `undo`, true while there is a model's edit to undo;
+    /// - `rows`, the transcript, each `{"kind": "you" | "prose" | "code" | "tool" | "note" |
+    ///   "error", "text"}`;
+    /// - `skills`: `note`, what to say about the downloaded skills; `check`, whether Check may be
+    ///   pressed; `download`, what the Download button says, or null when there is none;
+    /// - `check` and `models`, where the settings' key check and list of models have got:
+    ///   `state` is `idle`, `checking` or `listing`, `passed` or `listed`, or `failed` with
+    ///   `why`, each with the `provider` it is for. A list carries its `models`, each
+    ///   `{"id", "name"}`, the `best` of them to start with, and a `why` to show beside it;
+    /// - `setup`: the `provider`, `model` and `address` the chat is set up with.
     pub fn chat_state(&self) -> String {
         use serde_json::json;
         let Some(chat) = &self.chat else {

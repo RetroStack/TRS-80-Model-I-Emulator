@@ -485,19 +485,13 @@ object Native {
         /** The two syntax palettes. Static: it describes the language, not a machine. */
         const val SYNTAX = 8
 
-        /**
-         * What the editor draws while debugging, as JSON: its breakpoint lines, the line the
-         * processor is on, why it stopped, the registers and the watches.
-         */
+        /** What the editor draws while debugging, as JSON: `Emu::debug_json` lists its fields. */
         const val DEBUG = 9
 
         /** Every provider the chat can talk to, with what each is sent. Static. */
         const val CHAT_PROVIDERS = 10
 
-        /**
-         * What the Chat tab and its settings show, as JSON: the transcript, whether an answer is
-         * coming, and where a key check and a list of models have got.
-         */
+        /** What the Chat tab and its settings show, as JSON: `Emu::chat_state` lists its fields. */
         const val CHAT = 11
 
         /**

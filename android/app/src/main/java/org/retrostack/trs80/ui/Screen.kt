@@ -67,10 +67,10 @@ fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
             stateDescription = text.value
         },
     ) {
-        // `generation` is read so that a new frame recomposes this. It is the video RAM's
-        // version, which the machine only bumps on a real byte change — at a READY prompt
-        // it never moves, because the Level II cursor does not blink, and this draws
-        // exactly as often as something happens.
+        // `generation` is read so that a new frame recomposes this. It moves when `poll` says
+        // the picture changed (the video RAM's version, which only a real byte change bumps, or
+        // the width) and when the look changes. At a READY prompt it never moves, because the
+        // Level II cursor does not blink, so this draws exactly as often as something happens.
         @Suppress("UNUSED_EXPRESSION") generation
 
         val buffer: ByteBuffer = machine.drawInto()

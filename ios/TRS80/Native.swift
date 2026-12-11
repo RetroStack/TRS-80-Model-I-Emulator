@@ -16,9 +16,8 @@ enum KeySource: Int32 {
     case pad = 1
 }
 
-/// The emulator's C ABI, wrapped so no call site has to think about memory.
-///
-/// Three rules live here and nowhere else:
+/// What every call into the emulator's C ABI relies on. `Machine` makes the calls; the helpers
+/// here keep three rules for it, so no call site has to think about memory:
 ///
 /// * **Every returned string is freed.** Swift cannot free a Rust allocation — different
 ///   allocators, and `free()` on one of ours is undefined behaviour that usually appears
@@ -104,15 +103,14 @@ enum Native {
         /// The editor's two colour tables, light and dark. Static — it describes the language.
         case syntax = 8
 
-        /// What the editor draws while debugging, as JSON: its breakpoint lines, the line the
-        /// processor is on, why it stopped, the registers and the watches.
+        /// What the editor draws while debugging, as JSON: `Emu::debug_json` lists its fields.
         case debug = 9
 
         /// Every provider the chat can talk to, and what each is sent. Static: it describes the
         /// build.
         case chatProviders = 10
 
-        /// What the Chat tab and its settings draw, as JSON.
+        /// What the Chat tab and its settings draw, as JSON: `Emu::chat_state` lists its fields.
         case chat = 11
 
         /// What Setup inserts when the Expansion Interface or the floppy controller is switched

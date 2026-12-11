@@ -10,8 +10,11 @@
 //!
 //! [`trs80_host::Session`] already owns the hard part: the machine runs on a thread of
 //! its own, paced against wall-clock time, and publishes a [`MachineView`] once a slice.
-//! Nothing here blocks the UI thread waiting for it. The app calls [`Emu::frame`] when it
-//! is ready to draw, reads whatever the last publish left, and returns.
+//! What a frame reads never waits for it: the app calls [`Emu::frame`] when it is ready to
+//! draw, reads whatever the last publish left, and returns, and the status, the lamps and the
+//! chat's and store's polls do the same. Most other calls hand the machine thread a job
+//! through [`trs80_host::Session::with`] and wait for its answer, which can take as long as
+//! one slice, a frame at most.
 //!
 //! That also settles a question a mobile port has and a desktop one does not: what
 //! happens when the app goes to the background. The machine is paused rather than left

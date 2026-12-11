@@ -37,7 +37,7 @@ internal fun pumpFailed(code: Int): String =
  *
  * ## Why a thread and not a callback
  *
- * `AudioTrack` in static mode wants to be written to, and `AudioTrack.OnPlaybackPositionUpdateListener`
+ * `AudioTrack` in stream mode wants to be written to, and `AudioTrack.OnPlaybackPositionUpdateListener`
  * fires on a handler the app owns — which would put the audio pull on the main thread and
  * make a dropped frame into a click. A thread doing blocking writes is the arrangement
  * `AudioTrack` is designed for: the write blocks until the device has room, which paces

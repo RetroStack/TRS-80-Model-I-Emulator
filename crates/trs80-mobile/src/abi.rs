@@ -48,13 +48,11 @@ pub const TEXT_KEYBOARD: i32 = 6;
 pub const TEXT_PAD_KEYS: i32 = 7;
 /// The two syntax palettes. Static: it describes the language, not a machine.
 pub const TEXT_SYNTAX: i32 = 8;
-/// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
-/// stopped or where it is in words, which stop this is, the registers and the watches.
+/// What the editor draws while debugging, as [`crate::emu::Emu::debug_json`] lists it.
 pub const TEXT_DEBUG: i32 = 9;
 /// Every provider the chat can talk to, with what each is sent. Static: it describes the build.
 pub const TEXT_CHAT_PROVIDERS: i32 = 10;
-/// What the Chat tab and its settings show: the transcript, whether an answer is coming, and
-/// where a key check and a list of models have got.
+/// What the Chat tab and its settings show, as [`crate::emu::Emu::chat_state`] lists it.
 pub const TEXT_CHAT: i32 = 11;
 /// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
 /// bare interface, and the drives of a two-drive system. Static: it describes the build.

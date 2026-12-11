@@ -151,7 +151,8 @@ internal const val QUICK_SLOT = "saves/quick.state"
  * Everything the UI touches goes through here, and nothing else holds the native handle.
  * The thread rules are the awkward part of a JNI port and are worth stating once:
  *
- * * The machine runs on a thread Rust owns. Nothing here blocks waiting for it.
+ * * The machine runs on a thread Rust owns. What [poll] reads never waits for it; most other
+ *   calls hand it a job and wait for the answer, up to one slice of emulation.
  * * [poll] runs on the UI's frame clock and only reads what the machine last published.
  * * The audio pump runs on its own thread and never touches this class: it pulls from a
  *   port of its own, from [audioPort], which a rebuild of the machine leaves in place.
@@ -286,8 +287,9 @@ class Machine private constructor(
             )
         }
         _lamps.value = Lamp.unpack(Native.nativeLamps(handle))
-        // The width and the look change the picture without touching video RAM, so the
-        // version alone is not enough to decide whether to redraw. This is the mistake
+        // The width changes the picture without touching video RAM, so the version alone is
+        // not enough to decide whether to redraw. A change of look moves the screen's
+        // generation itself. This is the mistake
         // the desktop window made and fixed: with the cache keyed on video RAM only,
         // both display toggles were dead exactly at a READY prompt, which is where
         // someone stands when they try them.

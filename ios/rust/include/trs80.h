@@ -25,8 +25,12 @@
  *   what the one before it left on its thread, so ask straight after. Errors are prose
  *   because they come from six crates with six error types, and nothing above would do
  *   anything with a code except look up the same sentence.
- * - Nothing here blocks. The machine runs on a thread of its own and these read what it
- *   last published.
+ * - The machine runs on a thread of its own. What a frame reads (the status, the frame, the
+ *   lamps, the pad's lit buttons, and the chat's and the store's polls) is what it last
+ *   published, and never waits. Most other calls hand that thread a job and wait for its
+ *   answer, which can take as long as one slice of emulation, a frame at most; creating,
+ *   rebuilding and freeing a machine wait for its thread to start or stop. None of them may
+ *   be called from the audio render block, which has trs80_audio_pull and its port.
  */
 
 #ifndef TRS80_H
@@ -290,7 +294,10 @@ void trs80_set_speed(trs80_t *handle, double ratio);
 
 /* ---- sound ----------------------------------------------------------------------------- */
 
-/** Open or close the audio path. Closed on every launch; the sound lamp is the switch. */
+/**
+ * Open or close the audio path. Closed when a machine starts; the app opens it again if the
+ * person left sound on, and the sound lamp is the switch.
+ */
 void trs80_set_audio(trs80_t *handle, bool on);
 
 /**
@@ -383,11 +390,7 @@ enum {
     TRS80_TEXT_PAD_KEYS = 7,
     /** The two syntax palettes. Static: it describes the language, not a machine. */
     TRS80_TEXT_SYNTAX = 8,
-    /**
-     * What the editor draws while debugging, as JSON: its breakpoints, the line the processor
-     * is on, why it stopped or where it is in words, which stop this is, the registers and the
-     * watches.
-     */
+    /** What the editor draws while debugging, as JSON. `Emu::debug_json` lists its fields. */
     TRS80_TEXT_DEBUG = 9,
     /**
      * Every provider the chat can talk to, as JSON: each one's id, name, whether it needs a key,
@@ -395,11 +398,7 @@ enum {
      * key. Static: it describes the build.
      */
     TRS80_TEXT_CHAT_PROVIDERS = 10,
-    /**
-     * What the Chat tab and its settings draw, as JSON: the transcript as rows, whether it is
-     * busy, whether there is an edit to undo, the skills, and where a key check and a list of
-     * models have got.
-     */
+    /** What the Chat tab and its settings draw, as JSON. `Emu::chat_state` lists its fields. */
     TRS80_TEXT_CHAT = 11,
     /**
      * What Setup inserts when the Expansion Interface or the floppy controller is switched on,

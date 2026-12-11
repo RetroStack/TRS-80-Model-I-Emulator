@@ -17,12 +17,6 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!--
-        A Model I is a landscape machine: 64 characters by 16 lines is 4 : 1, and on a
-        phone held upright the picture would be a strip with the keyboard below it. The
-        activity asks for landscape, either way up, on phones and tablets alike: the toolbar
-        and the drawn keyboard are laid out for the wide side.
-    -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
@@ -56,6 +50,11 @@
             taskAffinity is empty so no other app's task can claim this activity: with the
             package's affinity, a task another app had made could take it in and show itself
             over it (StrandHogg). One task, singleTask, is all this app ever has.
+
+            A Model I is a landscape machine: 64 characters by 16 lines is 4 : 1, and on a
+            phone held upright the picture would be a strip with the keyboard below it. The
+            activity asks for landscape, either way up, on phones and tablets alike: the toolbar
+            and the drawn keyboard are laid out for the wide side.
         -->
         <activity
             android:name=".MainActivity"

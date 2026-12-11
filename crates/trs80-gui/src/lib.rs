@@ -611,6 +611,19 @@ pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
     }
 }
 
+/// What a path field's Browse… offers: an existing file of one kind, or a folder.
+#[derive(Clone, Copy)]
+pub(crate) enum Pick<'a> {
+    File {
+        title: &'a str,
+        kind: &'a str,
+        exts: &'a [&'a str],
+    },
+    Folder {
+        title: &'a str,
+    },
+}
+
 impl App {
     pub(crate) fn new(
         session: Session,
@@ -1128,18 +1141,13 @@ impl App {
                 } else if cas.decks[deck].is_none() {
                     // There has never been a way to put a tape in from the window:
                     // Eject and Rewind sat here for something only `--tape` could load.
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.tape_path[deck])
-                            .desired_width(150.0)
-                            .hint_text("path to a .cas, .cpt or .wav"),
-                    );
-                    if ui.small_button("Browse…").clicked() {
-                        if let Some(p) =
-                            App::browse("Cassette image", "tape", &["cas", "cpt", "wav"])
-                        {
-                            self.tape_path[deck] = p.display().to_string();
-                        }
-                    }
+                    let tape = Pick::File {
+                        title: "Cassette image",
+                        kind: "tape",
+                        exts: &["cas", "cpt", "wav"],
+                    };
+                    let hint = "path to a .cas, .cpt or .wav";
+                    App::path_field(ui, &mut self.tape_path[deck], hint, 150.0, tape);
                     let path = &mut self.tape_path[deck];
                     let here = std::path::PathBuf::from(path.trim());
                     let ready = !path.trim().is_empty() && here.is_file();
@@ -1388,6 +1396,35 @@ impl App {
             .set_title(title)
             .add_filter(kind, extensions)
             .pick_file()
+    }
+
+    /// A path field and its Browse… button: the field's response, and whether Browse… filled
+    /// it. `pick` says what Browse… offers. Each caller keeps its own test of whether the path
+    /// is ready; this only draws the two and fills the one from the other.
+    pub(crate) fn path_field(
+        ui: &mut egui::Ui,
+        value: &mut String,
+        hint: &str,
+        width: f32,
+        pick: Pick,
+    ) -> (egui::Response, bool) {
+        let field = ui.add(
+            egui::TextEdit::singleline(value)
+                .desired_width(width)
+                .hint_text(hint),
+        );
+        let mut browsed = false;
+        if ui.small_button("Browse…").clicked() {
+            let picked = match pick {
+                Pick::File { title, kind, exts } => App::browse(title, kind, exts),
+                Pick::Folder { title } => rfd::FileDialog::new().set_title(title).pick_folder(),
+            };
+            if let Some(p) = picked {
+                *value = p.display().to_string();
+                browsed = true;
+            }
+        }
+        (field, browsed)
     }
 
     /// A native Save dialog: where should this new file go?
@@ -2050,16 +2087,18 @@ impl App {
     /// The path field and its two buttons, shown under an empty drive.
     fn mount_row(&mut self, ui: &mut egui::Ui, drive: usize) {
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.disk_path[drive])
-                    .hint_text("path to a .dsk")
-                    .desired_width(180.0),
+            let disk = Pick::File {
+                title: "Disk image",
+                kind: "disk",
+                exts: &["dsk", "dmk", "jv1", "jv3"],
+            };
+            App::path_field(
+                ui,
+                &mut self.disk_path[drive],
+                "path to a .dsk",
+                180.0,
+                disk,
             );
-            if ui.small_button("Browse…").clicked() {
-                if let Some(p) = App::browse("Disk image", "disk", &["dsk", "dmk", "jv1", "jv3"]) {
-                    self.disk_path[drive] = p.display().to_string();
-                }
-            }
             let typed = self.disk_path[drive].trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             let exists = !typed.is_empty() && path.exists();

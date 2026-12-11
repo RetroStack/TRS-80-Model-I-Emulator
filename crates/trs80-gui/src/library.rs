@@ -323,22 +323,14 @@ impl App {
         ui.separator();
         ui.horizontal(|ui| {
             let label = ui.label("Folder");
-            let edited = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.media_dir)
-                        .desired_width(300.0)
-                        .hint_text(MEDIA_FOLDERS),
-                )
-                .labelled_by(label.id)
-                .lost_focus();
-            if ui.small_button("Browse…").clicked() {
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Media library")
-                    .pick_folder()
-                {
-                    self.media_dir = dir.display().to_string();
-                    self.media_rescan();
-                }
+            let folder = crate::Pick::Folder {
+                title: "Media library",
+            };
+            let (field, browsed) =
+                App::path_field(ui, &mut self.media_dir, MEDIA_FOLDERS, 300.0, folder);
+            let edited = field.labelled_by(label.id).lost_focus();
+            if browsed {
+                self.media_rescan();
             }
             if ui.small_button("Rescan").clicked() || edited {
                 self.media_rescan();

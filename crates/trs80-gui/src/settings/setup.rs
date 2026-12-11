@@ -15,7 +15,7 @@
 
 use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer};
-use crate::{App, Request};
+use crate::{App, Pick, Request};
 use eframe::egui;
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
@@ -641,16 +641,13 @@ impl App {
     fn program_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         Self::group(ui, "Load a program");
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.program_path)
-                    .desired_width(280.0)
-                    .hint_text("path to a .bas, .asm, .z80 or .cmd"),
-            );
-            if ui.small_button("Browse…").clicked() {
-                if let Some(p) = App::browse("Program", "program", &["cmd", "bas", "asm", "z80"]) {
-                    self.program_path = p.display().to_string();
-                }
-            }
+            let program = Pick::File {
+                title: "Program",
+                kind: "program",
+                exts: &["cmd", "bas", "asm", "z80"],
+            };
+            let hint = "path to a .bas, .asm, .z80 or .cmd";
+            App::path_field(ui, &mut self.program_path, hint, 280.0, program);
             let path = std::path::PathBuf::from(self.program_path.trim());
             let ready = !self.program_path.trim().is_empty() && path.is_file();
             if ui
@@ -755,17 +752,13 @@ impl App {
 
         ui.separator();
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.state_path)
-                    .desired_width(240.0)
-                    .hint_text("path to a .state"),
-            );
-            if ui.small_button("Browse…").clicked() {
-                // A phone's quick save from before 0.2.0 is a `.snap`: the same thing.
-                if let Some(p) = App::browse("Saved state", "state", &["state", "snap"]) {
-                    self.state_path = p.display().to_string();
-                }
-            }
+            // A phone's quick save from before 0.2.0 is a `.snap`: the same thing.
+            let state = Pick::File {
+                title: "Saved state",
+                kind: "state",
+                exts: &["state", "snap"],
+            };
+            App::path_field(ui, &mut self.state_path, "path to a .state", 240.0, state);
             let typed = self.state_path.trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             if ui
@@ -812,17 +805,9 @@ impl App {
     fn folder_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, help: &str) {
         ui.horizontal(|ui| {
             ui.label(label);
-            ui.add(
-                egui::TextEdit::singleline(value)
-                    .desired_width(240.0)
-                    .hint_text(hint),
-            )
-            .on_hover_text(help);
-            if ui.small_button("Browse…").clicked() {
-                if let Some(dir) = rfd::FileDialog::new().set_title(label).pick_folder() {
-                    *value = dir.display().to_string();
-                }
-            }
+            let folder = Pick::Folder { title: label };
+            let (field, _) = App::path_field(ui, value, hint, 240.0, folder);
+            field.on_hover_text(help);
         });
     }
 

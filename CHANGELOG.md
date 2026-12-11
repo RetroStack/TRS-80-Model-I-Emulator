@@ -169,6 +169,44 @@ This entry grows as each phase lands.
 - **A test holds every control from before the rework to a home** in a tab, a pane, a menu or the
   toolbar, by its name or that of what took its place.
 
+### L5 — Android
+
+- **Lectern's colours, type and corners.** The window's eleven colour roles move from the desktop
+  to `trs80_host::palette`, one source for all three apps. Their contrast test moves with them:
+  every text role clears 4.5:1 on every surface, in both themes. The phones' theme readout
+  serves them, and Android's Material colour scheme, type scale (13, 12, 10 and 26) and corners
+  (6, 8 and 10) are built from them.
+- **Settings replaces the setup sheet:** General, Machine, Display, Controls, Chat and About.
+  - On a phone, a list of pages, and a page with a way back. From 720 dp wide, the list beside
+    the page.
+  - Each page says where its settings act: at once, at Save, or at Apply and Restart.
+  - Rows have an ⓘ that opens a rich tooltip, switches named by their rows, and groups in a box a
+    step off the window.
+  - Machine is in three parts (Model, Expansion, Drives), with a dot on each change and on its
+    part, and Apply and Revert under them.
+  - Controls is the game pad's settings. The Pad sheet is gone.
+  - Closing Settings asks first about machine changes not applied or a chat key not saved, and so
+    does leaving the Machine page with changes.
+- **The chat's settings run on the desktop's controller.** New bridge calls put Android on
+  `trs80_chat::form::Settings`, and its own port of the flow goes (C7.06's phone half). Android
+  gains the desktop's Ollama confirmation. The shared hint no longer carries the desktop's
+  keyboard sentence. The editor's gear opens Settings › Chat, and the editor comes back after.
+- **About:** the icon, the name and the build; the engine's and the device's lines; the copyright
+  lines; Licences; Copy Diagnostics; Report a Problem. The licence, the notice, the copyright
+  lines and where to report move to `trs80_host::notice`, which the desktop uses too, and the
+  phones' readouts serve them.
+- **The inspector** replaces the Media and Debugger sheets. Its panes are Media, Storage and the
+  Debugger, behind an icon switcher. It is a column beside the screen from 1000 dp wide, and a
+  half-height sheet on a phone. Sections fold, and Storage opens with Write Back and Speaker
+  tiles. The floppy and cassette lamps open Storage.
+- **The More menu is always on the bar,** grouped as the desktop's menus (File, Machine, View,
+  Help), with ticks, keys and the "…" rule.
+  - One command table drives it, the hardware keyboard's Ctrl and function keys, Keyboard
+    Reference (Ctrl+/) and the system's shortcut list.
+  - A test holds every command the desktop also has to the desktop's key.
+- **Looked at on an API 29 emulator,** at tablet and phone widths: every Settings page, the
+  inspector's three panes, and the More menu.
+
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 
 A sweep of the whole repository as it stood at `bc72d53`: dead code, documentation, messages,

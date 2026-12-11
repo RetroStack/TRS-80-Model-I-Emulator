@@ -177,7 +177,7 @@ struct SettingsSheet: View {
                         Text(note).font(.caption).foregroundStyle(.secondary)
                     }
                     if let problem {
-                        Text(problem).font(.caption).foregroundStyle(.red)
+                        Text(problem).font(.caption).foregroundStyle(Palette.error)
                     }
                 } footer: {
                     Text(

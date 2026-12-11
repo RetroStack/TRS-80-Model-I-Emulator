@@ -13,6 +13,8 @@ struct TRS80App: App {
         WindowGroup {
             if let machine, let audio {
                 ContentView(machine: machine, audio: audio)
+                    // Lectern's one accent, for every control that takes the tint.
+                    .tint(Palette.accent)
                     // The machine's thread and the audio graph are torn down in order:
                     // the engine first, because its render block calls into the same
                     // handle, and only then the machine itself.

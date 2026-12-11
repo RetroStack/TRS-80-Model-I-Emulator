@@ -70,7 +70,7 @@ struct StatusBarView: View {
             // opens the recent messages, where the whole of it can be read and copied.
             Text(message.shown)
                 .font(.readout)
-                .foregroundStyle(message.failed ? Color.red : Color.secondary)
+                .foregroundStyle(message.failed ? Palette.error : Color.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentShape(Rectangle())
@@ -119,7 +119,7 @@ struct MessagesSheet: View {
                         Text(ago(now.timeIntervalSince(m.at)))
                             .font(.caption).foregroundStyle(.secondary)
                         Text(m.shown)
-                            .foregroundStyle(m.failed ? Color.red : Color.primary)
+                            .foregroundStyle(m.failed ? Palette.error : Color.primary)
                             .textSelection(.enabled)
                     }
                 }

@@ -142,7 +142,7 @@ private struct ChatRowView: View {
             Text(row.text).font(.caption).italic().foregroundStyle(.secondary)
         case "error":
             // In words as well as red, and selectable: it is what a bug report needs.
-            Text(errorLine(row.text)).foregroundStyle(.red).textSelection(.enabled)
+            Text(errorLine(row.text)).foregroundStyle(Palette.error).textSelection(.enabled)
         default:
             Text(row.text).textSelection(.enabled)
         }
@@ -226,7 +226,7 @@ struct ChatSettings: View {
                     if let said = form.said {
                         Text(said.text)
                             .font(.footnote)
-                            .foregroundStyle(said.failed ? Color.red : Color.primary)
+                            .foregroundStyle(said.failed ? Palette.error : Color.primary)
                     }
                     if let provider, provider.keyed, chat.kept[provider.id] == true {
                         Button("Forget key", role: .destructive) { askingForget = true }
@@ -292,7 +292,7 @@ private struct ModelPicker: View {
                 Text("None of its models can call tools.").font(.footnote)
                 if let why = list?.why, !why.isEmpty { Text(why).font(.footnote) }
             case "failed"?:
-                Text(list?.why ?? "").font(.footnote).foregroundStyle(.red)
+                Text(list?.why ?? "").font(.footnote).foregroundStyle(Palette.error)
                 Button("Try again") { chat.listAgain() }
             default:
                 EmptyView()

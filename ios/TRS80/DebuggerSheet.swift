@@ -29,7 +29,7 @@ struct DebuggerSheet: View {
                     // A halted processor and dropped audio frames: read every frame and shown
                     // nowhere.
                     if let condition = machine.debug().condition {
-                        Text(condition).font(.caption).foregroundStyle(.red)
+                        Text(condition).font(.caption).foregroundStyle(Palette.error)
                     }
                 }
 

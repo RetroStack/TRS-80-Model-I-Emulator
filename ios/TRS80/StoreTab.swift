@@ -17,7 +17,7 @@ struct StoreTab: View {
             switch store.rows.status {
             case "failed":
                 Section {
-                    Text(store.rows.why).foregroundStyle(.red)
+                    Text(store.rows.why).foregroundStyle(Palette.error)
                     Button("Try again") { store.open(again: true) }
                 }
 

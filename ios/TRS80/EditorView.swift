@@ -517,7 +517,7 @@ struct EditorView: View {
             if !debug.breaks.isEmpty && !debug.note.isEmpty {
                 Text("breakpoints: \(debug.note)")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Palette.error)
             } else if debug.breaks.isEmpty && !model.blank {
                 // How to set one: nothing on screen said a line number could be tapped.
                 Text("Tap a line number to set a breakpoint.")
@@ -635,12 +635,12 @@ struct EditorView: View {
                 // Why it stopped or where it is, and — when no line is marked — why not, from Rust
                 // like every other front end's.
                 Text(debug.place)
-                    .foregroundStyle(debug.stopped != nil ? Color.red : Color.secondary)
+                    .foregroundStyle(debug.stopped != nil ? Palette.error : Color.secondary)
                     .lineLimit(2, reservesSpace: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let note = model.note {
                     Text(note)
-                        .foregroundStyle(model.failed ? Color.red : Color.secondary)
+                        .foregroundStyle(model.failed ? Palette.error : Color.secondary)
                         .lineLimit(2, reservesSpace: true)
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -691,14 +691,14 @@ struct EditorView: View {
                         } label: {
                             Text("\(p.line):\(p.column + 1)  \(p.message)")
                                 .font(.dump)
-                                .foregroundStyle(p.error ? Color.red : Color.secondary)
+                                .foregroundStyle(p.error ? Palette.error : Color.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     if build.truncated > 0 {
                         Text("… and \(build.truncated) more, not listed")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Palette.error)
                     }
                 }
             }
@@ -722,7 +722,7 @@ struct EditorView: View {
                 ForEach(Array(build.segments.enumerated()), id: \.offset) { _, seg in
                     Text(seg.note)
                         .font(.dump)
-                        .foregroundStyle(seg.lands ? Color.secondary : Color.red)
+                        .foregroundStyle(seg.lands ? Color.secondary : Palette.error)
                 }
             }
         } else {

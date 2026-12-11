@@ -14,6 +14,9 @@ import TRS80Core
 /// **The activity amber is forced.** A drive light is yellow, and pure yellow measures
 /// 1.01 : 1 against a light surface — invisible, not merely weak. `#9E7400` is the darkest
 /// amber that clears the floor on light and `#FFC83C` the brightest on dark.
+///
+/// **The window's colours are Lectern's,** the desktop's own (`trs80_host::palette`), where every
+/// colour text is drawn in clears 4.5 : 1 on every surface it sits on, in both themes.
 enum Palette {
 
     /// The colours the library serves by role (`theme.rs`), for light and dark: what each role
@@ -22,6 +25,18 @@ enum Palette {
         "flash": (0xFF9E_7400, 0xFFFF_C83C),
         "lamp_live": (0xFF0A_7A33, 0xFF66_FF88),
         "lamp_attention": (0xFF7A_1200, 0xFFFF_9048),
+        // The window's roles, Lectern's, which the desktop draws with too (`trs80_host::palette`).
+        "window": (0xFFEC_ECEC, 0xFF1F_1F21),
+        "group": (0xFFF7_F7F7, 0xFF2A_2A2C),
+        "control": (0xFFFF_FFFF, 0xFF48_484A),
+        "field": (0xFFFF_FFFF, 0xFF1C_1C1E),
+        "float": (0xFFF6_F6F6, 0xFF2C_2C2E),
+        "line": (0xFFD2_D2D7, 0xFF42_4245),
+        "text": (0xFF1D_1D1F, 0xFFF5_F5F7),
+        "secondary": (0xFF5E_5E63, 0xFFA1_A1A6),
+        "accent": (0xFF00_66CC, 0xFF4D_A3FF),
+        "warn": (0xFFA8_4A00, 0xFFFF_9F0A),
+        "error": (0xFFC4_0012, 0xFFFF_6B61),
     ]
 
     /// The roles, read once: each mode's colours by role.
@@ -36,6 +51,26 @@ enum Palette {
         let served = roles[dark ? "dark" : "light"]?[name].map { UInt32(truncatingIfNeeded: $0.uint64Value) }
         return Color(argb: served ?? (dark ? fall.dark : fall.light))
     }
+
+    /// A role as a colour that follows the system's appearance: the light one or the dark one.
+    private static func adaptive(_ name: String) -> Color {
+        Color(UIColor { traits in
+            UIColor(role(name, dark: traits.userInterfaceStyle == .dark))
+        })
+    }
+
+    /// The window behind everything: panels, bars and sheets.
+    static let window = adaptive("window")
+    /// A grouped section's box: a step off the window.
+    static let group = adaptive("group")
+    /// Hairlines: separators, a box's edge.
+    static let line = adaptive("line")
+    /// The one accent, which the app is tinted with.
+    static let accent = adaptive("accent")
+    /// Text that warns.
+    static let warn = adaptive("warn")
+    /// Text that says something failed.
+    static let error = adaptive("error")
 
     /// Activity. See the note above about why this is amber and not yellow.
     static func flash(_ dark: Bool) -> Color { role("flash", dark: dark) }
@@ -52,11 +87,8 @@ enum Palette {
         }
     }
 
-    /// The bar the controls sit on, in the colour of the controls themselves.
-    ///
-    /// A background a few steps from the buttons on it reads as an unfinished strip rather
-    /// than as a bar.
-    static let bar = Color(.secondarySystemBackground)
+    /// The bar the controls sit on: the window's colour, as the desktop's toolbar is.
+    static let bar = window
 }
 
 extension Font {

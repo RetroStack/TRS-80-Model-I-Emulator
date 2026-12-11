@@ -31,7 +31,7 @@ struct SheetFailure: View {
         if let failure = failureSince(machine.message, before: before) {
             Text(failure.text)
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(Palette.error)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.top, 12)

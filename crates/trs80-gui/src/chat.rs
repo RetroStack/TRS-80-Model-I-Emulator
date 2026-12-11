@@ -355,13 +355,7 @@ impl ChatTab {
         // Refused, the settings say why. Only a copy that is not there is no copy: one that
         // could not be read was taken for none.
         if let Some(path) = &self.skills_file {
-            match std::fs::read_to_string(path) {
-                Ok(text) => {
-                    let _ = chat.load_skills(&text);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => chat.skills_unreadable(format!("{}: {e}", path.display())),
-            }
+            chat.load_kept_skills(path, &path.display().to_string());
         }
         self.settings.begin(&mut chat);
         self.chat = Some(chat);
@@ -500,16 +494,8 @@ impl ChatTab {
         let Some(chat) = self.chat.as_mut() else {
             return;
         };
-        let (Some(text), Some(path)) = (chat.take_skills(), &self.skills_file) else {
-            return;
-        };
-        let kept = match path.parent() {
-            Some(folder) => std::fs::create_dir_all(folder),
-            None => Ok(()),
-        }
-        .and_then(|()| trs80_host::files::replace(path, text.as_bytes()));
-        if let Err(e) = kept {
-            chat.skills_not_kept(format!("{}: {e}", path.display()));
+        if let Some(path) = &self.skills_file {
+            chat.keep_downloaded_skills(path, &path.display().to_string());
         }
     }
 

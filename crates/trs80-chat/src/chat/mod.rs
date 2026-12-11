@@ -268,6 +268,38 @@ impl Chat {
         loaded
     }
 
+    /// Use the skills kept at `file` from an earlier run, if there are any. Only a copy that is
+    /// not there is no copy: one that cannot be read says why, as `name: error`, where it was
+    /// taken for none. `name` is what the settings call the copy: a path on the desktop, words
+    /// on a phone, whose paths are the app's own.
+    pub fn load_kept_skills(&mut self, file: &std::path::Path, name: &str) {
+        match std::fs::read_to_string(file) {
+            Ok(text) => {
+                let _ = self.load_skills(&text);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => self.skills_unreadable(format!("{name}: {e}")),
+        }
+    }
+
+    /// Write the skills a download has just brought to `file`, making its folder, and whether
+    /// there were any. A copy that cannot be written is still used for the session, and the
+    /// settings say why it was not kept, as `name: error`.
+    pub fn keep_downloaded_skills(&mut self, file: &std::path::Path, name: &str) -> bool {
+        let Some(text) = self.take_skills() else {
+            return false;
+        };
+        let kept = match file.parent() {
+            Some(folder) => std::fs::create_dir_all(folder),
+            None => Ok(()),
+        }
+        .and_then(|()| trs80_host::files::replace(file, text.as_bytes()));
+        if let Err(e) = kept {
+            self.skills_not_kept(format!("{name}: {e}"));
+        }
+        true
+    }
+
     /// Skills a download has just brought, as the text to keep, once.
     pub fn take_skills(&mut self) -> Option<String> {
         self.skills.take_unsaved()

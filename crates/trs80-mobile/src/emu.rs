@@ -234,6 +234,9 @@ fn rebuilt(plan: &trs80_host::restart::RestartPlan, unread: usize) -> String {
     said
 }
 
+/// What the settings call the skills' kept copy when it cannot be read or written.
+const KEPT_COPY: &str = "the kept copy";
+
 impl Emu {
     /// Start a machine.
     ///
@@ -1905,20 +1908,13 @@ impl Emu {
     }
 
     /// Use the skills kept from an earlier run, if there are any. A copy that is refused says why
-    /// in the settings.
+    /// in the settings, by [`KEPT_COPY`]: the app's paths are its own, and say nothing to the
+    /// person.
     fn load_skills(&mut self) {
         let (Some(chat), Some(path)) = (&mut self.chat, &self.skills_file) else {
             return;
         };
-        // Only a copy that is not there is no copy: one that could not be read was taken for
-        // none.
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let _ = chat.load_skills(&text);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => chat.skills_unreadable(format!("the kept copy: {e}")),
-        }
+        chat.load_kept_skills(path, KEPT_COPY);
     }
 
     /// Write skills just downloaded where they are kept. A copy that cannot be written is still
@@ -1927,16 +1923,8 @@ impl Emu {
         let Some(chat) = &mut self.chat else {
             return;
         };
-        let (Some(text), Some(path)) = (chat.take_skills(), &self.skills_file) else {
-            return;
-        };
-        let kept = match path.parent() {
-            Some(folder) => std::fs::create_dir_all(folder),
-            None => Ok(()),
-        }
-        .and_then(|()| trs80_host::files::replace(path, text.as_bytes()));
-        if let Err(e) = kept {
-            chat.skills_not_kept(e.to_string());
+        if let Some(path) = &self.skills_file {
+            chat.keep_downloaded_skills(path, KEPT_COPY);
         }
     }
 

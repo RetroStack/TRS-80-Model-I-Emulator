@@ -775,3 +775,34 @@ fn an_ollama_that_does_not_answer_is_asked_after() {
     );
     session.shutdown();
 }
+
+/// Keeping what a download brought, and using what was kept, are the chat's: the window and the
+/// phones' bridge each wrote both. A copy that is not there is no copy; one that cannot be read
+/// or written says so, by the name it is given, and the skills are still used for the session.
+#[test]
+fn the_kept_skills_are_written_and_read_by_the_chat() {
+    let dir = std::env::temp_dir().join(format!("trs80-kept-skills-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("deeper").join("skills.json");
+
+    let no_machine: Factory = Box::new(|| Err("no machine".to_string()));
+    let mut chat = Chat::new(setup(Provider::Ollama), no_machine);
+    chat.load_kept_skills(&file, "the kept copy");
+    let said = chat.skills_status().note;
+    assert!(
+        !said.contains("the kept copy"),
+        "nothing kept yet is not a problem: {said}"
+    );
+    assert!(
+        !chat.keep_downloaded_skills(&file, "the kept copy"),
+        "nothing came to keep"
+    );
+
+    // A file where its folder should be: the copy can be neither written nor read.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("deeper"), b"in the way").unwrap();
+    chat.load_kept_skills(&file, "the kept copy");
+    let said = chat.skills_status().note;
+    assert!(said.contains("the kept copy:"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

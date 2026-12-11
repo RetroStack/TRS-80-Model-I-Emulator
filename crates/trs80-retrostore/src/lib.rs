@@ -18,6 +18,12 @@
 //! - [`file_name`] is what the file is called once it is in the library.
 //! - [`Store`] puts it together: it decides what to fetch next and keeps what has come, so a
 //!   front end only carries requests and draws what the store knows.
+//!
+//! The front end's half is the same shape as the chat's skills (`trs80_chat::skills`): the
+//! crate hands out a request with something to answer it by, the front end carries it over
+//! whatever HTTP its platform has, and hands back the bytes or why there are none. Here that is
+//! [`Store::next_request`], a [`StoreRequest`] with a ticket, and [`Store::done`] with the
+//! ticket.
 
 mod api;
 mod load;
@@ -26,7 +32,7 @@ mod wire;
 
 pub use api::{catalogue, files, refs, File, FileRef, Kind, Request, StoreError, Title, API};
 pub use load::{choose, file_name, judge, needs, Action, Needs, Switch, Verdict};
-pub use store::{Fetch, Loading, Status, Store, TIMEOUT};
+pub use store::{Loading, Status, Store, StoreRequest, TIMEOUT};
 
 /// What the store tab says while the catalogue is asked for.
 pub const ASKING: &str = "Asking retrostore.org for its Model I titles…";

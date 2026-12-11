@@ -12,7 +12,7 @@
 
 use crate::history::{Call, Conversation, Outcome, Stop, Turn, CUT_OFF};
 use crate::providers::{Provider, MAX_TOKENS};
-use crate::skills::{Fetch, Skills, Status};
+use crate::skills::{SkillFetch, Skills, Status};
 use crate::tools::{self, failed, Kind, Seen};
 use crate::transcript::{self, said, summary, Row};
 use crate::wire::{failure, Failure, Request};
@@ -117,7 +117,7 @@ enum Waiting {
     /// A call of the current round, answered by the worker or the editor.
     Call { generation: u64, index: usize },
     /// A fetch for the skills.
-    Skills(Fetch),
+    Skills(SkillFetch),
     /// A key being checked.
     Check(Provider),
     /// A provider's models, as asked for in a generation of lists.
@@ -296,7 +296,7 @@ impl Chat {
     }
 
     /// Hand the front end a fetch for the skills, which goes without a key.
-    fn fetch_for_skills(&mut self, fetch: Fetch, request: Request) {
+    fn fetch_for_skills(&mut self, fetch: SkillFetch, request: Request) {
         let ticket = self.ticket();
         self.waiting.insert(ticket, Waiting::Skills(fetch));
         let key = Key::None;

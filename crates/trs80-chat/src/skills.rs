@@ -10,6 +10,11 @@
 //! reads them from the plugin.
 //!
 //! Everything is fetched without an account.
+//!
+//! The front end's half is the same shape as the RetroStore's (`trs80_retrostore`): this hands
+//! out requests with something to answer them by, the front end carries them over whatever HTTP
+//! its platform has, and hands back what came. Here a request goes out as a [`SkillFetch`] and a
+//! [`Request`], and its answer comes back through [`Skills::done`] with the same `SkillFetch`.
 
 use crate::history::{Call, Outcome, Tool};
 use crate::tools::{failed, page, PAGE_CHARS};
@@ -51,7 +56,7 @@ const SECONDS: u32 = 20;
 
 /// What a request of the skills' is for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Fetch {
+pub enum SkillFetch {
     /// The latest commit on `main`.
     Head,
     /// The commit being downloaded's list of files.
@@ -143,7 +148,7 @@ pub struct Skills {
     unreadable: Option<String>,
     remote: Remote,
     download: Download,
-    pending: HashSet<Fetch>,
+    pending: HashSet<SkillFetch>,
     /// Whether a download has come in that the front end has not taken to keep.
     unsaved: bool,
     place: Place,
@@ -178,7 +183,7 @@ impl Skills {
     }
 
     /// Ask GitHub for the latest commit, to see whether it is the one kept.
-    pub fn check(&mut self) -> Vec<(Fetch, Request)> {
+    pub fn check(&mut self) -> Vec<(SkillFetch, Request)> {
         if self.busy() {
             return Vec::new();
         }
@@ -186,12 +191,12 @@ impl Skills {
         if matches!(self.download, Download::Failed(_)) {
             self.download = Download::Idle;
         }
-        self.ask(vec![(Fetch::Head, head())])
+        self.ask(vec![(SkillFetch::Head, head())])
     }
 
     /// Download the commit Check found, or with none found, the latest. Nothing happens while a
     /// check or a download is under way, or when that commit is the one kept.
-    pub fn download(&mut self) -> Vec<(Fetch, Request)> {
+    pub fn download(&mut self) -> Vec<(SkillFetch, Request)> {
         if self.busy() {
             return Vec::new();
         }
@@ -215,12 +220,12 @@ impl Skills {
             total: 0,
         });
         match known {
-            Some(commit) => self.ask(vec![(Fetch::Tree, tree_request(&commit))]),
-            None => self.ask(vec![(Fetch::Head, head())]),
+            Some(commit) => self.ask(vec![(SkillFetch::Tree, tree_request(&commit))]),
+            None => self.ask(vec![(SkillFetch::Head, head())]),
         }
     }
 
-    fn ask(&mut self, wanted: Vec<(Fetch, Request)>) -> Vec<(Fetch, Request)> {
+    fn ask(&mut self, wanted: Vec<(SkillFetch, Request)>) -> Vec<(SkillFetch, Request)> {
         for (fetch, _) in &wanted {
             self.pending.insert(fetch.clone());
         }
@@ -235,9 +240,9 @@ impl Skills {
     /// never was. What has to be fetched next comes back.
     pub fn done(
         &mut self,
-        fetch: Fetch,
+        fetch: SkillFetch,
         answer: Result<(u16, Vec<u8>), String>,
-    ) -> Vec<(Fetch, Request)> {
+    ) -> Vec<(SkillFetch, Request)> {
         if !self.pending.remove(&fetch) {
             return Vec::new();
         }
@@ -257,13 +262,13 @@ impl Skills {
             Err(why) => Err(format!("GitHub could not be reached: {why}")),
         };
         match fetch {
-            Fetch::Head => self.head_came(body.and_then(|b| commit(&b))),
-            Fetch::Tree => self.tree_came(body),
-            Fetch::File { path, .. } => self.file_came(path, body),
+            SkillFetch::Head => self.head_came(body.and_then(|b| commit(&b))),
+            SkillFetch::Tree => self.tree_came(body),
+            SkillFetch::File { path, .. } => self.file_came(path, body),
         }
     }
 
-    fn head_came(&mut self, latest: Result<String, String>) -> Vec<(Fetch, Request)> {
+    fn head_came(&mut self, latest: Result<String, String>) -> Vec<(SkillFetch, Request)> {
         if self.remote == Remote::Checking {
             self.remote = match latest {
                 Ok(sha) => Remote::Known(sha),
@@ -287,10 +292,10 @@ impl Skills {
         if let Download::Running(run) = &mut self.download {
             run.commit = Some(sha.clone());
         }
-        self.ask(vec![(Fetch::Tree, tree_request(&sha))])
+        self.ask(vec![(SkillFetch::Tree, tree_request(&sha))])
     }
 
-    fn tree_came(&mut self, body: Result<Vec<u8>, String>) -> Vec<(Fetch, Request)> {
+    fn tree_came(&mut self, body: Result<Vec<u8>, String>) -> Vec<(SkillFetch, Request)> {
         let Download::Running(run) = &mut self.download else {
             return Vec::new();
         };
@@ -329,7 +334,11 @@ impl Skills {
         self.more()
     }
 
-    fn file_came(&mut self, path: String, body: Result<Vec<u8>, String>) -> Vec<(Fetch, Request)> {
+    fn file_came(
+        &mut self,
+        path: String,
+        body: Result<Vec<u8>, String>,
+    ) -> Vec<(SkillFetch, Request)> {
         let Download::Running(run) = &mut self.download else {
             return Vec::new();
         };
@@ -362,11 +371,11 @@ impl Skills {
 
     /// The next files to fetch, as many as may be out at once; or, with all of them in, the copy
     /// put in place of the one kept.
-    fn more(&mut self) -> Vec<(Fetch, Request)> {
+    fn more(&mut self) -> Vec<(SkillFetch, Request)> {
         let out = self
             .pending
             .iter()
-            .filter(|f| matches!(f, Fetch::File { .. }))
+            .filter(|f| matches!(f, SkillFetch::File { .. }))
             .count();
         let Download::Running(run) = &mut self.download else {
             return Vec::new();
@@ -379,7 +388,7 @@ impl Skills {
             let Some(path) = run.queue.pop_front() else {
                 break;
             };
-            let fetch = Fetch::File {
+            let fetch = SkillFetch::File {
                 commit: commit.clone(),
                 path: path.clone(),
             };
@@ -410,7 +419,7 @@ impl Skills {
     }
 
     /// The download comes to nothing: what is kept stays, and so does what Check found.
-    fn fail(&mut self, why: String) -> Vec<(Fetch, Request)> {
+    fn fail(&mut self, why: String) -> Vec<(SkillFetch, Request)> {
         self.download = Download::Failed(why);
         // A check never runs beside a download, so everything still out was the download's.
         self.pending.clear();
@@ -1104,10 +1113,14 @@ mod tests {
 
     /// Answer every file request until there are none, checking no more than [`AT_ONCE`] are
     /// ever out; the paths asked for come back.
-    fn serve_files(s: &mut Skills, mut out: Vec<(Fetch, Request)>, commit: &str) -> Vec<String> {
+    fn serve_files(
+        s: &mut Skills,
+        mut out: Vec<(SkillFetch, Request)>,
+        commit: &str,
+    ) -> Vec<String> {
         let mut asked = Vec::new();
         while let Some((fetch, request)) = out.pop() {
-            let Fetch::File { path, .. } = &fetch else {
+            let SkillFetch::File { path, .. } = &fetch else {
                 panic!("{fetch:?}")
             };
             assert!(request.url.starts_with(&format!(
@@ -1128,18 +1141,18 @@ mod tests {
         let mut s = Skills::new();
         let first = s.download();
         assert_eq!(first.len(), 1);
-        assert_eq!(first[0].0, Fetch::Head);
+        assert_eq!(first[0].0, SkillFetch::Head);
         assert!(first[0]
             .1
             .headers
             .contains(&("accept".into(), "application/vnd.github.sha".into())));
-        let tree = s.done(Fetch::Head, head_answer(COMMIT));
-        assert_eq!(tree[0].0, Fetch::Tree);
+        let tree = s.done(SkillFetch::Head, head_answer(COMMIT));
+        assert_eq!(tree[0].0, SkillFetch::Tree);
         assert!(tree[0]
             .1
             .url
             .contains(&format!("/git/trees/{COMMIT}?recursive=1")));
-        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let files = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))));
         let asked = serve_files(&mut s, files, COMMIT);
         assert_eq!(
             asked,
@@ -1269,10 +1282,10 @@ mod tests {
         let mut s = Skills::new();
         let out = s.check();
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].0, Fetch::Head);
+        assert_eq!(out[0].0, SkillFetch::Head);
         assert!(!s.status().can_check && s.status().download.is_none());
         assert!(s.status().note.ends_with("Checking GitHub…"));
-        assert!(s.done(Fetch::Head, head_answer(COMMIT)).is_empty());
+        assert!(s.done(SkillFetch::Head, head_answer(COMMIT)).is_empty());
         let status = s.status();
         assert!(
             status.note.ends_with("Version 31886c3 is on GitHub."),
@@ -1285,7 +1298,7 @@ mod tests {
         // The same commit kept: the latest, and nothing offered.
         let mut s = downloaded();
         s.check();
-        s.done(Fetch::Head, head_answer(COMMIT));
+        s.done(SkillFetch::Head, head_answer(COMMIT));
         assert!(s.status().note.ends_with("This is the latest."));
         assert_eq!(s.status().download, None);
         assert!(
@@ -1295,7 +1308,7 @@ mod tests {
 
         // Another commit: offered, and the kept one still used.
         s.check();
-        s.done(Fetch::Head, head_answer(NEWER));
+        s.done(SkillFetch::Head, head_answer(NEWER));
         let status = s.status();
         assert!(
             status.note.ends_with("Version 9f2e4c1 is available."),
@@ -1311,12 +1324,16 @@ mod tests {
         let mut s = downloaded();
         assert!(s.take_unsaved().is_some());
         s.check();
-        s.done(Fetch::Head, head_answer(NEWER));
+        s.done(SkillFetch::Head, head_answer(NEWER));
         let out = s.download();
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].0, Fetch::Tree, "no second ask for the latest commit");
+        assert_eq!(
+            out[0].0,
+            SkillFetch::Tree,
+            "no second ask for the latest commit"
+        );
         assert!(out[0].1.url.contains(&format!("/git/trees/{NEWER}?")));
-        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let files = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))));
         assert!(
             s.status()
                 .note
@@ -1345,8 +1362,8 @@ mod tests {
         let listed: Vec<(&str, u64)> = many.iter().map(|(p, n)| (p.as_str(), *n)).collect();
         let mut s = Skills::new();
         s.download();
-        s.done(Fetch::Head, head_answer(COMMIT));
-        let first = s.done(Fetch::Tree, Ok((200, tree_of(&listed, false))));
+        s.done(SkillFetch::Head, head_answer(COMMIT));
+        let first = s.done(SkillFetch::Tree, Ok((200, tree_of(&listed, false))));
         assert_eq!(first.len(), AT_ONCE);
         assert_eq!(serve_files(&mut s, first, COMMIT).len(), 21);
         assert!(s.index().is_some());
@@ -1367,11 +1384,11 @@ mod tests {
             let mut s = downloaded();
             s.take_unsaved();
             s.check();
-            s.done(Fetch::Head, head_answer(NEWER));
+            s.done(SkillFetch::Head, head_answer(NEWER));
             s.download();
-            let mut out = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+            let mut out = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))));
             while let Some((fetch, _)) = out.pop() {
-                let Fetch::File { path, .. } = &fetch else {
+                let SkillFetch::File { path, .. } = &fetch else {
                     panic!("{fetch:?}")
                 };
                 let body = if path.ends_with("recipes.md") {
@@ -1399,14 +1416,14 @@ mod tests {
     fn a_late_file_from_a_failed_download_is_not_taken_into_the_next() {
         let mut s = Skills::new();
         s.download();
-        s.done(Fetch::Head, head_answer(COMMIT));
-        let first = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        s.done(SkillFetch::Head, head_answer(COMMIT));
+        let first = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))));
         let (failed, _) = first[0].clone();
         s.done(failed, Err("timed out".into()));
         s.check();
-        s.done(Fetch::Head, head_answer(NEWER));
+        s.done(SkillFetch::Head, head_answer(NEWER));
         s.download();
-        let second = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let second = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))));
         for (late, _) in first.into_iter().skip(1) {
             assert!(s.done(late, Ok((200, b"# stale\n".to_vec()))).is_empty());
         }
@@ -1425,9 +1442,9 @@ mod tests {
         let mut s = downloaded();
         s.take_unsaved();
         s.check();
-        s.done(Fetch::Head, head_answer(NEWER));
+        s.done(SkillFetch::Head, head_answer(NEWER));
         s.download();
-        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let files = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))));
         let (fetch, _) = files[0].clone();
         assert!(s.done(fetch, Err("timed out".into())).is_empty());
         // The others, answered late, are ignored.
@@ -1465,8 +1482,8 @@ mod tests {
         for tree in [listed_as(&listed, false), listed_as(&weighed, false)] {
             let mut s = Skills::new();
             s.download();
-            s.done(Fetch::Head, head_answer(COMMIT));
-            assert!(s.done(Fetch::Tree, Ok((200, tree))).is_empty());
+            s.done(SkillFetch::Head, head_answer(COMMIT));
+            assert!(s.done(SkillFetch::Tree, Ok((200, tree))).is_empty());
             assert!(
                 s.note().contains("larger than this app takes"),
                 "{}",
@@ -1481,7 +1498,7 @@ mod tests {
         let mut s = Skills::new();
         s.check();
         assert!(s.check().is_empty() && s.download().is_empty());
-        s.done(Fetch::Head, head_answer(COMMIT));
+        s.done(SkillFetch::Head, head_answer(COMMIT));
         s.download();
         assert!(s.check().is_empty() && s.download().is_empty());
         let status = s.status();
@@ -1598,7 +1615,7 @@ mod tests {
         let mut s = Skills::new();
         s.check();
         s.done(
-            Fetch::Head,
+            SkillFetch::Head,
             Ok((403, br#"{"message":"Repository access blocked"}"#.to_vec())),
         );
         assert!(
@@ -1631,13 +1648,13 @@ mod tests {
         ] {
             let mut s = Skills::new();
             s.check();
-            s.done(Fetch::Head, answer.clone());
+            s.done(SkillFetch::Head, answer.clone());
             assert!(s.note().contains("Could not check: "), "{}", s.note());
             assert!(s.note().contains(said), "{}", s.note());
             assert!(s.status().can_check, "it can be tried again");
             let mut s = Skills::new();
             s.download();
-            s.done(Fetch::Head, answer);
+            s.done(SkillFetch::Head, answer);
             assert!(s.note().contains("Could not download: "), "{}", s.note());
             assert!(s.note().contains(said), "{}", s.note());
             assert_eq!(s.index(), None);
@@ -1645,7 +1662,7 @@ mod tests {
         // An answer nobody is waiting for is ignored.
         let mut s = downloaded();
         assert!(s
-            .done(Fetch::Tree, Ok((200, tree_of(&FILES, false))))
+            .done(SkillFetch::Tree, Ok((200, tree_of(&FILES, false))))
             .is_empty());
     }
 
@@ -1653,8 +1670,8 @@ mod tests {
     fn a_tree_github_cut_short_is_said() {
         let mut s = Skills::new();
         s.download();
-        s.done(Fetch::Head, head_answer(COMMIT));
-        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, true))));
+        s.done(SkillFetch::Head, head_answer(COMMIT));
+        let files = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, true))));
         serve_files(&mut s, files, COMMIT);
         assert!(
             s.note().contains("cut the list of its files short"),
@@ -1695,7 +1712,7 @@ mod tests {
         use trs80_host::fetch::{downloader, Http, Method};
         let curl = downloader().expect("curl");
         let mut s = Skills::new();
-        let run = |s: &mut Skills, mut queue: Vec<(Fetch, Request)>| {
+        let run = |s: &mut Skills, mut queue: Vec<(SkillFetch, Request)>| {
             while let Some((fetch, r)) = queue.pop() {
                 let http = Http {
                     method: Method::Get,

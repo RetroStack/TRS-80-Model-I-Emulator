@@ -21,7 +21,7 @@ pub const TIMEOUT: u32 = 30;
 
 /// A request for a front end to make, and the ticket to hand its answer back with.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Fetch {
+pub struct StoreRequest {
     pub ticket: u64,
     pub url: String,
     /// What to POST, or `None` for a GET.
@@ -134,7 +134,7 @@ impl Store {
     /// list of files, then the file chosen to load it (the verdict needs its bytes), and the
     /// thumbnails last, since a row is useful without its picture. At most a few are out at
     /// once; the rest wait for an answer to make room.
-    pub fn next_request(&mut self) -> Option<Fetch> {
+    pub fn next_request(&mut self) -> Option<StoreRequest> {
         if !self.open || self.out.len() >= AT_ONCE {
             return None;
         }
@@ -142,7 +142,7 @@ impl Store {
         self.mark_out(&job);
         self.tickets += 1;
         self.out.insert(self.tickets, job);
-        Some(Fetch {
+        Some(StoreRequest {
             ticket: self.tickets,
             url: request.url,
             body: request.body,
@@ -410,7 +410,7 @@ mod tests {
     }
 
     /// Every request due, in order, without answering any.
-    fn drain(store: &mut Store) -> Vec<Fetch> {
+    fn drain(store: &mut Store) -> Vec<StoreRequest> {
         std::iter::from_fn(|| store.next_request()).collect()
     }
 

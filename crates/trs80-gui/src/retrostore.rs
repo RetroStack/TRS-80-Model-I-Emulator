@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use std::sync::{mpsc, Arc, OnceLock};
 use trs80_host::fetch::{downloader, Downloader, Progress};
 use trs80_host::media::human_size as human;
-use trs80_retrostore::{Action, Fetch, Loading, Status, Store, Switch, Title, Verdict};
+use trs80_retrostore::{Action, Loading, Status, Store, StoreRequest, Switch, Title, Verdict};
 
 /// How a request travels: given one, its bytes, or why there are none.
-pub(crate) type Transport = Arc<dyn Fn(&Fetch) -> Result<Vec<u8>, String> + Send + Sync>;
+pub(crate) type Transport = Arc<dyn Fn(&StoreRequest) -> Result<Vec<u8>, String> + Send + Sync>;
 
 type Answer = (u64, Result<Vec<u8>, String>);
 
@@ -101,7 +101,7 @@ impl StoreTab {
 
 /// The real transport: whichever downloader this machine has, found once. Quietly, which is
 /// given the time a store request asks for (`a_store_request_is_given_the_time_it_asks_for`).
-fn fetch(request: &Fetch) -> Result<Vec<u8>, String> {
+fn fetch(request: &StoreRequest) -> Result<Vec<u8>, String> {
     static TOOL: OnceLock<Option<Downloader>> = OnceLock::new();
     let tool = TOOL
         .get_or_init(downloader)
@@ -467,7 +467,7 @@ mod tests {
     /// A store holding one Model I title: a program, "Game a", or given a disk, "Game d".
     fn store_of(disk: Option<Vec<u8>>) -> Transport {
         let png = trs80_agent::encode::png_rgb(2, 3, &[0x80; 18]).unwrap();
-        Arc::new(move |request: &Fetch| {
+        Arc::new(move |request: &StoreRequest| {
             let (id, kind, name, file) = match &disk {
                 Some(d) => ("d", 1, "disk_0.dsk", d.clone()),
                 None => ("a", 3, "command.CMD", PROGRAM.to_vec()),
@@ -724,7 +724,7 @@ mod tests {
     fn the_tab_offers_to_try_again_when_the_store_cannot_be_reached() {
         let online = Arc::new(AtomicBool::new(false));
         let (works, up) = (store_of(None), online.clone());
-        let transport: Transport = Arc::new(move |request: &Fetch| {
+        let transport: Transport = Arc::new(move |request: &StoreRequest| {
             if up.load(Ordering::SeqCst) {
                 works(request)
             } else {

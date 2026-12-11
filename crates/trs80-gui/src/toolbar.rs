@@ -163,13 +163,12 @@ pub(crate) enum Action {
     Power,
     SaveSlot,
     LoadSlot,
-    Media,
     WriteDisks,
     Screenshot,
     Setup,
-    Debugger,
     Editor,
     Fullscreen,
+    Sidebar,
 }
 
 /// One button on the bar.
@@ -208,6 +207,8 @@ pub(crate) struct Bar {
     pub(crate) debugger_open: bool,
     pub(crate) editor_open: bool,
     pub(crate) media_open: bool,
+    /// Whether the inspector shows beside the screen.
+    pub(crate) sidebar_open: bool,
     /// Changes waiting on a restart, shown as a badge on Setup.
     pub(crate) pending: usize,
     /// Whether the Program tab's slot field holds a name. Without one, F6 and F7 do
@@ -227,8 +228,9 @@ pub(crate) struct Bar {
 ///
 /// It reads left to right as the machine does: **its switches** (Power, Reset, Pause),
 /// **how fast it runs**, **what goes in and comes out**, **how the window is shown**, and
-/// then, held against the right-hand edge, **the three windows you open beside it** — one to
-/// write a program in, one to watch it run, one to build the machine — with Setup last.
+/// then, held against the right-hand edge, **the two windows you open beside it** — one to
+/// write a program in, one to build the machine — and last **the sidebar**, where the media
+/// folder, the storage, the program and the debugger are.
 pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
     let button = |icon, caption, tip, action, state, enabled| {
         Slot::Button(Item {
@@ -288,15 +290,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         Slot::Gap(GROUP_GAP),
         Slot::Speed,
         Slot::Gap(GROUP_GAP),
-        // What goes in and comes out.
-        button(
-            Icon::Media,
-            "Media",
-            "F8 — the media folder, with a filter, and the RetroStore",
-            Action::Media,
-            held(bar.media_open),
-            true,
-        ),
+        // What goes in and comes out. The media folder is the sidebar's Media pane.
         button(
             Icon::StateSave,
             "Save",
@@ -378,14 +372,6 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             true,
         ),
         button(
-            Icon::Chip,
-            "Debug",
-            "F9 — registers, disassembly and memory",
-            Action::Debugger,
-            held(bar.debugger_open),
-            true,
-        ),
-        button(
             Icon::Gear,
             crate::text::SETTINGS,
             "F10 — Settings: the machine itself, its storage, its ROMs and how it is drawn",
@@ -394,6 +380,16 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
                 selected: bar.setup_open,
                 badge: (bar.pending > 0).then_some(bar.pending),
             },
+            true,
+        ),
+        // Last: the inspector beside the screen, where the media folder, the storage, the
+        // program and the debugger are.
+        button(
+            Icon::Sidebar,
+            "Sidebar",
+            "the inspector beside the screen: media, storage, the program and the debugger",
+            Action::Sidebar,
+            held(bar.sidebar_open),
             true,
         ),
     ]
@@ -450,6 +446,7 @@ impl App {
             debugger_open: self.show_debugger,
             editor_open: self.show_editor,
             media_open: self.library_window.show_media,
+            sidebar_open: self.window.sidebar,
             pending: self.model.changes().len(),
             // F6 and F7 do nothing without a name, so the buttons that share their job
             // must not look ready when they are not.
@@ -704,9 +701,9 @@ mod tests {
                 })
                 .unwrap()
         };
-        let media = item(Bar::default(), Action::Media);
-        assert_ne!(media.icon, Icon::Cassette);
-        assert!(media.tip.contains("RetroStore"), "{}", media.tip);
+        let sidebar = item(Bar::default(), Action::Sidebar);
+        assert_eq!(sidebar.icon, Icon::Sidebar);
+        assert!(sidebar.tip.contains("media"), "{}", sidebar.tip);
         let pause = item(Bar::default(), Action::PauseResume);
         let paused = Bar {
             paused: true,
@@ -792,15 +789,15 @@ mod tests {
     fn the_toolbar_is_in_its_documented_order() {
         assert_eq!(
             reading(Bar::default()),
-            "Power Reset Pause | speed | Media Save Load Write Shot | Full >> Code Debug Settings"
+            "Power Reset Pause | speed | Save Load Write Shot | Full >> Code Settings Sidebar"
         );
     }
 
     /// The ends of the bar are where they were asked to be.
     ///
     /// The machine's own switches lead, in hardware order — Power, then RESET, then
-    /// stopping it where it stands — and the two windows are held at the right-hand edge
-    /// with Settings last. Both ends are a deliberate choice rather than a consequence of
+    /// stopping it where it stands — and the two windows are held at the right-hand edge,
+    /// with the sidebar's toggle after them, last. Both ends are a deliberate choice rather than a consequence of
     /// the order things were added, which is the whole reason this file exists.
     ///
     /// Worth knowing when changing it: neither Power nor Reset asks for confirmation, and
@@ -813,13 +810,13 @@ mod tests {
         assert_eq!(&words[..3], &["Power", "Reset", "Pause"], "in {read:?}");
         assert_eq!(
             words.last(),
-            Some(&"Settings"),
-            "Settings goes last in {read:?}"
+            Some(&"Sidebar"),
+            "the sidebar's toggle goes last in {read:?}"
         );
         assert_eq!(
             words[words.len() - 2],
-            "Debug",
-            "Debug sits just before it in {read:?}"
+            "Settings",
+            "Settings sits just before it in {read:?}"
         );
         // And they are pushed there, not merely last in the list.
         assert!(
@@ -958,8 +955,6 @@ mod tests {
         // And the ones that do have a key say so, or the rule above is vacuous.
         for (action, key) in [
             (Action::Reset, "F5"),
-            (Action::Media, "F8"),
-            (Action::Debugger, "F9"),
             (Action::Setup, "F10"),
             (Action::SaveSlot, "F6"),
             (Action::LoadSlot, "F7"),
@@ -994,6 +989,24 @@ mod tests {
             BUDGET <= window - 16.0,
             "the budget is {BUDGET} but the window opens {window} wide"
         );
+    }
+
+    /// With the sidebar shown the bar spans the screen and the sidebar beside it, and it still
+    /// fits on one row in the window the emulator opens, at every scale it opens at.
+    #[test]
+    fn the_toolbar_fits_with_the_sidebar_shown_and_hidden() {
+        let wide = width(&slots(Bar {
+            paused: true,
+            sidebar_open: true,
+            ..Bar::default()
+        }));
+        for beside in [0.0, crate::window_state::SIDEBAR_WIDTH] {
+            let window = crate::window_at(4.0, beside).x;
+            assert!(
+                wide <= window - 16.0,
+                "the toolbar wants {wide} points in a window {window} wide"
+            );
+        }
     }
 
     /// The speed readout never outgrows the space the bar measured for it.
@@ -1111,17 +1124,14 @@ mod tests {
                 "Power",
                 "Reset",
                 "Pause",
-                "Media",
                 "Save",
                 "Load",
                 "Write",
                 "Shot",
                 "Full",
                 "Code",
-                "Debug",
-                // The badge count rides along on the label, so the number of changes
-                // waiting on a restart is readable and testable rather than only painted.
                 "Settings (3 waiting)",
+                "Sidebar",
             ],
             "the buttons should be in the tree, in order, with their captions"
         );

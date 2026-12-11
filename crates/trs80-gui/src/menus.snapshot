@@ -42,6 +42,7 @@
   Compile and Run  [Cmd+R]  (greyed: the assembler is not in front)
   Load  [Cmd+L]  (greyed: the assembler is not in front)
 == View ==
+  Show Sidebar  [Ctrl+Cmd+S]
   Media  [F8]  (not ticked)
   Debugger  [F9]  (not ticked)
   ---
@@ -99,6 +100,7 @@
   Compile and Run  [Ctrl+R]  (greyed: the assembler is not in front)
   Load  [Ctrl+L]  (greyed: the assembler is not in front)
 == View ==
+  Show Sidebar  [Ctrl+Shift+I]
   Media  [F8]  (not ticked)
   Debugger  [F9]  (not ticked)
   ---

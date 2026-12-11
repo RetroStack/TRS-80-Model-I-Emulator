@@ -17,6 +17,7 @@ mod editor;
 mod form;
 mod icons;
 mod input;
+mod inspector;
 mod keymap;
 mod lamps;
 mod last_exit;
@@ -235,6 +236,15 @@ pub(crate) struct App {
     pub(crate) messages: messages::Messages,
     /// Whether the window has been checked against its monitor, which is done once.
     fitted: bool,
+    /// What the window keeps between launches: the sidebar, its pane, its width and its folded
+    /// sections, and where it keeps them, which a test leaves unset.
+    pub(crate) window: window_state::WindowState,
+    pub(crate) window_path: Option<std::path::PathBuf>,
+    /// Whether there was no `window.toml` to read: a first launch, where the sidebar starts
+    /// hidden if the picture would not fit beside it.
+    pub(crate) first_launch: bool,
+    /// How much showing the sidebar widened the window, for hiding it to give back.
+    pub(crate) widened: Option<f32>,
     /// What the debugger window keeps between frames: where its listing and its memory dump are, the
     /// addresses typed for them, the breakpoint being typed, and whether it follows the program counter.
     pub(crate) debugger: debugger::Debugger,
@@ -427,6 +437,10 @@ impl App {
             status: None,
             messages: Default::default(),
             fitted: false,
+            window: window_state::WindowState::default(),
+            window_path: None,
+            first_launch: false,
+            widened: None,
             keep: Keep::default(),
             exit_kept: Default::default(),
             printout: printout::Printout::default(),
@@ -528,8 +542,21 @@ impl App {
             return;
         };
         self.fitted = true;
-        if inner.x + DESKTOP_MARGIN > monitor.x || inner.y + DESKTOP_MARGIN > monitor.y {
+        let width = self.window.width;
+        // A first launch shows the sidebar only where the picture keeps its scale beside it.
+        if self.first_launch && self.window.sidebar && inspector::starts_hidden(monitor, width) {
+            self.window.sidebar = false;
+            self.widened = None;
             let size = window_at(first_scale(monitor, 0.0), 0.0);
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(inspector::min_window(
+                false,
+            )));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            return;
+        }
+        let extra = if self.window.sidebar { width } else { 0.0 };
+        if inner.x + DESKTOP_MARGIN > monitor.x || inner.y + DESKTOP_MARGIN > monitor.y {
+            let size = window_at(first_scale(monitor, extra), extra);
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
     }
@@ -633,6 +660,11 @@ impl eframe::App for App {
                 }
                 Ok(_) => {}
                 Err(e) => wrong.push(format!("could not write disks back: {e}")),
+            }
+        }
+        if let Some(path) = &self.window_path {
+            if let Err(e) = self.window.save(path) {
+                wrong.push(format!("could not save {}: {e}", path.display()));
             }
         }
         // Read *after* the write-back, so a disk that was just saved does not warn about
@@ -744,6 +776,8 @@ impl eframe::App for App {
             self.status_row(ctx, ui, &view);
         });
 
+        // Beside the screen, between the toolbar and the status bar.
+        self.inspector(ctx, &view);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::SURROUND))
             .show(ctx, |ui| self.screen_panel(ui, &view));
@@ -798,6 +832,15 @@ pub fn run(
     let kept = std::rc::Rc::new(std::cell::Cell::new(Kept::default()));
     let kept_report = std::rc::Rc::clone(&kept);
     let source = keep.source.clone();
+    // What the window kept last time, read before it opens so it opens the right width.
+    let window_path = window_state::WindowState::path();
+    let saved = window_path
+        .as_deref()
+        .and_then(window_state::WindowState::load);
+    let first_launch = saved.is_none();
+    let window = saved.unwrap_or_default();
+    let beside = if window.sidebar { window.width } else { 0.0 };
+    let min_window = inspector::min_window(window.sidebar);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
@@ -809,9 +852,11 @@ pub fn run(
             // when "Crisp scaling" is on — so a toolbar taking 56 points out of a window
             // sized for exactly 4x drops the picture to 3x, a quarter smaller, from a
             // change nobody would connect to it.
-            .with_inner_size(window_at(4.0, 0.0))
+            //
+            // The sidebar, where it shows, is beside the screen and adds its width.
+            .with_inner_size(window_at(4.0, beside))
             // Small enough for a small screen; the toolbar wraps rather than clipping.
-            .with_min_inner_size(MIN_WINDOW)
+            .with_min_inner_size(min_window)
             .with_title(MAIN_TITLE)
             // The windows the app opens later take this one's icon.
             .with_icon(app_icon()),
@@ -832,6 +877,10 @@ pub fn run(
                 app.menubar = menubar::MenuBar::install(&cc.egui_ctx, version);
             }
             app.not_saving = not_saving;
+            app.widened = window.sidebar.then_some(window.width);
+            app.window = window;
+            app.window_path = window_path;
+            app.first_launch = first_launch;
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
             // After the recovered buffer, which is unsaved work and wins: `editor_preload` leaves
@@ -1802,6 +1851,7 @@ mod tests {
         own!("editor/tests.rs"),
         own!("form.rs"),
         own!("icons.rs"),
+        own!("inspector.rs"),
         own!("input.rs"),
         own!("keymap.rs"),
         // `lamps.rs` was once missing from this list, so the six lamp glyphs it draws

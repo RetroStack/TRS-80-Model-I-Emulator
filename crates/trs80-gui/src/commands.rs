@@ -57,6 +57,7 @@ pub(crate) enum Command {
     MediaLibrary,
     Debugger,
     FullScreen,
+    ToggleSidebar,
     Assembler,
     AssemblerChat,
     Undo,
@@ -154,7 +155,7 @@ impl Command {
     /// whether or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first, and
     /// F12 would take Shift+F12. The ones with Cmd or Ctrl come first, in the order the Input
     /// tab lists them.
-    pub(crate) const ALL: [Command; 39] = [
+    pub(crate) const ALL: [Command; 40] = [
         Command::PauseResume,
         Command::StepOver,
         Command::Step,
@@ -168,6 +169,7 @@ impl Command {
         Command::CompileAndRun,
         Command::CloseWindow,
         Command::FullScreen,
+        Command::ToggleSidebar,
         Command::WriteDisksBack,
         Command::Settings,
         Command::Undo,
@@ -520,6 +522,16 @@ impl Command {
                 keys(CTRL_SHIFT, Key::F),
                 "enter or leave full screen",
             ),
+            // ⌃⌘S as the system's own Show Sidebar; Ctrl+Shift+I elsewhere, which is free.
+            ToggleSidebar => spec(
+                "Show Sidebar",
+                Menu::View,
+                0,
+                Scope::Main,
+                keys(CTRL_CMD, Key::S),
+                keys(CTRL_SHIFT, Key::I),
+                "show or hide the inspector beside the screen",
+            ),
             Assembler => same(
                 "Assembler",
                 Menu::Window,
@@ -619,6 +631,7 @@ impl Command {
             Command::PauseResume if facts.bar.paused => "Resume",
             Command::FullScreen if facts.bar.fullscreen => "Exit Full Screen",
             Command::Copy if !facts.typing => "Copy Screen Text",
+            Command::ToggleSidebar if facts.bar.sidebar_open => "Hide Sidebar",
             other => other.spec().title,
         }
     }
@@ -743,13 +756,12 @@ impl From<Action> for Command {
             Action::Power => Command::PowerCycle,
             Action::SaveSlot => Command::SaveState,
             Action::LoadSlot => Command::LoadState,
-            Action::Media => Command::MediaLibrary,
             Action::WriteDisks => Command::WriteDisksBack,
             Action::Screenshot => Command::SaveScreenshot,
             Action::Setup => Command::Settings,
-            Action::Debugger => Command::Debugger,
             Action::Editor => Command::Assembler,
             Action::Fullscreen => Command::FullScreen,
+            Action::Sidebar => Command::ToggleSidebar,
         }
     }
 }
@@ -873,6 +885,7 @@ impl App {
             | Command::Copy
             | Command::Paste
             | Command::SelectAll => self.edit(command, ctx),
+            Command::ToggleSidebar => self.set_sidebar(ctx, !self.window.sidebar),
             Command::About => self.show_about = true,
             Command::KeyboardReference => {
                 self.tab = crate::settings::setup::Tab::Input;
@@ -933,13 +946,12 @@ mod tests {
             Action::Power,
             Action::SaveSlot,
             Action::LoadSlot,
-            Action::Media,
             Action::WriteDisks,
             Action::Screenshot,
             Action::Setup,
-            Action::Debugger,
             Action::Editor,
             Action::Fullscreen,
+            Action::Sidebar,
         ]
         .into_iter()
         .map(Command::from)
@@ -1160,6 +1172,9 @@ mod tests {
         facts.speed = Speed::Unthrottled;
         assert_eq!(Command::PauseResume.title(&facts), "Resume");
         assert_eq!(Command::FullScreen.title(&facts), "Exit Full Screen");
+        assert_eq!(Command::ToggleSidebar.title(&facts), "Show Sidebar");
+        facts.bar.sidebar_open = true;
+        assert_eq!(Command::ToggleSidebar.title(&facts), "Hide Sidebar");
         assert_eq!(Command::Unthrottled.checked(&facts), Some(true));
         assert_eq!(Command::AuthenticSpeed.checked(&facts), Some(false));
         assert_eq!(Command::Debugger.checked(&facts), Some(true));

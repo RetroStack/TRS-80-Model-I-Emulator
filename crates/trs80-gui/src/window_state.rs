@@ -9,12 +9,14 @@
 //! A key it does not know is passed over, so a later build's file still reads here. A file it
 //! cannot read at all is said once on stderr and the window starts as it would with none.
 
-// Nothing reads or writes the file until the inspector exists, in the step after this one.
-// `expect` rather than `allow`, so the build fails once it has a caller and this line is due to
-// go.
+// The folded sections are kept from the step where the panes' sections fold. `expect` rather
+// than `allow`, so the build fails once they are used and this line is due to go.
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "the inspector reads and writes this file")
+    expect(
+        dead_code,
+        reason = "the panes' foldable sections read and write the folded list"
+    )
 )]
 
 use serde::{Deserialize, Serialize};

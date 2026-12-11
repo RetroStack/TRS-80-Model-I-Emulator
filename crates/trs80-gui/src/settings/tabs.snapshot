@@ -103,6 +103,8 @@
   Label close the assembler or Settings, whichever is in front
   Label Ctrl+Cmd+F (macOS) / Ctrl+Shift+F
   Label enter or leave full screen
+  Label Ctrl+Cmd+S (macOS) / Ctrl+Shift+I
+  Label show or hide the inspector beside the screen
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D
   Label write disks with unsaved changes back to their files
   Label Cmd+, / Ctrl+,

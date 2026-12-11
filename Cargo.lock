@@ -3364,6 +3364,8 @@ dependencies = [
  "egui_kittest",
  "image",
  "rfd",
+ "serde",
+ "toml",
  "trs80-agent",
  "trs80-asm",
  "trs80-audio",

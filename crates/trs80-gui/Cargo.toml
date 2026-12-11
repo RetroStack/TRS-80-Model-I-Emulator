@@ -22,6 +22,10 @@ trs80-retrostore = { workspace = true }
 # The editor's Chat tab: the conversation, its providers and its tools are decided there, and
 # only drawn and carried here.
 trs80-chat = { workspace = true }
+# `window.toml`, what the window remembers about itself: the sidebar, its pane, its width and its
+# folded sections. The same TOML and serde the settings file is written with.
+serde = { workspace = true }
+toml = { workspace = true }
 # Decoding the store's thumbnails, which it is asked for as PNGs. `image` reads them with the
 # same `png` crate the agent writes screenshots with (the workspace's `png`, which must stay on
 # the version `image` uses), so this adds a decoder and not a second copy of the codec.

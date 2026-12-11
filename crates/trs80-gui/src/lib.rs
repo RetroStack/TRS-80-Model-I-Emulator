@@ -38,6 +38,7 @@ mod text;
 mod theme;
 mod toolbar;
 mod widgets;
+mod window_state;
 
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use icons::app_icon;
@@ -1803,6 +1804,7 @@ mod tests {
         own!("settings/setup/video.rs"),
         own!("shortcuts.rs"),
         own!("widgets.rs"),
+        own!("window_state.rs"),
         // The Machine tab's change list and coercion notes are the setup model's words, which
         // live in the host so a phone can use them too.
         theirs!("trs80-host", "setup.rs"),

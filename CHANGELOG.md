@@ -41,6 +41,10 @@ This entry grows as each phase lands.
 - **Eleven new drawn icons,** for what comes next: the sidebar switch, the "i", the Settings
   tabs (sliders, the computer, a character glyph, a monitor, a keyboard, a speech bubble, a
   magnifier) and the Storage and Program panes.
+- **`window.toml`, the window's own memory,** kept in your own folder rather than beside
+  `trs80.toml`: whether the sidebar shows, its pane, its width and its folded sections. A key
+  it does not know is passed over, a broken file is said once and read as the defaults, and it
+  is written whole or not at all. `trs80.toml` is not touched.
 
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 

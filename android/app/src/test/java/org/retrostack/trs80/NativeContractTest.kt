@@ -277,7 +277,7 @@ class NativeContractTest {
      */
     @Test
     fun `the chat tab's rows and states are ones Rust reports`() {
-        val tab = app("ui/ChatTab.kt")
+        val tab = app("ui/ChatTab.kt") + app("ui/ChatModel.kt")
         val drawn = Regex("""(?:"(\w+)" ->|== "(\w+)")""")
             .findAll(tab)
             .map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }
@@ -458,7 +458,7 @@ class NativeContractTest {
     /** Ollama's address on this machine is the chat crate's, sent with the providers. */
     @Test
     fun `ollama's default address comes from the bridge`() {
-        val tab = app("ui/ChatTab.kt")
+        val tab = app("ui/ChatTab.kt") + app("ui/ChatModel.kt")
         assertTrue("the app keeps its own copy", !tab.contains("localhost:11434"))
         assertTrue("the providers do not carry it", chat.contains(""""address":"""))
     }

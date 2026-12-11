@@ -807,10 +807,9 @@ impl MachineArgs {
 }
 
 impl MachineArgs {
-    /// The JP4/JP5 position. A second generator with nothing said about the jumper is
-    /// taken to mean the CPU should be able to reach it, which is the only setting that
-    /// makes fitting one interesting.
-    /// The jumper position a flag asked for, or `None` if none did.
+    /// The JP4/JP5 position a flag asked for, or `None` if none did. A second generator with
+    /// nothing said about the jumper is taken to mean the CPU should be able to reach it,
+    /// which is the only setting that makes fitting one interesting.
     pub(crate) fn chargen_override(&self) -> Result<Option<CharGenJumper>> {
         match self.chargen.as_deref() {
             Some(s) => pick(

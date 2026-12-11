@@ -19,7 +19,7 @@ use trs80_host::AudioSink;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-/// Ring capacity in frames — about 200 ms at 44.1 kHz. Long enough to ride out a
+/// Ring capacity in milliseconds: 200, which the stream's rate turns into frames. Long enough to ride out a
 /// scheduling hiccup, short enough that keystrokes do not feel delayed.
 const CAPACITY_MS: usize = 200;
 

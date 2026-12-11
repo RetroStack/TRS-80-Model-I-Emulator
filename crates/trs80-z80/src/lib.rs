@@ -178,7 +178,9 @@ impl Cpu {
     }
 
     /// Assert `RESET`. Clears `PC`, `I`, `R`, both interrupt flip-flops and the
-    /// interrupt mode; leaves every other register alone, as the real chip does.
+    /// interrupt mode, as the real chip does, and leaves every other register alone. It also
+    /// brings the chip out of `HALT`, drops an `EI` still waiting to take effect, and clears the hidden
+    /// `WZ` and `Q`, which a reset starts the chip without.
     pub fn reset(&mut self) {
         self.pc = 0;
         self.i = 0;

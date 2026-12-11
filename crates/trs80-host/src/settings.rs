@@ -15,13 +15,15 @@
 //!
 //! # Why the machine is stored whole
 //!
-//! [`Settings::machine`] is `trs80-core`'s own [`MachineConfig`], not a mirror of
-//! `--preset` and `--ram`. The setup window can build machines no flag combination
+//! [`Settings::machine`] holds every field of `trs80-core`'s [`MachineConfig`], not a
+//! summary of `--preset` and `--ram`. It is a [`Machine`], a mirror field for field, only
+//! because TOML cannot hold that type's `Option`. The setup window can build machines no flag combination
 //! expresses — a drive with 77 tracks, `RamFill::Pattern`, a printer card fitted but not
 //! capturing — and handing back a *different* machine from the one that was saved is the
 //! worst thing a "remember my setup" feature can do. The price is Rust's variant spellings
 //! in the file (`ram = "K48"`); renaming them would disturb the agent's JSON surface,
-//! which serialises these same types.
+//! which serialises these same types. A hand-edited file may use the flags' spellings
+//! (`ram = "48K"`) as well.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -37,8 +39,9 @@ pub const SETTINGS_VERSION: u32 = 1;
 
 /// The banner written above every saved file.
 const BANNER: &str = "\
-# Written by the TRS-80 emulator when \"Save these settings when the window closes\" is
-# ticked on the setup window's General tab.
+# Written by the TRS-80 emulator when \"Save settings now\" is pressed on the Settings
+# window's General tab, or when the window closes with \"Save these settings\" ticked under
+# \"When the window closes\".
 #
 # A command-line flag always beats anything in here. Delete this file to go back to the
 # defaults, or start with --no-config to ignore it once.

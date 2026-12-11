@@ -18,8 +18,9 @@ pub struct Insn {
     pub text: String,
     /// Absolute target of a jump, branch, call or `RST`, when it is statically known.
     pub target: Option<u16>,
-    /// True for `RET`, `JP nn`, `JR e` and `HALT` — the points where straight-line
-    /// disassembly should stop rather than run into data.
+    /// True for `RET`, `RETI`, `RETN`, `JP nn`, `JP (HL)` (and `(IX)`, `(IY)`), `JR e` and
+    /// `HALT` — the points where straight-line disassembly should stop rather than run into
+    /// data.
     pub ends_block: bool,
 }
 
@@ -500,5 +501,9 @@ mod tests {
         assert_eq!(dis(&[0x10, 0xF9]).text, "DJNZ 0FFBh");
         assert!(dis(&[0xC9]).ends_block);
         assert!(!dis(&[0xC0]).ends_block); // RET NZ falls through
+        assert!(dis(&[0xED, 0x4D]).ends_block); // RETI
+        assert!(dis(&[0xED, 0x45]).ends_block); // RETN
+        assert!(dis(&[0xE9]).ends_block); // JP (HL)
+        assert!(dis(&[0xDD, 0xE9]).ends_block); // JP (IX)
     }
 }

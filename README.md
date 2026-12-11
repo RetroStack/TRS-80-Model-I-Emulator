@@ -129,8 +129,8 @@ that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this 
 Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos
 where` prints that path and what it found in each.
 
-**Settings that stick.** Tick "Save these settings when the window closes" on the Settings
-window's General tab, or press "Save settings now" beside it, and the emulator writes
+**Settings that stick.** Tick "Save these settings" under "When the window closes" on the
+Settings window's General tab, or press "Save settings now" further down, and the emulator writes
 `trs80.toml` in the directory it was started from — the machine, the folders below, the
 picture, the sound, what was loaded and what the RS-232 card was plugged into. A bare
 `trs80` there then comes up the way you left it. A `tcp:` endpoint on another computer is
@@ -349,8 +349,8 @@ built from this repository: see [android/README.md](android/README.md) and
 [ios/README.md](ios/README.md) for what each does, how to build it and how it is tested.
 
 **What each one remembers.** The desktop window writes its choices into `trs80.toml` when the
-window closes, if General's "Save these settings when the window closes" is ticked, or when
-"Save settings now" is pressed. The phones keep theirs in the app's own preferences the moment
+window closes, if "Save these settings" is ticked under General's "When the window closes", or
+when "Save settings now" is pressed. The phones keep theirs in the app's own preferences the moment
 they change.
 
 | | Desktop window | Android and iOS |

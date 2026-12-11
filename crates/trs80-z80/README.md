@@ -47,7 +47,7 @@ breakpoints or mark video memory dirty on the way past.
 | `Cpu` | every register public, including the shadow set, `WZ`/MEMPTR, `Q` and a free-running `cycles` counter |
 | `Cpu::step` | one instruction; returns its T-states |
 | `Cpu::irq` / `Cpu::nmi` | offer an interrupt; `irq` returns 0 if it was refused. On this machine the NMI is the RESET button |
-| `Cpu::new` / `Cpu::reset` | power-on state, and the reset that clears only `PC`, `I`, `R`, `IFF1/2` and `IM` — as the real chip does |
+| `Cpu::new` / `Cpu::reset` | power-on state, and the reset that clears only `PC`, `I`, `R`, `IFF1/2` and `IM` of the visible registers — as the real chip does — and brings it out of `HALT` |
 | `Bus` | `read`, `write`, `io_read`, `io_write`, and `irq_vector`, which defaults to `FF` because nothing drives the Model I's bus during an acknowledge |
 | `Index` | which 16-bit register the instruction being decoded means by "HL" — `Hl`, `Ix` or `Iy` |
 | `CF NF PF XF HF YF ZF SF` | flag bits, undocumented `X` and `Y` included |

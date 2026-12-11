@@ -118,7 +118,7 @@ mod tests {
 
     /// Three places in this workspace map a file extension onto a format, and they
     /// answer three different questions: which agent `kind` loads a file
-    /// (`main.rs::load_file`), which container is written out (here), and which tape
+    /// (`session.rs::load_file`), which container is written out (here), and which tape
     /// codec the deck uses (`trs80_host::TapeFormat`). They are not redundant — the
     /// CLI deliberately refuses to *load* a `.bin` that it will happily *write*,
     /// because a raw image carries no address to load it at — but where they overlap

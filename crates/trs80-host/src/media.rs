@@ -7,9 +7,10 @@
 //! # Why this is in `trs80-host`
 //!
 //! [`Media`] used to be `Dropped` in `trs80-gui`, where only the window could see it.
-//! The command line has its own copy of the same table in `load_file`, and the browser
-//! view needs a third — at which point one table in the lowest crate that all of them
-//! already depend on is the only arrangement that cannot drift. `dos.rs` is the
+//! The command line had its own copy of the same table in `load_file`, and the browser
+//! view needed a third — at which point one table in the lowest crate that all of them
+//! already depend on is the only arrangement that cannot drift. `load_file` now asks
+//! [`Media::of_path`]. `dos.rs` is the
 //! precedent: `trs80-core` is `no_std` and holds no file access, so anything that
 //! resolves a path lives on this side.
 //!

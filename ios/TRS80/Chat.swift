@@ -123,7 +123,7 @@ struct ChatFetch {
 
 /// What the Chat tab and its settings show, decoded from `Native.Text.chat`.
 ///
-/// Decided in Rust (see `emu.rs`) and only drawn here, so the chat on an iPhone or an iPad says
+/// Decided in Rust (see `emu/chat.rs`) and only drawn here, so the chat on an iPhone or an iPad says
 /// what the desktop's does.
 struct ChatState: Equatable {
     var version: UInt64 = 0

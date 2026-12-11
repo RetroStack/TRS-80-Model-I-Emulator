@@ -3,7 +3,7 @@ import UIKit
 
 /// The RetroStore tab, decoded from `trs80_store_rows`.
 ///
-/// Decided in Rust (see `emu.rs`) and only drawn here: what has come, what each title needs
+/// Decided in Rust (see `emu/store.rs`) and only drawn here: what has come, what each title needs
 /// from this machine, and the words for its button, its reason and its switch. Those words are
 /// the store crate's, so this tab says what the desktop's does.
 struct StoreRows: Equatable {
@@ -82,7 +82,7 @@ struct StoreRows: Equatable {
 /// Held by `ContentView`, as the editor's model is. The sheet is built afresh each time it
 /// opens, and a request cut off when it closed would never be answered, so the store would
 /// wait on it for ever: each request runs in a task of its own rather than the sheet's. What
-/// to fetch next and what has come are Rust's (see `emu.rs`). This carries each request over
+/// to fetch next and what has come are Rust's (see `emu/store.rs`). This carries each request over
 /// the chat's carrier and hands the answer back on the main actor, where every call into the
 /// machine is made.
 @MainActor

@@ -141,7 +141,7 @@ class UnreadableJob(ticket: Long) : Exception("the app could not read request $t
 /**
  * What the Chat tab and its settings show, from [Native.Text.CHAT].
  *
- * Decided in Rust (see `emu.rs`) and only drawn here, so the phone's chat says what the
+ * Decided in Rust (see `emu/chat.rs`) and only drawn here, so the phone's chat says what the
  * desktop's does.
  */
 @Immutable

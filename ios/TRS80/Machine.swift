@@ -93,7 +93,7 @@ struct MediaKind: Equatable {
 
 /// What the editor draws while debugging, decoded from `Native.Text.debug`.
 ///
-/// Decided in Rust — see `emu.rs` — and only drawn here: which lines hold breakpoints, which line
+/// Decided in Rust — see `emu/debug.rs` — and only drawn here: which lines hold breakpoints, which line
 /// the processor is on, and why it stopped are all answers that side gives.
 struct Debug: Equatable {
     var paused = false

@@ -42,7 +42,7 @@ pub fn take() -> Option<String> {
     DETAIL.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-/// `panic on thread machine at src/emu.rs:120: the message`.
+/// `panic on thread machine at src/emu/mod.rs:120: the message`.
 fn describe(info: &PanicHookInfo) -> String {
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("unnamed");

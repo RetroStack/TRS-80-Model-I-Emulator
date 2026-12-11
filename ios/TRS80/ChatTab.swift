@@ -26,7 +26,7 @@ final class ChatForm {
 ///
 /// Held by `ContentView`, as the store's model is: an answer still coming when the editor closes
 /// must still be carried, or the conversation would wait on it for ever. What to send, what came
-/// back and what happens next are Rust's (see `emu.rs`). This carries each request over
+/// back and what happens next are Rust's (see `emu/chat.rs`). This carries each request over
 /// `ChatCarrier`, adding the key the request names, answers the model's calls on the source, and
 /// keeps the settings: the provider, model and Ollama's address in the app's defaults, the key in
 /// `ChatKeys`.

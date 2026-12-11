@@ -158,7 +158,7 @@ ios/
   TRS80/         The SwiftUI app
   TRS80Tests/    The contract tests
 crates/trs80-mobile/   The portable half, shared with the Android app
-    src/emu.rs       every decision about what a control means
+    src/emu/         every decision about what a control means, by subject
     src/frame.rs     video RAM to RGBA: phosphor, scanlines
     src/lamps.rs     the seven status lamps: presence, and activity
     src/keys.rs      the Model I keyboard, as data
@@ -169,8 +169,8 @@ crates/trs80-mobile/   The portable half, shared with the Android app
 
 ### The split, and why it is where it is
 
-Everything that decides behaviour is in Rust, in `crates/trs80-mobile`'s `emu.rs`, the same
-file the Android app uses; everything in `ffi.rs` is type conversion. A change to the shared
+Everything that decides behaviour is in Rust, in `crates/trs80-mobile`'s `emu/`, the same
+files the Android app uses; everything in `ffi.rs` is type conversion. A change to the shared
 crate is a change to both apps: run both `ios/test.sh` and `android/test.sh`. That is not tidiness, it is what makes the port testable. `cargo test` runs on
 a development machine with no simulator; what is left to go wrong is the conversion, which
 a compiler checks.
@@ -186,7 +186,7 @@ error anywhere.
 `NativeContractTests` reads `ffi.rs` and `trs80.h` and compares them: every exported
 function is declared, every declared function exists, the operation and readout numbers
 match, the lamps are in the same order as in `lamps.rs`, and the RetroStore and Chat tabs read
-only keys and states that `emu.rs` writes. `LibraryTests` then asks the
+only keys and states that `emu/` writes. `LibraryTests` then asks the
 real library about itself — the frame size, the lamp count, the keyboard, the chat's
 providers — so the ABI is exercised rather than described.
 

@@ -6,7 +6,7 @@ import org.json.JSONArray
 /**
  * The RetroStore tab, decoded from [Native.nativeStoreRows].
  *
- * Decided in Rust (see `emu.rs`) and only drawn here: what has come, what each title needs
+ * Decided in Rust (see `emu/store.rs`) and only drawn here: what has come, what each title needs
  * from this machine, and the words for its button, its reason and its switch. Those words are
  * the store crate's, so this tab says what the desktop's does.
  */

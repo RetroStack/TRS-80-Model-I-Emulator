@@ -59,7 +59,7 @@ import org.retrostack.trs80.R
  * Held by the activity, as the editor's state is, and given the activity's own scope: the
  * sheet is composed from nothing each time it opens, and a request cut off when it closed
  * would never be answered, so the store would wait on it for ever. What to fetch next and
- * what has come are Rust's (see `emu.rs`). This carries each request over [fetch] and hands
+ * what has come are Rust's (see `emu/store.rs`). This carries each request over [fetch] and hands
  * the answer back on the main thread, where every call into the machine is made.
  */
 @Stable

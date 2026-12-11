@@ -134,7 +134,7 @@ struct NativeContractTests {
     @Test("The keyboard's colours are read by the names the library writes")
     func keyboardColours() throws {
         let emu = try Self.emu()
-        let palette = try #require(emu.range(of: "\"palette\": {"), "the palette has moved in emu.rs")
+        let palette = try #require(emu.range(of: "\"palette\": {"), "the palette has moved in emu/")
         let written = Set(
             try Regex(#""(\w+)": PALETTE\."#).matchesAsStrings(in: String(emu[palette.lowerBound...]), group: 1)
         )
@@ -304,7 +304,7 @@ struct NativeContractTests {
     func debugReadout() throws {
         let emu = try Self.emu()
         for key in ["paused", "line", "place", "rest"] {
-            #expect(emu.contains("\"\(key)\":"), "emu.rs no longer writes \(key)")
+            #expect(emu.contains("\"\(key)\":"), "emu/ no longer writes \(key)")
         }
         let read = Debug.of(
             #"{"paused":true,"line":2,"place":"paused at 7D00 (line 2)","rest":"1:7D00:5"}"#
@@ -315,7 +315,7 @@ struct NativeContractTests {
     }
 
     /// Every key the register pills and a tap's tip are read by is one Rust writes: by hand in
-    /// `emu.rs`, or as a field of the core's `Cell` and `Group`, which serde names after them.
+    /// `emu/`, or as a field of the core's `Cell` and `Group`, which serde names after them.
     ///
     /// Read with optional casts, so a key renamed on one side only would show every pill empty, or
     /// no tip, rather than fail.

@@ -50,7 +50,7 @@ class NativeContractTest {
     fun `the quick slot is the one the library names`() {
         val emu = emu()
         val m = Regex("""pub const QUICK_SLOT: &str = "([^"]+)";""").find(emu)
-        assertTrue("QUICK_SLOT is not declared in emu.rs", m != null)
+        assertTrue("QUICK_SLOT is not declared in emu/", m != null)
         assertEquals(m!!.groupValues[1], QUICK_SLOT)
     }
 
@@ -177,7 +177,7 @@ class NativeContractTest {
     fun `the keyboard's colours are read by the names Rust writes`() {
         val emu = emu()
         val from = emu.indexOf("\"palette\": {")
-        assertTrue("the keyboard's palette has moved in emu.rs", from >= 0)
+        assertTrue("the keyboard's palette has moved in emu/", from >= 0)
         val written = Regex(""""(\w+)": PALETTE\.""")
             .findAll(emu.substring(from))
             .map { it.groupValues[1] }
@@ -304,7 +304,7 @@ class NativeContractTest {
 
     /**
      * Every key the register pills and a tap's tip are read by is one Rust writes: by hand in
-     * `emu.rs`, or as a field of the core's `Cell` and `Group`, which serde names after them.
+     * `emu/`, or as a field of the core's `Cell` and `Group`, which serde names after them.
      *
      * Read with `opt` like the store's, so a key renamed on one side only would show every pill
      * empty, or no tip, rather than fail.

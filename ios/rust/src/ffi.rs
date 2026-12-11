@@ -1677,7 +1677,7 @@ mod tests {
 
     /// The debugger's calls work through the ABI: a mark, a load, the readout, and a search.
     ///
-    /// The behaviour is `emu.rs`'s and tested there; this checks the crossing — that each call
+    /// The behaviour is `emu/`'s and tested there; this checks the crossing — that each call
     /// reaches it, and that an unreadable search is a -2 with a sentence rather than a -1 that
     /// would read as "not found".
     #[test]

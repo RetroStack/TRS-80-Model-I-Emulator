@@ -298,21 +298,4 @@ impl Emu {
     pub fn chat_skills_download(&mut self) {
         self.with_chat(|chat| chat.skills_download());
     }
-
-    /// Check the key just typed for `provider`, before it is kept; for Ollama, that it answers at
-    /// `address`.
-    pub fn chat_check(&mut self, provider: &str, address: &str) -> Result<(), String> {
-        let p = provider_of(provider)?;
-        let chat = self.chat_mut()?;
-        chat.check(p, address.trim());
-        Ok(())
-    }
-
-    /// List the models `provider` offers that can call tools.
-    pub fn chat_list(&mut self, provider: &str, address: &str) -> Result<(), String> {
-        let p = provider_of(provider)?;
-        let chat = self.chat_mut()?;
-        chat.list(p, address.trim());
-        Ok(())
-    }
 }

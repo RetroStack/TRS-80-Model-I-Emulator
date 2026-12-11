@@ -2239,35 +2239,25 @@ fn freeing_the_machine_mid_call_stops_it_after_the_call() {
     assert!(started.elapsed() >= Duration::from_millis(800));
 }
 
-/// The settings' key check and list of models, as the app reads them.
+/// The settings' key check and list of models, as the app reads them: a key typed is checked
+/// carrying that key, a refusal is said in the form in the provider's words, and a list leaves
+/// out the models that cannot call tools, or says why it could not be had.
 #[test]
 fn the_settings_check_a_key_and_list_the_models() {
     let mut e = emu("chat-settings");
     assert_eq!(e.chat_version(), 0);
     assert!(
-        e.chat_check("openai", "").is_err(),
+        e.chat_settings_do("list_again", "").is_err(),
         "not before the chat has begun"
     );
-    e.chat_setup("openai", "", "").unwrap();
-    assert!(e.chat_setup("nobody", "", "").is_err());
-    e.chat_check("openai", "").unwrap();
-    let job = next_job(&mut e);
-    assert_eq!(
-        (&job["key"], &job["provider"]),
-        (&"typed".into(), &"openai".into())
-    );
-    assert_eq!(job["auth"]["header"], "authorization");
-    assert_eq!(job["auth"]["prefix"], "Bearer ");
-    let refused = br#"{"error":{"message":"Incorrect API key provided."}}"#;
-    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((401, refused.to_vec())));
-    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
-    assert_eq!(state["check"]["state"], "failed");
-    assert_eq!(
-        state["check"]["why"],
-        "The key was refused: Incorrect API key provided. (HTTP 401)"
-    );
+    assert!(e.chat_begin("nobody", "", "", "[]").is_err());
+    e.chat_begin("openai", "", "", "[]").unwrap();
+    assert_eq!(chat_want(&mut e).unwrap()["want"], "look_up");
+    e.chat_settings_answer("look_up", "openai", "kept", "")
+        .unwrap();
 
-    e.chat_list("openai", "").unwrap();
+    // With a key kept and no model, the models are listed with the kept key, and those that
+    // cannot call tools are left out.
     let job = next_job(&mut e);
     assert_eq!(job["key"], "kept");
     let list = br#"{"data":[{"id":"gpt-5","created":2},{"id":"whisper-1","created":3}]}"#;
@@ -2280,8 +2270,34 @@ fn the_settings_check_a_key_and_list_the_models() {
     );
     assert_eq!(state["models"]["best"], "gpt-5");
 
+    // The form, opened, lists them again.
+    e.chat_settings_do("open", "").unwrap();
+    let job = next_job(&mut e);
+    assert_eq!(job["key"], "kept");
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, list.to_vec())));
+
+    // A key typed is checked carrying that key; a refusal is said in the provider's words.
+    e.chat_settings_do("key", "sk-bad").unwrap();
+    e.chat_settings_do("save", "").unwrap();
+    let job = next_job(&mut e);
+    assert_eq!(
+        (&job["key"], &job["provider"]),
+        (&"typed".into(), &"openai".into())
+    );
+    assert_eq!(job["auth"]["header"], "authorization");
+    assert_eq!(job["auth"]["prefix"], "Bearer ");
+    let refused = br#"{"error":{"message":"Incorrect API key provided."}}"#;
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((401, refused.to_vec())));
+    let form = &chat_settings(&e)["form"];
+    assert_eq!(
+        form["said"]["text"],
+        "The key was refused: Incorrect API key provided. (HTTP 401)"
+    );
+    assert_eq!(form["said"]["failed"], true);
+    assert_eq!(form["saving"], "idle");
+
     // A list whose key could not be had says so, not that no answer came.
-    e.chat_list("openai", "").unwrap();
+    e.chat_settings_do("list_again", "").unwrap();
     let job = next_job(&mut e);
     e.chat_unsent(job["ticket"].as_u64().unwrap(), KeyTrouble::NotKept);
     let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();

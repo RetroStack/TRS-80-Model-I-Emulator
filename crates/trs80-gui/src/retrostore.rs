@@ -99,7 +99,8 @@ impl StoreTab {
     }
 }
 
-/// The real transport: whichever downloader this machine has, found once.
+/// The real transport: whichever downloader this machine has, found once. Quietly, which is
+/// given the time a store request asks for (`a_store_request_is_given_the_time_it_asks_for`).
 fn fetch(request: &Fetch) -> Result<Vec<u8>, String> {
     static TOOL: OnceLock<Option<Downloader>> = OnceLock::new();
     let tool = TOOL
@@ -417,6 +418,13 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
 mod tests {
     use super::*;
     use crate::testkit::{self, said, Scratch};
+
+    /// The window carries a store request as a quiet transfer, which is given the time the store
+    /// asks for.
+    #[test]
+    fn a_store_request_is_given_the_time_it_asks_for() {
+        assert_eq!(Progress::Quiet.seconds(), trs80_retrostore::TIMEOUT);
+    }
     use egui_kittest::kittest::{NodeT, Queryable};
     use std::sync::atomic::{AtomicBool, Ordering};
     use trs80_core::MachineConfig;

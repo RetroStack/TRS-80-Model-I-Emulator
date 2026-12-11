@@ -16,6 +16,9 @@ use trs80_core::MachineConfig;
 /// of a handful of titles filling in without queueing it behind itself.
 const AT_ONCE: usize = 4;
 
+/// How long a request may take, in seconds: the thirty a background transfer is given.
+pub const TIMEOUT: u32 = 30;
+
 /// A request for a front end to make, and the ticket to hand its answer back with.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Fetch {
@@ -23,6 +26,8 @@ pub struct Fetch {
     pub url: String,
     /// What to POST, or `None` for a GET.
     pub body: Option<Vec<u8>>,
+    /// Seconds the whole exchange may take, as a chat request carries its own.
+    pub timeout: u32,
 }
 
 /// How far the catalogue has got.
@@ -141,6 +146,7 @@ impl Store {
             ticket: self.tickets,
             url: request.url,
             body: request.body,
+            timeout: TIMEOUT,
         })
     }
 
@@ -453,6 +459,17 @@ mod tests {
                 store.loading(id, &cfg)
             );
         }
+    }
+
+    /// Every request says how long it may take, as a chat request does, and the carriers read
+    /// it: the window, the bridge and both apps each knew thirty seconds for themselves.
+    #[test]
+    fn every_request_carries_how_long_it_may_take() {
+        let mut store = Store::new();
+        store.open();
+        let first = store.next_request().unwrap();
+        assert_eq!(first.timeout, TIMEOUT);
+        assert_eq!(TIMEOUT, 30);
     }
 
     #[test]

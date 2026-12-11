@@ -34,7 +34,8 @@ pub enum Progress {
 }
 
 impl Progress {
-    fn seconds(self) -> u32 {
+    /// How long a transfer shown this way is given, in seconds.
+    pub fn seconds(self) -> u32 {
         match self {
             Progress::Bar => 300,
             Progress::Quiet => 30,

@@ -15,5 +15,11 @@ trs80-asm = { workspace = true }
 # A title's tape is read with the tape crate's own parser, the one the hosts' hints use.
 trs80-tape = { workspace = true }
 
+[dev-dependencies]
+# The live test asks the store through the downloader the window uses, so it sends the request
+# the product sends: a hand-built curl line differed, and could not catch a store that refused
+# the product's.
+trs80-host = { workspace = true }
+
 [lints]
 workspace = true

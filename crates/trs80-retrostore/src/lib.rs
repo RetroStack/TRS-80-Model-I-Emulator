@@ -26,4 +26,4 @@ mod wire;
 
 pub use api::{catalogue, files, refs, File, FileRef, Kind, Request, StoreError, Title, API};
 pub use load::{choose, file_name, judge, needs, Action, Needs, Switch, Verdict};
-pub use store::{Fetch, Loading, Status, Store};
+pub use store::{Fetch, Loading, Status, Store, TIMEOUT};

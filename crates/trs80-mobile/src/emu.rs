@@ -1645,8 +1645,8 @@ impl Emu {
     /// TLS, and hands the answer to [`Emu::store_done`] with the ticket.
     ///
     /// In the shape of the chat's requests (see [`Emu::chat_next`]), with no key, so each app
-    /// carries both with one carrier: a POST when it has a body, a GET when it has none, thirty
-    /// seconds, as the desktop allows. Each app had a carrier of its own for the store, and
+    /// carries both with one carrier: a POST when it has a body, a GET when it has none, and the
+    /// time the store gives a request. Each app had a carrier of its own for the store, and
     /// Android's let any scheme through.
     pub fn store_next(&mut self) -> Option<String> {
         let fetch = self.store.next_request()?;
@@ -1669,7 +1669,7 @@ impl Emu {
             "url": fetch.url,
             "headers": headers,
             "body": fetch.body.as_deref().map(trs80_agent::encode::base64),
-            "timeout": 30,
+            "timeout": fetch.timeout,
             "follow": true,
             "cleartext": false,
             "max_bytes": trs80_host::fetch::FETCH_MOST,

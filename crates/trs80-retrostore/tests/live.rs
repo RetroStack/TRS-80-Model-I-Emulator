@@ -1,4 +1,4 @@
-//! The store itself, asked through `curl`.
+//! The store itself, asked through the downloader the window uses.
 //!
 //! Ignored, because the test suite never reaches the network. Run by hand to check that the
 //! schema this crate was written against is still the one the store speaks:
@@ -7,9 +7,8 @@
 //! cargo test -p trs80-retrostore -- --ignored
 //! ```
 
-use std::io::Write;
-use std::process::{Command, Stdio};
 use trs80_core::MachineConfig;
+use trs80_host::fetch::{downloader, Progress};
 use trs80_retrostore::{
     catalogue, choose, files, judge, needs, refs, Loading, Request, Status, Store, Verdict,
 };
@@ -18,31 +17,15 @@ fn ask(request: &Request) -> Vec<u8> {
     fetch(&request.url, request.body.as_deref()).unwrap()
 }
 
-/// A POST when there is a body, a GET when there is not.
+/// A POST when there is a body, a GET when there is not, through the downloader the window uses,
+/// so this sends the request the product sends.
 fn fetch(url: &str, body: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    let mut curl = Command::new("curl");
-    curl.args(["-fsS", "--max-time", "30"]);
-    if body.is_some() {
-        curl.args(["--data-binary", "@-"]);
+    let tool = downloader().ok_or("no downloader on this machine")?;
+    match body {
+        Some(body) => tool.post(url, body, Progress::Quiet),
+        None => tool.get(url, Progress::Quiet),
     }
-    let mut curl = curl
-        .arg("--url")
-        .arg(url)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("curl is on the PATH");
-    curl.stdin
-        .take()
-        .unwrap()
-        .write_all(body.unwrap_or_default())
-        .unwrap();
-    let out = curl.wait_with_output().unwrap();
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(format!("{url} failed"))
-    }
+    .map_err(|e| format!("{url}: {e}"))
 }
 
 /// Every Model I title in the store has a name, at least one file, and a thumbnail that can be

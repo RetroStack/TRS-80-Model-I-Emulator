@@ -473,7 +473,7 @@ class NativeContractTest {
     @Test
     fun `the pad's ranges and the shift code are Rust's`() {
         val pad = crate("trs80-mobile/src/pad.rs")
-        val sheet = app("ui/Sheets.kt")
+        val sheet = app("ui/PadSheet.kt")
         val drawn = app("ui/GamePad.kt")
         for (name in listOf("OPACITY", "SCALE", "DEAD_ZONE")) {
             val m = Regex("""pub const $name: RangeInclusive<u8> = (\d+)..=(\d+);""").find(pad)

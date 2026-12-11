@@ -13,6 +13,7 @@ mod courier;
 mod debugger;
 mod editor;
 mod icons;
+mod input;
 mod keymap;
 mod lamps;
 mod last_exit;
@@ -35,7 +36,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
 use lamps::Drawn as _;
 use trs80_core::video::{Bitmap, SCREEN_H, SCREEN_W};
-use trs80_core::{CellRect, CharGen, Dos, InputKind, InputSource, Key, Roms, TypingTiming};
+use trs80_core::{CellRect, CharGen, Dos, InputSource, Key, Roms, TypingTiming};
 
 use std::path::PathBuf;
 use trs80_chat::providers::Provider;
@@ -856,81 +857,6 @@ impl App {
         }
     }
 
-    /// Translate this frame's input events into matrix transitions.
-    ///
-    /// Key state is posted as it happens rather than synthesised with the typing
-    /// timings: a person really is holding the key down, and the ROM's debounce sees
-    /// exactly that.
-    fn handle_input(&mut self, ctx: &egui::Context, view: &MachineView) {
-        let lowercase = view.config.lowercase_mod;
-        let to_widget = ctx.wants_keyboard_input();
-        let events = ctx.input(|i| i.events.clone());
-        for text in pasted(&events, to_widget) {
-            self.paste_into_machine(&text);
-        }
-        let shift = ctx.input(|i| i.modifiers.shift);
-        let posts = keyboard_posts(
-            &events,
-            self.key_mode,
-            lowercase,
-            to_widget,
-            &mut self.held,
-            shift,
-        );
-        if posts.is_empty() {
-            return;
-        }
-        // A tapped character arrives as press-and-release in the same frame, which is
-        // shorter than the ROM's debounce window. Schedule those through the machine's
-        // input queue at proper timings instead of applying them instantly.
-        self.session.post(move |ctx| {
-            let now = ctx.machine.cycles();
-            let mut t = now;
-            let mut i = 0;
-            while i < posts.len() {
-                let (key, down) = match posts[i] {
-                    // In its place in the order, so a key pressed earlier in the same frame
-                    // is let go too, rather than pressed after the release.
-                    Post::ReleaseAll => {
-                        ctx.machine.schedule_input(trs80_core::ScheduledInput {
-                            at: t,
-                            source: InputSource::Human,
-                            kind: InputKind::ReleaseAll,
-                        });
-                        i += 1;
-                        continue;
-                    }
-                    Post::Key(key, down) => (key, down),
-                };
-                // A press immediately followed by its own release is a tap.
-                let tap =
-                    down && matches!(posts.get(i + 1), Some(&Post::Key(k2, false)) if k2 == key);
-                if tap {
-                    let timing = TypingTiming::FAST;
-                    ctx.machine.schedule_input(trs80_core::ScheduledInput {
-                        at: t,
-                        source: InputSource::Human,
-                        kind: InputKind::Key { key, down: true },
-                    });
-                    ctx.machine.schedule_input(trs80_core::ScheduledInput {
-                        at: t + timing.hold,
-                        source: InputSource::Human,
-                        kind: InputKind::Key { key, down: false },
-                    });
-                    t += timing.per_char();
-                    i += 2;
-                } else {
-                    ctx.machine.schedule_input(trs80_core::ScheduledInput {
-                        at: t,
-                        source: InputSource::Human,
-                        kind: InputKind::Key { key, down },
-                    });
-                    i += 1;
-                }
-            }
-        });
-    }
-
     /// Type `text` into the machine at the ROM's pace, as a person would, and say how that
     /// went: what has no key on a Model I is left out and counted. A function of its own so
     /// an Edit menu's Paste can call it as well as Cmd-V.
@@ -1031,71 +957,6 @@ impl App {
                 self.editor_open_path(path);
             }
             Opens::Machine => self.accept_file(path, false),
-        }
-    }
-
-    fn hotkeys(&mut self, ctx: &egui::Context, view: &MachineView) {
-        // Consumed, so nothing after this sees them.
-        for s in &shortcuts::SHORTCUTS {
-            if !s.window.includes(shortcuts::Window::Main) {
-                continue;
-            }
-            let keys = s.keys(shortcuts::MAC);
-            if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
-                self.shortcut(s.command, view, ctx);
-            }
-        }
-        let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
-        for (key, speed) in [
-            (egui::Key::F1, Speed::Ratio(0.25)),
-            (egui::Key::F2, Speed::AUTHENTIC),
-            (egui::Key::F3, Speed::Ratio(4.0)),
-            (egui::Key::F4, Speed::Unthrottled),
-        ] {
-            if pressed(key) {
-                self.speed_to(speed, speed_said(speed));
-            }
-        }
-        if pressed(egui::Key::F5) {
-            self.session.reset(false);
-            self.say("RESET button (warm start)");
-        }
-        if pressed(egui::Key::F8) {
-            self.show_media = !self.show_media;
-        }
-        if pressed(egui::Key::F9) {
-            self.show_debugger = !self.show_debugger;
-        }
-        if pressed(egui::Key::F10) {
-            self.show_setup = !self.show_setup;
-        }
-        // F11 is the window manager's on most desktops, so the editor takes F12 — the only
-        // function key this window had left.
-        // Shift+F12 goes straight to the chat, which was the assembler's sixth tab and found
-        // only by looking.
-        if pressed(egui::Key::F12) {
-            if ctx.input(|i| i.modifiers.shift) {
-                self.show_editor = true;
-                self.editor.pane = browser::Pane::Chat;
-                self.editor.panel_open = true;
-            } else {
-                self.show_editor = !self.show_editor;
-            }
-        }
-        // Quick save and quick restore, which is the whole point of a slot. The name is
-        // whatever the Program tab's field says, so the keys and the buttons act on the
-        // same thing.
-        let slot = self.slot_name.trim().to_string();
-        if !slot.is_empty() {
-            if pressed(egui::Key::F6) {
-                self.save_slot(&slot);
-            }
-            if pressed(egui::Key::F7) {
-                self.load_slot_undoably(&slot);
-            }
-        } else if pressed(egui::Key::F6) || pressed(egui::Key::F7) {
-            // They did nothing, silently.
-            self.fail(crate::text::NAME_A_SLOT);
         }
     }
 
@@ -3294,161 +3155,6 @@ pub fn run(
     })
 }
 
-/// The text pasted this frame, for the machine: none while a text field has the keyboard,
-/// since the paste is that field's. egui turns Cmd-V or Ctrl-V into one of these, and the
-/// window used to drop it.
-fn pasted(events: &[egui::Event], to_widget: bool) -> Vec<String> {
-    if to_widget {
-        return Vec::new();
-    }
-    events
-        .iter()
-        .filter_map(|e| match e {
-            egui::Event::Paste(text) => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// What one frame's events ask of the machine's keyboard.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Post {
-    Key(Key, bool),
-    /// Let go of every key a person is holding.
-    ReleaseAll,
-}
-
-/// Translate one frame's events into what the machine's keyboard should do.
-///
-/// `held` is the keys pressed and not yet released, kept between frames. When focus leaves the
-/// window, or moves to a widget here (`to_widget`), they are all let go, once: winit sends no
-/// key-up after focus leaves on macOS, nor when a text field takes the keyboard, so a held
-/// arrow, Space or Esc stayed down in the matrix until it was pressed again.
-fn keyboard_posts(
-    events: &[egui::Event],
-    mode: KeyMode,
-    lowercase: bool,
-    to_widget: bool,
-    held: &mut std::collections::HashSet<Key>,
-    shift: bool,
-) -> Vec<Post> {
-    use std::collections::HashSet;
-    fn let_go(posts: &mut Vec<Post>, held: &mut HashSet<Key>) {
-        if !held.is_empty() {
-            held.clear();
-            posts.push(Post::ReleaseAll);
-        }
-    }
-    fn press(posts: &mut Vec<Post>, held: &mut HashSet<Key>, k: Key, down: bool) {
-        if down {
-            held.insert(k);
-        } else {
-            held.remove(&k);
-        }
-        posts.push(Post::Key(k, down));
-    }
-    // In positional mode the machine's SHIFT follows the host's, posted only as it changes.
-    // Posted before every key, it parted a press from its release in the same frame, so a tap
-    // was never scheduled as one; posted before none of the keys without a character,
-    // Shift+Left, the ROM's line erase, could not be typed.
-    fn follow_shift(posts: &mut Vec<Post>, held: &mut HashSet<Key>, shift: bool) {
-        if held.contains(&Key::Shift) != shift {
-            press(posts, held, Key::Shift, shift);
-        }
-    }
-    let mut posts = Vec::new();
-    // egui hands every widget the same event queue, and a `TextEdit` reads a
-    // filtered *copy* of it — so a focused text field does not stop the machine
-    // from also receiving what is typed into it. Without this, entering an address
-    // in the debugger types that address at the BASIC prompt as well, and Backspace
-    // is mapped to `Key::Left`, which is the ROM's destructive backspace.
-    //
-    // The function keys are not affected: `hotkeys` reads them before this runs, so
-    // F10 still closes the panel a field is being typed into.
-    if to_widget {
-        let_go(&mut posts, held);
-        return posts;
-    }
-    let mut focus_left = false;
-    for event in events {
-        match event {
-            egui::Event::WindowFocused(false) => {
-                focus_left = true;
-                let_go(&mut posts, held);
-            }
-            egui::Event::Key {
-                key,
-                pressed,
-                modifiers,
-                ..
-            } => {
-                // With Cmd, Ctrl or Alt held, a key is the window's shortcut, not the
-                // machine's: Cmd+Q pressed Q and Cmd+Left the ROM's backspace. Only the
-                // press is held back, so a key that went down alone still comes up.
-                if *pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) {
-                    continue;
-                }
-                // Function keys drive the emulator, not the machine.
-                if matches!(
-                    key,
-                    egui::Key::F1
-                        | egui::Key::F2
-                        | egui::Key::F3
-                        | egui::Key::F4
-                        | egui::Key::F5
-                        | egui::Key::F6
-                        | egui::Key::F7
-                        | egui::Key::F8
-                        | egui::Key::F9
-                        | egui::Key::F10
-                        | egui::Key::F12
-                ) {
-                    continue;
-                }
-                if let Some(k) = keymap::special(*key) {
-                    if mode == KeyMode::Positional {
-                        follow_shift(&mut posts, held, modifiers.shift);
-                    }
-                    press(&mut posts, held, k, *pressed);
-                    continue;
-                }
-                if mode == KeyMode::Positional {
-                    if let Some(k) = keymap::positional(*key) {
-                        follow_shift(&mut posts, held, modifiers.shift);
-                        press(&mut posts, held, k, *pressed);
-                    }
-                }
-            }
-            // In symbolic mode the text event is the source of truth, because
-            // it already accounts for the host's own layout and modifiers.
-            egui::Event::Text(t) if mode == KeyMode::Symbolic => {
-                for ch in t.chars() {
-                    if let Some((k, shift)) =
-                        // The *running* machine's setting, not `pending`, which
-                        // is what the user has typed into the settings panel and
-                        // has not restarted into yet. Reading it here decoded
-                        // live keystrokes against a machine that does not exist.
-                        trs80_core::keyboard::ascii_to_key(ch, lowercase)
-                    {
-                        press(&mut posts, held, Key::Shift, shift);
-                        press(&mut posts, held, k, true);
-                        press(&mut posts, held, k, false);
-                        if shift {
-                            press(&mut posts, held, Key::Shift, false);
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    // Shift pressed or let go alone sends no key event, only the frame's modifiers.
-    if mode == KeyMode::Positional && !focus_left {
-        follow_shift(&mut posts, held, shift);
-    }
-    posts
-}
-
 /// What to say about a setting whose value this build does not know, or `None` when it
 /// knows it or none was given.
 ///
@@ -3600,6 +3306,7 @@ fn dos_hint(dos: Dos, folder: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::{keyboard_posts, pasted, Post};
     use trs80_host::screen::is_dim_row;
 
     /// A stop says why in the status bar and in the window's title. With the debugger and the
@@ -5401,6 +5108,7 @@ mod tests {
         own!("debugger.rs"),
         own!("editor.rs"),
         own!("icons.rs"),
+        own!("input.rs"),
         own!("keymap.rs"),
         // `lamps.rs` was once missing from this list, so the six lamp glyphs it draws
         // were unchecked while its own doc comment said this test covered them. It

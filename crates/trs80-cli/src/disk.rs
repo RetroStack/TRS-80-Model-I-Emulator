@@ -54,9 +54,9 @@ pub struct NewArgs {
     /// common Model I drive can step.
     #[arg(long, default_value_t = 35)]
     pub tracks: u8,
-    /// Heads. A Model I with a stock DOS cannot reach side 1 at all, so two sides makes
-    /// a valid container that no emulated software can read — useful for exercising JV3
-    /// and DMK, not for making a disk to use.
+    /// Heads. A Model I with a stock DOS cannot reach side 1, so two sides makes a valid
+    /// container that no stock Model I DOS reads; only the Radio Shack doubler reaches the
+    /// second side. Useful for exercising JV3 and DMK, not for making a disk to use.
     #[arg(long)]
     pub sides: Option<u8>,
     /// Sectors a track. Ten fits a single-density revolution and eighteen a

@@ -51,7 +51,7 @@ the protocol alone. `TRS80_LOG=1` adds a debug line per request, on stderr too.
 | `run` | boot headlessly, optionally type or load something, print the screen — `trs80-core` and `trs80-host` |
 | `gui` | the desktop window — `trs80-gui` |
 | `mcp` | Model Context Protocol on stdio, `--gui` to share the machine with a person — `trs80-mcp` |
-| `tool` | one tool call as JSON, printed as an agent would see it — `trs80-agent` |
+| `tool` | one or more tool calls as JSON, in order, printed as an agent would see them; the exit status is non-zero if any failed — `trs80-agent` |
 | `serve` | the tool dispatcher over HTTP, with a browser view — `trs80-http` |
 | `asm` | assemble to a file or straight into a running machine — `trs80-asm`, with `trs80-tape` for tape output |
 | `basic` | `tokenize`, `detokenize`, `run` — `trs80-basic` |
@@ -74,7 +74,8 @@ The machine flags are shared by every subcommand that boots one: `--preset`, `--
 `--audio`. Tape
 and program containers are
 chosen by extension throughout — `.bin`, `.cmd`, `.cas`, `.wav`, `.cpt` — and `--load`
-will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 0 as appropriate. A disk
+will assemble a `.asm` or `.z80`, tokenise a `.bas`, load a `.cmd` or put a tape in deck 0 as
+appropriate. A disk
 image is the exception: JV1, JV3 and DMK all travel as `.dsk`, so a disk being *read* is
 identified by its contents and only a disk being *written* goes by its name.
 
@@ -125,6 +126,22 @@ The inline tests cover the argument handling with a right answer: that shell esc
 Interface, and that asking for it *without* one is refused rather than quietly ignored.
 One test cross-checks this crate's extension table against `trs80-host`'s, so `.wav` can
 never come to mean two different things in one program.
+
+The files in `tests/` drive the real binary, one subject each:
+
+| file | what it holds the binary to |
+|---|---|
+| `blank_disk.rs` | what a freshly formatted disk can and cannot do |
+| `diagnostics.rs` | `TRS80_LOG`: its debug lines go to stderr, and stdout does not change by a byte |
+| `doctor.rs` | `trs80 doctor`'s report, which reads and writes nothing |
+| `dos.rs` | naming an operating system with `--dos` instead of finding a file |
+| `level_one.rs` | Level I's 250-baud tapes |
+| `load_paths.rs` | `--load` and the path you typed, against `--file-root` |
+| `media.rs` | the media library, from the command line and through the agent |
+| `persistence.rs` | what survives the end of a session: disks, recordings, the serial log |
+| `settings.rs` | `trs80.toml` end to end, in a real directory |
+| `stdout.rs` | when stdout carries data, it carries nothing else |
+| `waiting.rs` | `--until` and the ceilings that make a tape finish |
 
 The claim that matters most is checked by CI rather than by a test: the headless job
 builds `--no-default-features`, greps `ldd` for ALSA, X11, GL and Wayland, and fails if it

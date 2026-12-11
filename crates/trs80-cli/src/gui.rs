@@ -6,8 +6,9 @@ use super::*;
 pub(crate) struct GuiArgs {
     #[command(flatten)]
     pub(crate) machine: MachineArgs,
-    /// Load a file into memory before the window opens. `.asm` is assembled,
-    /// `.bas` tokenised, `.cas`/`.wav`/`.cpt` put in deck 0 to be CLOADed. This
+    /// Load a file into memory before the window opens. `.asm` or `.z80` is assembled,
+    /// `.bas` tokenised, a `.cmd` program loaded, and `.cas`/`.wav`/`.cpt` put in deck 0 to
+    /// be CLOADed. This
     /// is the quick way to try a program: injecting it costs no emulated time,
     /// against the minute a tape takes to play in at 500 baud.
     #[arg(long, value_name = "FILE")]

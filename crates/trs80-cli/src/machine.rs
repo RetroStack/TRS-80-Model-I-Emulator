@@ -140,9 +140,11 @@ pub(crate) struct MachineArgs {
     /// Write everything the machine sent over the serial line to a file when it stops.
     #[arg(help_heading = "Peripherals", long, value_name = "FILE")]
     pub(crate) serial_log: Option<PathBuf>,
-    /// The only directory the `trs80_file` tool may read and write, for `mcp`, `serve`
-    /// and `tool`. Defaults to the working directory. Paths in a request are relative to
-    /// it; absolute ones, `..` and symlinks pointing out are all refused.
+    /// The only directory the `trs80_file` tool may read and write, wherever this command
+    /// drives the agent: `mcp`, `serve`, `tool`, `run`, `gui`, `asm --run` and `basic run`.
+    /// Defaults to the working directory. Paths in a request are relative to it; absolute
+    /// ones, `..` and symlinks pointing out are all refused. A path you type to `--load`
+    /// is yours, and not confined by it.
     #[arg(help_heading = "Folders and sandbox", long, value_name = "DIR")]
     pub(crate) file_root: Option<PathBuf>,
     /// Attach a printer that is always ready and report what is sent to it through

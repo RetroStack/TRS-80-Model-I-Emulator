@@ -65,7 +65,7 @@ pub struct DetokenizeArgs {
     /// Override the container the extension implies.
     #[arg(long, value_name = "FMT")]
     pub format: Option<String>,
-    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
+    /// Tape speed for a tape container: 500 (Level II) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }

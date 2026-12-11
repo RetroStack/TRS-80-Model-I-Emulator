@@ -29,7 +29,7 @@ pub struct ConvertArgs {
     /// Where to write it. Its container follows the extension too, so this is what
     /// decides the conversion.
     pub output: PathBuf,
-    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
+    /// Tape speed for a tape container: 500 (Level II) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
@@ -38,7 +38,7 @@ pub struct ConvertArgs {
 pub struct InfoArgs {
     /// The tape to inspect.
     pub input: PathBuf,
-    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
+    /// Tape speed for a tape container: 500 (Level II) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
@@ -51,7 +51,7 @@ pub struct ExtractArgs {
     /// address. `-` is stdout.
     #[arg(short, long, value_name = "FILE")]
     pub out: PathBuf,
-    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
+    /// Tape speed for a tape container: 500 (Level II) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }

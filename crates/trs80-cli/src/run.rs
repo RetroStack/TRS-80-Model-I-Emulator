@@ -70,8 +70,9 @@ pub(crate) struct RunArgs {
     /// is not sitting at the READY prompt.
     #[arg(long, value_name = "FILE")]
     pub(crate) type_basic: Option<PathBuf>,
-    /// Load a file into memory before running. `.asm` is assembled, `.bas` tokenised,
-    /// `.cas`/`.wav`/`.cpt` put in deck 0 for the machine to CLOAD itself.
+    /// Load a file into memory before running. `.asm` or `.z80` is assembled, `.bas`
+    /// tokenised, a `.cmd` program loaded, and `.cas`/`.wav`/`.cpt` put in deck 0 for the
+    /// machine to CLOAD itself.
     #[arg(long, value_name = "FILE")]
     pub(crate) load: Option<PathBuf>,
     /// Call the machine-code routine at this address and report the registers.

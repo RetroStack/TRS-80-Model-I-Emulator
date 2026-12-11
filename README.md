@@ -92,6 +92,10 @@ Building from source needs Rust 1.85 or later; see [How it is put together](#how
   --type 'SYSTEM\nGAME\n' --type '/\n' --timeout-ms 60000 --ms 2000   # load a tape and start it
 ```
 
+Every flag is described by its subcommand's `--help` (`trs80 run --help`, `trs80 gui --help`
+and so on) and summarised, subcommand by subcommand, in
+[crates/trs80-cli/README.md](crates/trs80-cli/README.md).
+
 **Waiting for something.** `run` types and then prints the screen, which is no use when the
 machine still has work to do: a `SYSTEM` tape is about forty seconds of emulated time, and a
 `--type` that fires the next keystroke into a machine still reading tape loses it. So split the

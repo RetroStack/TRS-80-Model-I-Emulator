@@ -258,7 +258,7 @@ fn a_tape_the_machine_is_reading_is_not_swapped() {
 ///
 /// `DiskHost::insert` replaces a drive's path and format without writing anything
 /// back, so a swap that skipped the eject would drop every sector the machine had
-/// written. Going through `eject` is what the Storage tab's own button does.
+/// written. Going through `eject` is what the Storage pane's own button does.
 #[test]
 fn a_second_disk_replaces_the_first_through_an_eject() {
     let dir = Scratch::new("disk-swap");

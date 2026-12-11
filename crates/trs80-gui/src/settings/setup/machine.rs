@@ -242,11 +242,11 @@ impl App {
                 },
             );
             // Fitting the card here only fits the card. What it is plugged into is on the
-            // Storage tab, which changes it without a restart.
+            // Storage pane, which changes it without a restart.
             rows.row(
                 self.setup_label(Field::Rs232, "RS-232 card"),
                 "the card itself, on ports E8–EB. What is on the other end is chosen on \
-                 the Storage tab, or with --serial on the command line",
+                 the Storage pane, or with --serial on the command line",
                 |ui| {
                     let now = self.model.config().ei.is_some_and(|e| e.rs232);
                     let (r, ticked) = tick(ui, now, "fitted", "RS-232 card fitted");

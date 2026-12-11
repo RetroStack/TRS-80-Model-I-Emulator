@@ -51,6 +51,7 @@
 use crate::icons::Icon;
 use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
+use crate::window_state::Pane;
 use egui::{Color32, Visuals};
 use trs80_core::MachineConfig;
 use trs80_host::{CassetteView, DiskView, EndpointKind, PrinterView, SerialView};
@@ -75,13 +76,30 @@ pub fn row_width(item_spacing: f32) -> f32 {
     n * BOX_W + (n - 1.0) * item_spacing
 }
 
-/// What only this window draws for a lamp: its icon or letter, and the tab it opens.
+/// Where a click on a lamp goes: a pane of the sidebar, or a tab of Settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Opens {
+    Pane(Pane),
+    Tab(Tab),
+}
+
+impl Opens {
+    /// What it is called, for the lamp's tooltip.
+    fn name(self) -> &'static str {
+        match self {
+            Opens::Pane(pane) => pane.name(),
+            Opens::Tab(tab) => tab.title(),
+        }
+    }
+}
+
+/// What only this window draws for a lamp: its icon or letter, and where it opens.
 ///
 /// A trait because [`Which`] is `trs80-host`'s, shared with the phones, which draw their own.
 pub(crate) trait Drawn {
     fn icon(self) -> Option<Icon>;
     fn letter(self) -> Option<&'static str>;
-    fn tab(self) -> Tab;
+    fn opens(self) -> Opens;
 }
 
 impl Drawn for Which {
@@ -125,15 +143,15 @@ impl Drawn for Which {
     }
 
     /// The tab that configures this, opened when the lamp is clicked.
-    fn tab(self) -> Tab {
+    fn opens(self) -> Opens {
         match self {
             // The printer goes to Storage, where what it printed is: the question a lit
             // printer lamp raises is "what did it print", not "what is fitted". The RS-232
             // card likewise, where what it is plugged into and what it sent are.
             Which::Floppy | Which::Cassette | Which::Sound | Which::Printer | Which::Rs232 => {
-                Tab::Storage
+                Opens::Pane(Pane::Storage)
             }
-            Which::Clock | Which::Lowercase => Tab::Machine,
+            Which::Clock | Which::Lowercase => Opens::Tab(Tab::Machine),
         }
     }
 }
@@ -255,12 +273,12 @@ pub fn tip(
             let fitted = Printer::of(cfg);
             lines.push(Printer::describe(fitted).into());
             // A count now, because there is one: the host keeps what was printed, and the
-            // Storage tab shows it. Only while capturing, the one state that keeps anything.
+            // Storage pane shows it. Only while capturing, the one state that keeps anything.
             if fitted == Printer::Capturing {
                 lines.push(match printer.held {
                     0 => "nothing printed yet".into(),
-                    1 => "1 byte printed, kept on the Storage tab".into(),
-                    n => format!("{n} bytes printed, kept on the Storage tab"),
+                    1 => "1 byte printed, kept on the Storage pane".into(),
+                    n => format!("{n} bytes printed, kept on the Storage pane"),
                 });
             }
             lines.push(
@@ -287,7 +305,7 @@ pub fn tip(
                     "{} sent, {} received",
                     serial.sent, serial.received
                 ));
-                lines.push("what it is plugged into is chosen on the Storage tab".into());
+                lines.push("what it is plugged into is chosen on the Storage pane".into());
             } else {
                 lines.push("no RS-232 card fitted".into());
             }
@@ -340,11 +358,11 @@ pub fn tip(
     lines.push(match which {
         Which::Sound => format!(
             "click to open {}, where the sound is switched on and off",
-            which.tab().title()
+            which.opens().name()
         ),
         _ => format!(
             "a readout of the running machine, not a setting · click to open {}",
-            which.tab().title()
+            which.opens().name()
         ),
     });
     lines.join("\n")
@@ -654,7 +672,7 @@ mod tests {
     /// keeps anything; a fitted port with nothing listening must not seem to have printed.
     ///
     /// This test once required the tooltip to rule a count out, because printed bytes went
-    /// into a queue this window never drained. The host keeps them now and the Storage tab
+    /// into a queue this window never drained. The host keeps them now and the Storage pane
     /// shows them, so the count is true and the tooltip gives it.
     #[test]
     fn the_printer_lamp_says_what_is_fitted_and_counts_what_is_kept() {
@@ -705,8 +723,8 @@ mod tests {
             );
         }
         assert_eq!(
-            Which::Printer.tab(),
-            Tab::Storage,
+            Which::Printer.opens(),
+            Opens::Pane(Pane::Storage),
             "the lamp opens the printout"
         );
 

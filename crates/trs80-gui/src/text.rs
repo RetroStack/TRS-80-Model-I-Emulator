@@ -1,6 +1,6 @@
 //! Sentences the window says in more than one place, each written once.
 //!
-//! The lamp tips and the Storage tab each built the controller's readout and the "no
+//! The lamp tips and the Storage pane each built the controller's readout and the "no
 //! controller" advice, and had drifted in punctuation; the store said its waiting-changes
 //! sentence twice. Wording changes go here, so every place that says a thing changes with it.
 

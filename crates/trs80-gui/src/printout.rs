@@ -1,4 +1,4 @@
-//! The Storage tab's Printer group: what the machine printed, to read, save and clear.
+//! The Storage pane's Printer group: what the machine printed, to read, save and clear.
 //!
 //! The Machine tab has offered a printer set to capture for as long as it has had a printer
 //! at all, and nothing in the window read a byte of what it captured: LPRINT output went into

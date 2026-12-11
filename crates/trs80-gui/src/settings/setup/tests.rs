@@ -149,36 +149,7 @@ fn snapshot() -> String {
                 .with_size(egui::vec2(900.0, 2400.0))
                 .build_ui(|ui| app.setup_ui(ui, &view));
             harness.run();
-            for node in crate::testkit::nodes(&harness) {
-                // A `TextRun` is the text *inside* the `Label` above it, so it says
-                // the same thing twice.
-                if node.role() == Role::TextRun {
-                    continue;
-                }
-                // Widgets carry their caption as the label; a plain `ui.label` and a
-                // text box carry it as the value. A picker carries both: its row's name
-                // and the choice it shows.
-                let text = match (node.label(), node.value()) {
-                    (Some(name), Some(choice)) if node.role() == Role::ComboBox => {
-                        format!("{name}: {choice}")
-                    }
-                    (label, value) => label.or(value).unwrap_or_default(),
-                };
-                let text = text.trim().replace('\n', " / ");
-                if text.is_empty() {
-                    continue;
-                }
-                // The one line here that depends on the machine the test runs on:
-                // the Storage tab's catalogue hint appears only when the selected
-                // system is *not* on disk, and `DosLibrary::from_env` reads
-                // `$TRS80_DISK_DIR`. Whoever has fetched LDOS would otherwise see
-                // this test fail — the same hazard `tests/media.rs` removes the
-                // environment for.
-                if text.starts_with("Not here yet.") {
-                    continue;
-                }
-                out.push_str(&format!("  {:?} {text}\n", node.role()));
-            }
+            out.push_str(&crate::testkit::describe(&harness));
         }
     }
     app.session.shutdown();
@@ -232,13 +203,15 @@ fn every_picker_and_tick_box_has_a_name_of_its_own() {
         "Character generator",
         "Second generator",
         "Jumper JP4/JP5",
-        "Operating system",
     ] {
         assert!(
             pickers.iter().any(|p| p == name),
             "no picker named {name}: {pickers:?}"
         );
     }
+    // The Operating system picker went with the drives to the Storage pane, and
+    // `panes.snapshot` holds it by name there.
+    assert!(include_str!("../../panes.snapshot").contains("ComboBox Operating system: "));
     app.session.shutdown();
 }
 

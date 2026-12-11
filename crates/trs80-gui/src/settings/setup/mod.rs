@@ -36,7 +36,6 @@ pub enum Tab {
     Machine,
     /// Settings about the emulator rather than about the machine it is emulating.
     General,
-    Storage,
     Program,
     Video,
     Display,
@@ -48,13 +47,12 @@ impl Tab {
     // spans every tab after it. Display and Input go with it, being the emulator's too, then
     // what the machine is, then what is done to it; the tab bar puts a gap between the three.
     // The selected tab still starts on Machine, which is what the window is for.
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 6] = [
         Tab::General,
         Tab::Display,
         Tab::Input,
         Tab::Machine,
         Tab::Video,
-        Tab::Storage,
         Tab::Program,
     ];
 
@@ -64,14 +62,13 @@ impl Tab {
         match self {
             Tab::General | Tab::Display | Tab::Input => 0,
             Tab::Machine | Tab::Video => 1,
-            Tab::Storage | Tab::Program => 2,
+            Tab::Program => 2,
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Machine => "Machine",
-            Tab::Storage => "Storage",
             Tab::Program => "Program",
             Tab::Video => "Video",
             Tab::Display => "Display",
@@ -188,7 +185,6 @@ impl App {
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Machine => self.setup_machine_tab(ui),
-            Tab::Storage => self.setup_storage_tab(ui, view),
             Tab::Program => self.setup_program_tab(ui, view),
             Tab::Video => self.setup_video_tab(ui),
             Tab::Display => self.setup_display_tab(ui, view),

@@ -225,7 +225,7 @@ impl App {
     /// The folder, a filter, and every file with its own button.
     /// What is in the machine: each drive and deck holding something, with Eject, and Rewind for
     /// a tape. The window put media in and never showed what was there or took it out: Eject
-    /// was only on Setup's Storage tab.
+    /// was only on Settings' Storage tab, now the Storage pane.
     fn media_mounted(&mut self, ui: &mut egui::Ui) {
         let disk = self.session.with(|c| trs80_host::disk_view(c));
         let cas = self.session.with(|c| trs80_host::cassette_view(c));

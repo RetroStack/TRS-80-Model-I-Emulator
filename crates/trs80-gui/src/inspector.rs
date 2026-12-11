@@ -160,8 +160,19 @@ impl App {
     }
 
     /// The pane the switcher picks. Each fills in as its window or Settings tab moves here.
-    fn pane(&mut self, ui: &mut egui::Ui, _view: &MachineView) {
-        ui.label(egui::RichText::new(self.window.pane.name()).strong());
+    fn pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        match self.window.pane {
+            Pane::Storage => self.storage_pane(ui, view),
+            pane => {
+                ui.label(egui::RichText::new(pane.name()).strong());
+            }
+        }
+    }
+
+    /// Show `pane`, and the sidebar with it.
+    pub(crate) fn show_pane(&mut self, ctx: &egui::Context, pane: Pane) {
+        self.window.pane = pane;
+        self.set_sidebar(ctx, true);
     }
 
     /// Show or hide the sidebar, widening the window by its width or giving back what showing it
@@ -316,5 +327,43 @@ mod tests {
         assert_eq!(kept.pane, Pane::Program);
         assert_eq!(kept.width, 400.0);
         app.session.shutdown();
+    }
+
+    /// Every pane drawn, and what it holds, a line per control, as `tabs.snapshot` holds the
+    /// Settings tabs: the machine and the made-up settings path are the same, so a pane that
+    /// was a tab reads here exactly as it read there.
+    fn panes() -> String {
+        let mut app = crate::testkit::app_with(
+            trs80_core::MachineConfig::ei_48k_disk(),
+            trs80_host::Speed::Paused,
+            Vec::new(),
+            Some(std::path::PathBuf::from("/tmp/trs80-snapshot/trs80.toml")),
+        );
+        let view = (**app.session.view()).clone();
+        let mut out = String::new();
+        for pane in Pane::ALL {
+            app.window.pane = pane;
+            out.push_str(&format!("== {} ==\n", pane.name()));
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 2400.0))
+                .build_ui(|ui| app.pane(ui, &view));
+            harness.run();
+            out.push_str(&crate::testkit::describe(&harness));
+        }
+        app.session.shutdown();
+        out
+    }
+
+    /// The panes hold what they are supposed to: a control that moves or goes shows here, and
+    /// is moved on purpose or not at all.
+    #[test]
+    fn every_pane_holds_what_it_is_supposed_to() {
+        let actual = panes();
+        let expected = include_str!("panes.snapshot");
+        assert!(
+            actual.trim() == expected.trim(),
+            "the panes changed.\n\nIf that was deliberate, replace \
+             crates/trs80-gui/src/panes.snapshot with:\n\n{actual}"
+        );
     }
 }

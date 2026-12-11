@@ -1,0 +1,45 @@
+== Media ==
+  Label Media
+== Storage ==
+  Label Disk
+  Label no disk in any drive
+  Label The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Mount something in drive 0 below, then press F5 to reset. Apply and restart works too, and now puts the disks back, but it is a whole new machine for the sake of a reset.
+  ComboBox Operating system: ldos
+  Button Mount in 0
+  Label 0. (empty)
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Label 1. (empty)
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Label Controller
+  Label motor stopped · single density · side 0
+  Label Saving disks
+  Button Write all disks back
+  Label Cassette
+  Label Decks — tapes the machine reads
+  Label deck 0 (#-1)  (empty)
+  Button Browse…
+  Button Insert
+  Label deck 1 (#-2)  (empty)
+  Button Browse…
+  Button Insert
+  Label cassette motor: stopped
+  Label Recording — what the machine writes
+  Button Record
+  Label Save to
+  TextInput recording.cas
+  Button Save
+  Button Save as…
+  Label Sound
+  CheckBox Speaker (games use the tape port for sound)
+  Label Printer
+  Label the port is fitted but nothing is listening, so LPRINT waits for ever: set the printer to capture on the Machine tab, and what the machine prints appears here
+  Label RS-232
+  Label no RS-232 card: tick "RS-232 card" on the Machine tab, then Apply and restart, and what it is plugged into is chosen here
+== Program ==
+  Label Program
+== Debugger ==
+  Label Debugger

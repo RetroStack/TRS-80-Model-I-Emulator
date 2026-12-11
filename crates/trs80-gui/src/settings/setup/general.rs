@@ -94,7 +94,7 @@ impl App {
             "Write disks with unsaved changes back to their files",
         )
         .on_hover_text(
-            "the same write-back the Storage tab's button does, run on the way out — \
+            "the same write-back the Storage pane's button does, run on the way out — \
              this is what --save-disks does on the command line",
         );
 

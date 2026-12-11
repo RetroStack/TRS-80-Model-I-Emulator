@@ -1,4 +1,4 @@
-//! The Storage tab's RS-232 group: what the card is plugged into, plugging it into something
+//! The Storage pane's RS-232 group: what the card is plugged into, plugging it into something
 //! else, and what went each way.
 //!
 //! The Machine tab could fit the card, and nothing in the window could say what was on the

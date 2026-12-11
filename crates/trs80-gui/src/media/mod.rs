@@ -42,7 +42,7 @@ pub(crate) fn first_free_deck(empty: &[bool], has_ei: bool) -> Option<usize> {
 /// Nothing below this window has ever wanted an eject — `TapeHost::insert` overwrites and
 /// `Cassette::insert` rewinds, and the agent's own tape tool has always loaded over a
 /// loaded deck. The eject-first rule was an accident of routing through "find an *empty*
-/// slot", and it cost a trip to the Storage tab to change a tape.
+/// slot", and it cost a trip to the Storage tab, now the Storage pane, to change a tape.
 ///
 /// Deck 0 when every reachable deck is full, rather than whichever one `37E4` selects: the
 /// button's caption has to name the deck the click will use, and a caption that moved with
@@ -362,7 +362,7 @@ impl App {
     /// Through `eject` — flush then discard — never a bare `insert`: `DiskHost::insert`
     /// overwrites the drive's path and format without writing anything back, so swapping
     /// straight over a disk would drop every sector the machine had written to it. Ejecting
-    /// first is the same thing the Storage tab's Eject button does, and it reports whether
+    /// first is the same thing the Storage pane's Eject button does, and it reports whether
     /// it wrote so the message can say so. Returns whether the disk went in.
     pub(crate) fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) -> bool {
         // F5 only for drive 0, the one the ROM boots from: on any other drive it would reboot

@@ -675,7 +675,7 @@ impl eframe::App for App {
             wrong.push(format!(
                 "{} has unsaved changes; \
                  tick \"Write disks with unsaved changes back\" on the General tab, \
-                 or press Write all disks back on the Storage tab, or Write on the toolbar",
+                 or press Write all disks back on the Storage pane, or Write on the toolbar",
                 dirty.join(", ")
             ));
         }
@@ -1009,7 +1009,7 @@ fn dos_label(dos: Dos, here: bool) -> String {
     }
 }
 
-/// How to get a system that is not here. With a folder typed on the Storage tab, the commands
+/// How to get a system that is not here. With a folder typed on the Storage pane, the commands
 /// name it: without, they put the image in the default folder, where this window did not look
 /// first.
 fn dos_hint(dos: Dos, folder: &str) -> String {

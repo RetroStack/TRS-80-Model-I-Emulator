@@ -1,4 +1,4 @@
-//! What the Storage tab holds: the cassette decks and the disk drives, and what each control does.
+//! What the Storage pane holds: the cassette decks and the disk drives, and what each control does.
 //! Free of the tab around it, so the panels can be drawn wherever the window puts them.
 
 use super::*;
@@ -244,7 +244,7 @@ impl App {
         }
     }
 
-    /// Take the tape out of `deck`. Shared by the Storage tab and the media window.
+    /// Take the tape out of `deck`. Shared by the Storage pane and the media window.
     pub(crate) fn eject_tape(&mut self, deck: usize) {
         self.session.with(move |ctx| {
             let m = &mut ctx.machine;
@@ -406,7 +406,7 @@ impl App {
     }
 
     /// Take the disk out of `drive`, writing its changes back first, and say so. Shared by the
-    /// Storage tab and the media window.
+    /// Storage pane and the media window.
     pub(crate) fn eject_disk(&mut self, drive: usize) {
         match self.session.with(move |ctx| {
             let m = &mut ctx.machine;
@@ -422,7 +422,7 @@ impl App {
 
     /// Write every modified disk back to the file it came from, without ejecting.
     ///
-    /// Shared by the toolbar button and the Storage tab's, so the two cannot drift.
+    /// Shared by the toolbar button and the Storage pane's, so the two cannot drift.
     pub(crate) fn flush_disks_now(&mut self) {
         let failed = self.session.with(|ctx| {
             let trs80_host::Ctx { disk, machine, .. } = ctx;
@@ -621,6 +621,54 @@ impl App {
                 "a live readout of the floppy controller, for when a disk misbehaves. \
              Nothing here is a setting.",
             );
+    }
+}
+
+impl App {
+    /// The Storage pane: drives and decks, the things you change while the machine is running,
+    /// and the printer's output, the speaker and the RS-232 card. It was Settings' Storage tab.
+    pub(crate) fn storage_pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        self.disk_panel(ui, view);
+
+        // These two sat between the Disk and Cassette headings under no heading of
+        // their own, which made them read as a tail of the drive list.
+        // The tick that used to share this group is on the General tab now.
+        crate::widgets::group(ui, "Saving disks");
+        ui.horizontal(|ui| {
+            // `flush_all` writes every drive back to the file it came from. It existed
+            // and nothing in this window called it: the only way to save a disk was to
+            // eject it, and closing the window merely warned — to stderr, which nobody
+            // launching from an icon ever sees.
+            if ui
+                .button("Write all disks back")
+                .on_hover_text(
+                    "save every disk with unsaved changes to the file it came from, \
+                     without ejecting",
+                )
+                .clicked()
+            {
+                // The toolbar has a button for this too, and they share the body so the
+                // two cannot report differently on the same failure.
+                self.flush_disks_now();
+            }
+            // You were right that this wants to be a checkmark — but it wants to be
+            // both. "Save now" is a real thing to want in the middle of a session, and
+            // "do not lose my work when I quit" is a different one. Until this box
+            // existed the second was answered by a line on stderr that nobody launching
+            // from an icon ever sees.
+        });
+        // The "…and when the window closes" tick that used to sit beside that button is
+        // on General now, next to the other thing that happens when the window closes.
+        // The folder these images are looked for in is there too, beside the media one.
+
+        ui.separator();
+        self.cassette_panel(ui);
+
+        ui.separator();
+        self.printer_panel(ui, view);
+
+        ui.separator();
+        self.rs232_panel(ui, view);
     }
 }
 

@@ -1,58 +1,8 @@
-//! The Storage and Program tabs: what is done to the machine now, its media, the
-//! program to load and the saved states.
+//! The Program tab: the program to load and the saved states.
 
 use super::*;
 
 impl App {
-    /// Drives and decks: the things you change while the machine is running.
-    ///
-    /// They are in this window rather than the main one only because there is room for
-    /// them here. Nothing on this tab needs a restart, which is why it has no `●` marks
-    /// and takes no part in the footer's change list.
-    pub(super) fn setup_storage_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        self.disk_panel(ui, view);
-
-        // These two sat between the Disk and Cassette headings under no heading of
-        // their own, which made them read as a tail of the drive list.
-        // The tick that used to share this group is on the General tab now.
-        crate::widgets::group(ui, "Saving disks");
-        ui.horizontal(|ui| {
-            // `flush_all` writes every drive back to the file it came from. It existed
-            // and nothing in this window called it: the only way to save a disk was to
-            // eject it, and closing the window merely warned — to stderr, which nobody
-            // launching from an icon ever sees.
-            if ui
-                .button("Write all disks back")
-                .on_hover_text(
-                    "save every disk with unsaved changes to the file it came from, \
-                     without ejecting",
-                )
-                .clicked()
-            {
-                // The toolbar has a button for this too, and they share the body so the
-                // two cannot report differently on the same failure.
-                self.flush_disks_now();
-            }
-            // You were right that this wants to be a checkmark — but it wants to be
-            // both. "Save now" is a real thing to want in the middle of a session, and
-            // "do not lose my work when I quit" is a different one. Until this box
-            // existed the second was answered by a line on stderr that nobody launching
-            // from an icon ever sees.
-        });
-        // The "…and when the window closes" tick that used to sit beside that button is
-        // on General now, next to the other thing that happens when the window closes.
-        // The folder these images are looked for in is there too, beside the media one.
-
-        ui.separator();
-        self.cassette_panel(ui);
-
-        ui.separator();
-        self.printer_panel(ui, view);
-
-        ui.separator();
-        self.rs232_panel(ui, view);
-    }
-
     /// What is in the machine's memory: a program to put there, and the state of it.
     ///
     /// Nothing here needs a restart, so it takes no part in the footer's change list.

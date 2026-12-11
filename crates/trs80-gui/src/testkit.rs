@@ -148,6 +148,44 @@ pub(crate) fn text<S>(
     out
 }
 
+/// What a drawn window holds, a line per node: its role, then its caption, its text, or a
+/// picker's name and the choice it shows. What `tabs.snapshot` and `panes.snapshot` are made of.
+pub(crate) fn describe<S>(harness: &Harness<'_, S>) -> String {
+    use egui::accesskit::Role;
+    let mut out = String::new();
+    for node in nodes(harness) {
+        // A `TextRun` is the text *inside* the `Label` above it, so it says
+        // the same thing twice.
+        if node.role() == Role::TextRun {
+            continue;
+        }
+        // Widgets carry their caption as the label; a plain `ui.label` and a
+        // text box carry it as the value. A picker carries both: its row's name
+        // and the choice it shows.
+        let text = match (node.label(), node.value()) {
+            (Some(name), Some(choice)) if node.role() == Role::ComboBox => {
+                format!("{name}: {choice}")
+            }
+            (label, value) => label.or(value).unwrap_or_default(),
+        };
+        let text = text.trim().replace('\n', " / ");
+        if text.is_empty() {
+            continue;
+        }
+        // The one line here that depends on the machine the test runs on:
+        // the Storage pane's catalogue hint appears only when the selected
+        // system is *not* on disk, and `DosLibrary::from_env` reads
+        // `$TRS80_DISK_DIR`. Whoever has fetched LDOS would otherwise see
+        // this test fail — the same hazard `tests/media.rs` removes the
+        // environment for.
+        if text.starts_with("Not here yet.") {
+            continue;
+        }
+        out.push_str(&format!("  {:?} {text}\n", node.role()));
+    }
+    out
+}
+
 /// The label of every node `keep` accepts, in order.
 pub(crate) fn labels<S>(
     harness: &Harness<'_, S>,

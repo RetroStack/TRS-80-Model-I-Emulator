@@ -246,7 +246,7 @@ impl App {
     pub(crate) fn lamp_row(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         // Where a click goes, resolved after the loop: the closure below borrows `ui`,
         // and `self.tab` cannot be assigned from inside it.
-        let mut open: Option<settings::setup::Tab> = None;
+        let mut open: Option<lamps::Opens> = None;
         // Laid out left to right explicitly, not with `ui.horizontal`, which inherits the
         // direction it is nested in. The bar pins this group to its right-hand edge with
         // a right-to-left layout, and inheriting that reversed the six — sound first and
@@ -337,13 +337,17 @@ impl App {
                         ));
                     });
                 if hit.clicked() {
-                    open = Some(which.tab());
+                    open = Some(which.opens());
                 }
             }
         });
-        if let Some(tab) = open {
-            self.tab = tab;
-            self.show_setup = true;
+        match open {
+            Some(lamps::Opens::Pane(pane)) => self.show_pane(ui.ctx(), pane),
+            Some(lamps::Opens::Tab(tab)) => {
+                self.tab = tab;
+                self.show_setup = true;
+            }
+            None => {}
         }
     }
 
@@ -384,6 +388,39 @@ mod tests {
         }
         drop(harness);
         app.session.shutdown();
+    }
+
+    /// A lamp for storage opens the sidebar's Storage pane, where the drives, the decks, the
+    /// printout and the RS-232 card are; the clock's opens Settings' Machine tab.
+    #[test]
+    fn a_lamp_opens_where_its_device_is() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k(), Speed::Paused);
+        app.window.sidebar = false;
+        app.window.pane = crate::window_state::Pane::Media;
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 60.0))
+            .build_state(
+                |ctx, app: &mut App| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.lamp_row(ui, &view));
+                },
+                app,
+            );
+        harness.run();
+        harness.get_by_label_contains("floppy:").click();
+        harness.run();
+        assert!(harness.state().window.sidebar, "the sidebar should show");
+        assert_eq!(
+            harness.state().window.pane,
+            crate::window_state::Pane::Storage
+        );
+        assert!(!harness.state().show_setup);
+        harness.get_by_label_contains("clock:").click();
+        harness.run();
+        assert!(harness.state().show_setup);
+        assert_eq!(harness.state().tab, crate::settings::setup::Tab::Machine);
+        harness.state().session.shutdown();
     }
 
     /// A long message leaves the lamps inside the window.

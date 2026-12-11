@@ -1,6 +1,11 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -198,4 +203,76 @@ internal fun Note(text: String, failed: Boolean = false) {
         color = if (failed) colors.error else colors.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
     )
+}
+
+/**
+ * A group that folds, as the desktop's panes have them: its header a button that opens and closes
+ * it, read out as a heading and whether it is open, with [summary] beside the title while folded.
+ */
+@Composable
+internal fun Fold(
+    title: String,
+    summary: String?,
+    open: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val state = stringResource(if (open) R.string.open else R.string.folded)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .semantics {
+                    heading()
+                    stateDescription = state
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val ink = colors.onSurfaceVariant
+            Canvas(Modifier.padding(end = 6.dp).size(14.dp)) {
+                drawIcon(if (open) Icon.CHEVRON_UP else Icon.CHEVRON_DOWN, Rect(0f, 0f, size.width, size.height), ink)
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            if (!open && summary != null) {
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        if (open) {
+            Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), content = content)
+            }
+        }
+    }
+}
+
+/**
+ * An action as a tile: a drawn icon over its caption, read out as a button by its caption, and as
+ * pressed while [on]. The ground is the accent while it is on, as the desktop's tiles are.
+ */
+@Composable
+internal fun Tile(icon: Icon, caption: String, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
+    Column(
+        Modifier
+            .width(76.dp)
+            .clip(MaterialTheme.shapes.small)
+            .background(if (on) colors.primary.copy(alpha = 0.16f) else colors.surfaceContainerLow)
+            .toggleable(value = on, enabled = enabled, role = Role.Button, onValueChange = { onClick() })
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(22.dp)) { drawIcon(icon, Rect(0f, 0f, size.width, size.height), ink) }
+        Text(caption, style = MaterialTheme.typography.labelSmall, color = ink, maxLines = 1)
+    }
 }

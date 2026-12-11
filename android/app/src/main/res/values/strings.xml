@@ -173,4 +173,9 @@
     <string name="pane_media_tip">The library, and the RetroStore\'s titles.</string>
     <string name="pane_storage_tip">The drives and the decks, recording, and the printer.</string>
     <string name="pane_debugger_tip">The registers, the disassembly and memory.</string>
+    <string name="open">open</string>
+    <string name="folded">folded</string>
+    <string name="write_back">Write Back</string>
+    <string name="speaker">Speaker</string>
+    <string name="cassette">Cassette</string>
 </resources>

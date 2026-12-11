@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,9 @@ fun DebuggerPane(machine: Machine) {
         }
     }
 
+    var registersOpen by rememberSaveable { mutableStateOf(true) }
+    var listingOpen by rememberSaveable { mutableStateOf(true) }
+    var memoryOpen by rememberSaveable { mutableStateOf(true) }
     Column(Modifier.fillMaxWidth()) {
         // The editor's strip draws the same five, in a row.
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -80,10 +84,11 @@ fun DebuggerPane(machine: Machine) {
         // A halted processor and dropped audio frames: read every frame and shown nowhere.
         debug.condition?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
 
-        Heading(stringResource(R.string.registers))
-        RegisterPills(debug.groups, debug.flash)
+        Fold(stringResource(R.string.registers), summary = null, open = registersOpen, onToggle = { registersOpen = !registersOpen }) {
+            RegisterPills(debug.groups, debug.flash)
+        }
 
-        Heading(stringResource(R.string.disassembly))
+        Fold(stringResource(R.string.disassembly), summary = null, open = listingOpen, onToggle = { listingOpen = !listingOpen }) {
         OutlinedTextField(
             value = at,
             // Hex digits only, as the memory pane keeps them: any letter got in, and a field
@@ -94,8 +99,9 @@ fun DebuggerPane(machine: Machine) {
             modifier = Modifier.fillMaxWidth(),
         )
         Text(listing, style = Mono)
+        }
 
-        Heading(stringResource(R.string.memory))
+        Fold(stringResource(R.string.memory), summary = null, open = memoryOpen, onToggle = { memoryOpen = !memoryOpen }) {
         OutlinedTextField(
             value = memAt,
             onValueChange = { memAt = hexOnly(it) },
@@ -113,5 +119,6 @@ fun DebuggerPane(machine: Machine) {
             },
             style = Mono,
         )
+        }
     }
 }

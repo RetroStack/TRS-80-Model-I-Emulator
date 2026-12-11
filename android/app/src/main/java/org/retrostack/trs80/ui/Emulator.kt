@@ -303,7 +303,13 @@ internal fun Emulator(
                 onFilesChanged = { files = library(machine.root) },
                 adding = addingFile.value,
             )
-            InspectorPane.STORAGE -> StoragePane(machine, details) { files = library(machine.root) }
+            InspectorPane.STORAGE -> StoragePane(
+                machine,
+                details,
+                sound = soundOn,
+                onSound = { sound(it) },
+                disksDirty = disksDirty,
+            ) { files = library(machine.root) }
             InspectorPane.DEBUGGER -> DebuggerPane(machine)
         }
     }

@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -246,14 +247,35 @@ fun MediaPane(
  * done to it, recording from the cassette port, and what the printer printed.
  */
 @Composable
-fun StoragePane(machine: Machine, details: JSONObject, onFilesChanged: () -> Unit) {
+fun StoragePane(
+    machine: Machine,
+    details: JSONObject,
+    sound: Boolean,
+    onSound: (Boolean) -> Unit,
+    disksDirty: Boolean,
+    onFilesChanged: () -> Unit,
+) {
     val disk = details.optJSONObject("disk")
     val diskFitted = disk?.optBoolean("fitted", false) ?: false
     val drives = disk?.optJSONArray("drives")
     val cassette = details.optJSONObject("cassette")
     val decks = cassette?.optJSONArray("decks")
+    var drivesOpen by rememberSaveable { mutableStateOf(true) }
+    var cassetteOpen by rememberSaveable { mutableStateOf(true) }
+    var printerOpen by rememberSaveable { mutableStateOf(true) }
+    val loaded = (0 until (drives?.length() ?: 0)).count { drives!!.getJSONObject(it).text("label") != null }
     Column(Modifier.fillMaxWidth()) {
-        Heading(stringResource(R.string.drives))
+        // What acts on everything here at once, as the desktop's pane opens with them.
+        Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Tile(Icon.WRITE_DISKS, stringResource(R.string.write_back), enabled = disksDirty) { machine.flushDisks() }
+            Tile(Icon.SPEAKER, stringResource(R.string.speaker), on = sound) { onSound(!sound) }
+        }
+        Fold(
+            stringResource(R.string.drives),
+            summary = if (!diskFitted) null else "$loaded in",
+            open = drivesOpen,
+            onToggle = { drivesOpen = !drivesOpen },
+        ) {
         if (!diskFitted) {
             Text(
                 "No floppy controller fitted. Switch one on in Settings — the controller " +
@@ -293,7 +315,8 @@ fun StoragePane(machine: Machine, details: JSONObject, onFilesChanged: () -> Uni
             }
         }
 
-        Heading(stringResource(R.string.decks))
+        }
+        Fold(stringResource(R.string.cassette), summary = null, open = cassetteOpen, onToggle = { cassetteOpen = !cassetteOpen }) {
         for (i in 0 until (decks?.length() ?: 0)) {
             val d = decks!!.getJSONObject(i)
             // Deck 1 only where an Expansion Interface can select it.
@@ -316,7 +339,12 @@ fun StoragePane(machine: Machine, details: JSONObject, onFilesChanged: () -> Uni
                 onFilesChanged()
             },
         )
-        PrinterRow(details.optJSONObject("printout"), machine::printout, machine::clearPrintout)
+        }
+        details.optJSONObject("printout")?.takeIf { it.optBoolean("capturing") }?.let { printout ->
+            Fold(stringResource(R.string.printer), summary = printout.optString("line"), open = printerOpen, onToggle = { printerOpen = !printerOpen }) {
+                PrinterRow(printout, machine::printout, machine::clearPrintout)
+            }
+        }
     }
 }
 
@@ -442,7 +470,6 @@ private fun PrinterRow(printout: JSONObject?, text: () -> String, onClear: () ->
     val dropped = printout.optLong("dropped")
     // Read again only when the count moves, not every time the sheet redraws.
     val shown = remember(held, dropped) { text() }
-    Heading(stringResource(R.string.printer))
     Text(
         printout.optString("line"),
         fontSize = 12.sp,

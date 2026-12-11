@@ -60,6 +60,18 @@ pub(crate) fn themed(ui: &egui::Ui) {
     ui.ctx().request_repaint();
 }
 
+/// Tab, pressed a few times, focuses nothing in the harness: the rule for the machine's window,
+/// where a control holding the focus would take the keys from the machine.
+pub(crate) fn tab_focuses_nothing<S>(harness: &mut egui_kittest::Harness<'_, S>) {
+    harness.run();
+    for _ in 0..4 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused = harness.ctx.memory(|m| m.focused());
+        assert!(focused.is_none(), "Tab focused {focused:?}");
+    }
+}
+
 /// What the status bar is saying, or nothing.
 pub(crate) fn said(app: &App) -> String {
     app.status

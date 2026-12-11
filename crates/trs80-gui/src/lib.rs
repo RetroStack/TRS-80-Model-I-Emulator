@@ -12,6 +12,7 @@ mod chat;
 mod courier;
 mod debugger;
 mod editor;
+mod form;
 mod icons;
 mod input;
 mod keymap;
@@ -1765,6 +1766,7 @@ mod tests {
         own!("editor/panel.rs"),
         own!("editor/tip.rs"),
         own!("editor/tests.rs"),
+        own!("form.rs"),
         own!("icons.rs"),
         own!("input.rs"),
         own!("keymap.rs"),

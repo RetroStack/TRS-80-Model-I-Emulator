@@ -82,7 +82,7 @@ pub(crate) enum Focus {
 }
 
 impl Focus {
-    fn sense(self) -> egui::Sense {
+    pub(crate) fn sense(self) -> egui::Sense {
         match self {
             // `Sense::click()` is `CLICK | FOCUSABLE`.
             Focus::Takes => egui::Sense::click(),

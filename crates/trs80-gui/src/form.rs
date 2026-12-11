@@ -1,0 +1,391 @@
+//! The pieces a form is made of, as Lectern's grouped forms have them: a section is a rounded box
+//! on the group colour with a heading above and a footnote below; a row inside it has its label
+//! on the left and its control on the right, a hairline between one row and the next; an "i"
+//! beside a label holds the longer explanation. A switch and a segmented control complete the
+//! first half of the set.
+//!
+//! Every piece says what it is to a screen reader in egui's own words — a switch is a checkbox,
+//! a segment a selectable label — so a test that finds a control by its role and label finds it
+//! here too. Every piece that can be clicked takes a [`Focus`]: `Never` in the machine's window,
+//! where a control that took the keyboard would leave the machine deaf, and `Takes` in Settings,
+//! a window of its own.
+//!
+//! Ported from Arduino_Workbench's `theme/form.rs`, its translation of Lectern into this same
+//! egui.
+
+// Nothing draws with these yet: the inspector's panes and the Settings window are built on them
+// in the steps after this one. `expect` rather than `allow`, so the build fails once every piece
+// has a caller and this line is due to go.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the form kit's callers arrive with the inspector and Settings"
+    )
+)]
+
+use crate::theme::Palette;
+use crate::Focus;
+use egui::{pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Response, Stroke, Ui};
+use egui::{WidgetInfo, WidgetType};
+
+/// The space a section takes from the next.
+pub(crate) const SECTION_GAP: f32 = 16.0;
+
+/// A row's least height: a control's, and a little air.
+pub(crate) const ROW_HEIGHT: f32 = 28.0;
+
+/// A section's or a pane's heading: 13 points, bold.
+pub(crate) fn headline() -> FontId {
+    FontId::new(13.0, crate::theme::bold())
+}
+
+/// `font` as `ctx` can draw it: in the text's own family when its family has no fonts there,
+/// as on a context the look was never installed on (a test drawing one widget alone), where a
+/// bold heading would otherwise panic.
+pub(crate) fn bound(ctx: &egui::Context, font: FontId) -> FontId {
+    let known = ctx.fonts(|f| f.families().contains(&font.family));
+    match known {
+        true => font,
+        false => FontId::proportional(font.size),
+    }
+}
+
+/// The rows of one section, which [`section`] hands its body.
+pub(crate) struct Rows<'a> {
+    ui: &'a mut Ui,
+    rows: usize,
+    focus: Focus,
+}
+
+impl Rows<'_> {
+    /// A row: `label` on the left, with an "i" holding `info` when there is one, and what `add`
+    /// draws on the right. The label's response, so a field can be read out under it.
+    pub(crate) fn row<R>(
+        &mut self,
+        label: &str,
+        info: Option<&str>,
+        add: impl FnOnce(&mut Ui, &Response) -> R,
+    ) -> R {
+        self.rule();
+        let focus = self.focus;
+        let ui = &mut *self.ui;
+        ui.horizontal(|ui| {
+            ui.set_min_height(ROW_HEIGHT);
+            let said = ui.label(label);
+            if let Some(info) = info {
+                info_button(ui, label, info, focus);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| add(ui, &said))
+                .inner
+        })
+        .inner
+    }
+
+    /// A row that is all one thing: a note, a list, a button standing alone.
+    pub(crate) fn full<R>(&mut self, add: impl FnOnce(&mut Ui) -> R) -> R {
+        self.rule();
+        let ui = &mut *self.ui;
+        ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(ROW_HEIGHT);
+            add(ui)
+        })
+        .inner
+    }
+
+    /// The `Ui` the rows are drawn in, for what is neither: a grid, a scroll area.
+    pub(crate) fn ui(&mut self) -> &mut Ui {
+        self.ui
+    }
+
+    /// A hairline before every row but the first.
+    fn rule(&mut self) {
+        if self.rows > 0 {
+            let ui = &mut *self.ui;
+            let line = Palette::of(ui.visuals()).line;
+            let width = ui.available_width();
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), egui::Sense::hover());
+            ui.painter()
+                .hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, line));
+        }
+        self.rows += 1;
+    }
+}
+
+/// A section: `header` above the box in bold, the rows `add` draws inside it, and `footer` under
+/// it in the caption size. A section with one part says what it is in its "i" instead of a
+/// heading, as Lectern's do, so either may be left out. `focus` is passed to the "i"s.
+pub(crate) fn section<R>(
+    ui: &mut Ui,
+    header: Option<&str>,
+    footer: Option<&str>,
+    focus: Focus,
+    add: impl FnOnce(&mut Rows<'_>) -> R,
+) -> R {
+    let p = Palette::of(ui.visuals());
+    if let Some(header) = header {
+        ui.label(egui::RichText::new(header).font(bound(ui.ctx(), headline())));
+    }
+    let inner = egui::Frame::new()
+        .fill(p.group)
+        .stroke(Stroke::new(1.0_f32, p.line))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 2.0;
+            add(&mut Rows { ui, rows: 0, focus })
+        })
+        .inner;
+    if let Some(footer) = footer {
+        ui.add_space(2.0);
+        let text = egui::RichText::new(footer)
+            .font(crate::theme::caption())
+            .color(p.secondary);
+        ui.add(egui::Label::new(text).wrap());
+    }
+    ui.add_space(SECTION_GAP);
+    inner
+}
+
+/// An "i" for the longer word about `about`: the word on hover, and in a popup on a click. Read
+/// out as "About {about}".
+pub(crate) fn info_button(ui: &mut Ui, about: &str, text: &str, focus: Focus) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(16.0, 16.0), focus.sense());
+    let said = format!("About {about}");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &said));
+    if ui.is_rect_visible(rect) {
+        let p = Palette::of(ui.visuals());
+        let ink = if response.hovered() {
+            p.text
+        } else {
+            p.secondary
+        };
+        let painter = ui.painter();
+        let c = rect.center();
+        painter.circle_stroke(c, 6.5, Stroke::new(1.2_f32, ink));
+        // The "i" drawn, so no font has to carry a circled letter.
+        painter.circle_filled(pos2(c.x, c.y - 3.2), 1.0, ink);
+        painter.line_segment(
+            [pos2(c.x, c.y - 1.0), pos2(c.x, c.y + 3.8)],
+            Stroke::new(1.4_f32, ink),
+        );
+    }
+    let response = response.on_hover_text(text);
+    egui::Popup::from_toggle_button_response(&response)
+        .width(300.0)
+        .show(|ui| {
+            ui.set_max_width(300.0);
+            ui.add(egui::Label::new(text).wrap());
+        });
+    response
+}
+
+/// A switch for `on`, read out as a checkbox named `name`: the accent when on, a grey when off.
+/// Whether it was flipped is on the response.
+pub(crate) fn switch(ui: &mut Ui, on: &mut bool, name: &str, focus: Focus) -> Response {
+    let size = vec2(36.0, 20.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, focus.sense());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let state = *on;
+    response
+        .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), state, name));
+    if ui.is_rect_visible(rect) {
+        let p = Palette::of(ui.visuals());
+        let t = ui.ctx().animate_bool_responsive(response.id, state);
+        let off = if ui.visuals().dark_mode {
+            Color32::from_gray(0x5A)
+        } else {
+            Color32::from_gray(0xD9)
+        };
+        let track = egui::lerp(egui::Rgba::from(off)..=egui::Rgba::from(p.accent), t);
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(10), Color32::from(track));
+        let r = rect.height() / 2.0 - 2.0;
+        let x = egui::lerp(rect.left() + r + 2.0..=rect.right() - r - 2.0, t);
+        let knob = pos2(x, rect.center().y);
+        painter.circle_filled(knob + vec2(0.0, 0.5), r, Color32::from_black_alpha(40));
+        painter.circle_filled(knob, r, Color32::WHITE);
+    }
+    response
+}
+
+/// A segmented control: one segment per choice, each as wide as its name, the chosen one raised.
+/// Each is read out as a selectable label, so `get_by_label` finds it as it found the old tab
+/// rows. Whether the choice changed.
+pub(crate) fn segmented<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    choices: &[(T, &str)],
+    focus: Focus,
+) -> bool {
+    let p = *Palette::of(ui.visuals());
+    let dark = ui.visuals().dark_mode;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let pad = 10.0;
+    let widths: Vec<f32> = (choices.iter())
+        .map(|(_, label)| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_string(), font.clone(), p.text);
+            galley.size().x + 2.0 * pad
+        })
+        .collect();
+    let height = ui.spacing().interact_size.y;
+    let total = vec2(widths.iter().sum::<f32>() + 4.0, height);
+    let (outer, _) = ui.allocate_exact_size(total, egui::Sense::hover());
+    let track = if dark {
+        Color32::from_gray(0x36)
+    } else {
+        Color32::from_gray(0xDE)
+    };
+    ui.painter()
+        .rect_filled(outer, CornerRadius::same(7), track);
+    let mut changed = false;
+    let mut x = outer.left() + 2.0;
+    for ((choice, label), w) in choices.iter().zip(widths) {
+        let rect = egui::Rect::from_min_size(pos2(x, outer.top() + 2.0), vec2(w, height - 4.0));
+        x += w;
+        let id = ui.id().with(("segment", label));
+        let response = ui.interact(rect, id, focus.sense());
+        let chosen = *value == *choice;
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), chosen, *label)
+        });
+        if response.clicked() && !chosen {
+            *value = *choice;
+            changed = true;
+        }
+        let painter = ui.painter();
+        if chosen {
+            painter.rect_filled(
+                rect.translate(vec2(0.0, 0.5)),
+                5,
+                Color32::from_black_alpha(30),
+            );
+            let raised = if dark {
+                Color32::from_gray(0x63)
+            } else {
+                Color32::WHITE
+            };
+            painter.rect_filled(rect, 5, raised);
+        } else if response.hovered() {
+            painter.rect_filled(rect, 5, p.text.gamma_multiply(0.06));
+        }
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            *label,
+            font.clone(),
+            p.text,
+        );
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::Harness;
+
+    struct Form {
+        on: bool,
+        part: u8,
+    }
+
+    fn harness(focus: Focus) -> Harness<'static, Form> {
+        Harness::builder()
+            .with_size(egui::vec2(600.0, 400.0))
+            .build_state(
+                move |ctx, f: &mut Form| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        crate::testkit::themed(ui);
+                        section(
+                            ui,
+                            Some("Display"),
+                            Some("Said under the box."),
+                            focus,
+                            |rows| {
+                                rows.row("Scanline Gaps", None, |ui, _| {
+                                    switch(ui, &mut f.on, "Scanline Gaps", focus)
+                                });
+                                rows.row("Part", Some("Which part of the tab shows."), |ui, _| {
+                                    segmented(
+                                        ui,
+                                        &mut f.part,
+                                        &[(0, "ROMs"), (1, "Characters")],
+                                        focus,
+                                    )
+                                });
+                                rows.full(|ui| ui.label("A note on a row of its own."));
+                                rows.ui().label("Drawn straight into the box.");
+                            },
+                        );
+                    });
+                },
+                Form { on: false, part: 0 },
+            )
+    }
+
+    /// Each piece is found by its role and its label, and does what it says when clicked.
+    #[test]
+    fn the_pieces_read_out_and_work() {
+        let mut h = harness(Focus::Never);
+        h.run();
+        h.get_by_label("Display");
+        h.get_by_label("Said under the box.");
+        h.get_by_label("About Part");
+        h.get_by_label("A note on a row of its own.");
+        h.get_by_label("Drawn straight into the box.");
+
+        let toggled = |h: &Harness<'_, Form>, role: Role, label: &str| {
+            h.get_by_role_and_label(role, label)
+                .accesskit_node()
+                .toggled()
+                == Some(Toggled::True)
+        };
+        assert!(!toggled(&h, Role::CheckBox, "Scanline Gaps"));
+        h.get_by_role_and_label(Role::CheckBox, "Scanline Gaps")
+            .click();
+        h.run();
+        assert!(h.state().on);
+        assert!(toggled(&h, Role::CheckBox, "Scanline Gaps"));
+
+        h.get_by_label("Characters").click();
+        h.run();
+        assert_eq!(h.state().part, 1);
+        assert!(h.get_by_label("Characters").accesskit_node().toggled() == Some(Toggled::True));
+        assert!(h.get_by_label("ROMs").accesskit_node().toggled() != Some(Toggled::True));
+    }
+
+    /// The "i" shows its word in a popup when clicked.
+    #[test]
+    fn the_info_button_opens_its_word() {
+        let mut h = harness(Focus::Never);
+        h.run();
+        assert!(h.query_by_label("Which part of the tab shows.").is_none());
+        h.get_by_label("About Part").click();
+        h.run();
+        h.get_by_label("Which part of the tab shows.");
+    }
+
+    /// In the machine's window Tab lands on none of the pieces, so the machine keeps the keys; in
+    /// Settings, a window of its own, it reaches them.
+    #[test]
+    fn tab_reaches_the_pieces_only_where_they_take_the_focus() {
+        crate::testkit::tab_focuses_nothing(&mut harness(Focus::Never));
+        let mut h = harness(Focus::Takes);
+        h.run();
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert!(
+            h.ctx.memory(|m| m.focused()).is_some(),
+            "Tab should reach a piece that takes the focus"
+        );
+    }
+}

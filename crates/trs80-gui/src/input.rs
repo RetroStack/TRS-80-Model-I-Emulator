@@ -110,6 +110,11 @@ impl App {
         for text in pasted(&events, to_widget) {
             self.paste_into_machine(&text);
         }
+        // Copy with the machine in front copies its screen: Ctrl-C does it where there is no
+        // menu bar to take the key.
+        if !to_widget && events.iter().any(|e| matches!(e, egui::Event::Copy)) {
+            self.copy_screen_text(ctx);
+        }
         let shift = ctx.input(|i| i.modifiers.shift);
         keyboard_posts(
             &events,

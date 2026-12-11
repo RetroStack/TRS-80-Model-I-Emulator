@@ -13,7 +13,7 @@ use trs80_host::MachineView;
 
 /// The order the commands sit in their menus: the table's own order is the one that keeps a key
 /// before any key that contains it, which is not the order a person reads.
-const ORDER: [Command; 29] = [
+const ORDER: [Command; 35] = [
     Command::Settings,
     Command::NewSource,
     Command::Open,
@@ -25,6 +25,12 @@ const ORDER: [Command; 29] = [
     Command::LoadState,
     Command::WriteDisksBack,
     Command::SaveScreenshot,
+    Command::Undo,
+    Command::Redo,
+    Command::Cut,
+    Command::Copy,
+    Command::Paste,
+    Command::SelectAll,
     Command::PauseResume,
     Command::Reset,
     Command::PowerCycle,
@@ -46,9 +52,10 @@ const ORDER: [Command; 29] = [
 ];
 
 /// The menus, left to right.
-const MENUS: [(Menu, &str); 7] = [
+const MENUS: [(Menu, &str); 8] = [
     (Menu::App, "TRS-80"),
     (Menu::File, "File"),
+    (Menu::Edit, "Edit"),
     (Menu::Machine, "Machine"),
     (Menu::Debug, "Debug"),
     (Menu::Build, "Build"),
@@ -442,6 +449,40 @@ mod tests {
     fn tab_lands_on_nothing_in_the_band() {
         let mut h = band();
         crate::testkit::tab_focuses_nothing(&mut h);
+        h.state().0.session.shutdown();
+    }
+
+    /// Opening a menu in the band takes the keyboard from the field that had it; an edit chosen
+    /// there gives it back and reaches the field, as the macOS menu bar's do.
+    #[test]
+    fn an_edit_from_the_band_reaches_the_field_the_menu_took_the_keyboard_from() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        app.clipboard = || Some("HELLO".into());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 500.0))
+            .build_ui_state(
+                |ui, (app, text): &mut (App, String)| {
+                    app.take_edit(ui.ctx(), egui::ViewportId::ROOT);
+                    app.remember_field(ui.ctx());
+                    let view = (**app.session.view()).clone();
+                    let facts = app.facts(&view, ui.ctx());
+                    app.menu_band(ui, &view, &facts);
+                    ui.add(egui::TextEdit::singleline(text).id_salt("field"));
+                },
+                (app, String::new()),
+            );
+        h.run();
+        h.get_by_role(egui::accesskit::Role::TextInput).click();
+        h.run();
+        h.get_by_label("Edit").click();
+        h.run();
+        h.get_by_label_contains("Paste").click();
+        h.run();
+        assert_eq!(h.state().1, "HELLO");
         h.state().0.session.shutdown();
     }
 }

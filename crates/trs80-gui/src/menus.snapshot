@@ -14,6 +14,14 @@
   Write Disks Back  [Option+Cmd+S]  (greyed: nothing to write: every mounted disk matches its file)
   ---
   Save Screenshot…  [Cmd+E]
+== Edit ==
+  Undo  [Cmd+Z]  (greyed: no text field has the keyboard)
+  Redo  [Shift+Cmd+Z]  (greyed: no text field has the keyboard)
+  ---
+  Cut  [Cmd+X]  (greyed: no text field has the keyboard)
+  Copy Screen Text  [Cmd+C]
+  Paste  [Cmd+V]
+  Select All  [Cmd+A]  (greyed: no text field has the keyboard)
 == Machine ==
   Pause  [Cmd+P]
   Reset  [F5]
@@ -57,6 +65,14 @@
   Save Screenshot…  [Ctrl+E]
   ---
   Settings…  [Ctrl+,]
+== Edit ==
+  Undo  [Ctrl+Z]  (greyed: no text field has the keyboard)
+  Redo  [Ctrl+Shift+Z]  (greyed: no text field has the keyboard)
+  ---
+  Cut  [Ctrl+X]  (greyed: no text field has the keyboard)
+  Copy Screen Text  [Ctrl+C]
+  Paste  [Ctrl+V]
+  Select All  [Ctrl+A]  (greyed: no text field has the keyboard)
 == Machine ==
   Pause  [Ctrl+P]
   Reset  [F5]

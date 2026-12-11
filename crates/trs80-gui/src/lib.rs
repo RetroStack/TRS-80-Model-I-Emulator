@@ -12,6 +12,7 @@ mod chat;
 mod commands;
 mod courier;
 mod debugger;
+mod edit;
 mod editor;
 mod form;
 mod icons;
@@ -269,6 +270,15 @@ pub(crate) struct App {
     /// in.
     #[cfg(target_os = "macos")]
     pub(crate) menubar: Option<menubar::MenuBar>,
+    /// An Edit menu choice waiting for the window it is for.
+    pub(crate) pending_edit: Option<edit::Pending>,
+    /// The field that last had the main window's keyboard, for an edit chosen from the menu
+    /// band, which takes it.
+    pub(crate) last_field: Option<egui::Id>,
+    /// Whether a field had the keyboard in Settings' window at its last pass.
+    pub(crate) setup_typing: bool,
+    /// Where Paste reads the clipboard: the system's, or a test's.
+    pub(crate) clipboard: fn() -> Option<String>,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
     /// which writes disks back after the window has gone.
     pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
@@ -427,6 +437,10 @@ impl App {
             version: env!("CARGO_PKG_VERSION"),
             #[cfg(target_os = "macos")]
             menubar: None,
+            pending_edit: None,
+            last_field: None,
+            setup_typing: false,
+            clipboard: edit::clipboard,
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
             // select-all and Backspace put the old address back under the caret.
@@ -679,6 +693,9 @@ impl eframe::App for App {
         }
         #[cfg(target_os = "macos")]
         self.run_menu_choices(ctx, &view);
+        // An edit chosen from a menu, handed to this window before anything in it is drawn.
+        self.take_edit(ctx, egui::ViewportId::ROOT);
+        self.remember_field(ctx);
         self.hotkeys(ctx, &view);
         self.handle_input(ctx, &view);
         self.refresh_texture(ctx, &view);
@@ -1768,6 +1785,7 @@ mod tests {
         own!("chat/tests.rs"),
         own!("courier.rs"),
         own!("debugger.rs"),
+        own!("edit.rs"),
         own!("editor/mod.rs"),
         own!("editor/caret.rs"),
         own!("editor/gutter.rs"),

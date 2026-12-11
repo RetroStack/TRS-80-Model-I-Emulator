@@ -115,6 +115,18 @@
   Label write disks with unsaved changes back to their files
   Label Cmd+, / Ctrl+,
   Label open or close Settings
+  Label Cmd+Z / Ctrl+Z
+  Label undo, in the field that has the keyboard
+  Label Shift+Cmd+Z / Ctrl+Shift+Z
+  Label redo, in the field that has the keyboard
+  Label Cmd+X / Ctrl+X
+  Label cut the selection
+  Label Cmd+C / Ctrl+C
+  Label copy the selection, or the screen's text
+  Label Cmd+V / Ctrl+V
+  Label paste into the field that has the keyboard, or type it into the machine
+  Label Cmd+A / Ctrl+A
+  Label select everything in the field
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
 == Machine ==
   Button General

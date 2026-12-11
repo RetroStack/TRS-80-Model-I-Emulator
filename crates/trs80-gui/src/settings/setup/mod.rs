@@ -119,6 +119,11 @@ fn tick(ui: &mut egui::Ui, now: bool, text: &str, name: &str) -> (egui::Response
     (response, changed)
 }
 
+/// Settings' own window, when the backend gives it one.
+pub(crate) fn viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("trs80-setup")
+}
+
 impl App {
     pub(crate) fn setup_window(&mut self, ctx: &egui::Context, view: &MachineView) {
         if !self.show_setup {
@@ -126,13 +131,17 @@ impl App {
             self.confirm_restart = false;
             return;
         }
-        let id = egui::ViewportId::from_hash_of("trs80-setup");
+        let id = viewport_id();
         let builder = egui::ViewportBuilder::default()
             .with_title(TITLE)
             .with_inner_size([640.0, 520.0])
             // The tabs wrap below this, and the footer's buttons still fit on their row.
             .with_min_inner_size(MIN_SETUP);
         ctx.show_viewport_immediate(id, builder, |ctx, class| {
+            if class != egui::ViewportClass::Embedded {
+                // An edit chosen from a menu with this window in front, to its focused field.
+                self.take_edit(ctx, id);
+            }
             if class == egui::ViewportClass::Embedded {
                 // No multi-window backend. A floating window is worse — it covers the
                 // screen — but it is better than the settings being unreachable.
@@ -149,6 +158,7 @@ impl App {
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_setup = false;
                 }
+                self.setup_typing = ctx.memory(|m| m.focused().is_some());
             }
         });
     }

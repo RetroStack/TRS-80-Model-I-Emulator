@@ -95,6 +95,9 @@ pub(crate) struct Editor {
     pub(crate) pane: Pane,
     /// Whether the bottom panel is open, or folded down to its tabs.
     pub(crate) panel_open: bool,
+    /// Whether a field had the keyboard in the assembler's window at its last pass, for the
+    /// Edit menu.
+    pub(crate) typing: bool,
     /// What the editor last did, for its status bar: kept until the next thing it does.
     pub(crate) said: Option<Said>,
     /// The memory browser's own state.
@@ -133,6 +136,7 @@ impl Default for Editor {
             seen: None,
             pane: Pane::default(),
             panel_open: true,
+            typing: false,
             said: None,
             memory: crate::browser::Memory::default(),
             errors_seen: 0,
@@ -329,6 +333,8 @@ impl App {
                     .show(ctx, |ui| toggled = self.editor_layout(ui, view));
                 self.show_editor = open;
             } else {
+                // An edit chosen from a menu with this window in front, to its focused field.
+                self.take_edit(ctx, id);
                 // Its own shortcuts, from its own input: the main window never sees them.
                 self.editor_shortcuts(ctx, view);
                 egui::CentralPanel::default()
@@ -337,6 +343,7 @@ impl App {
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_editor = false;
                 }
+                self.editor.typing = ctx.memory(|m| m.focused().is_some());
             }
         });
         if let Some(line) = toggled {

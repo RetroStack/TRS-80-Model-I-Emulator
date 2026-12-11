@@ -60,6 +60,12 @@ pub(crate) enum Command {
     FullScreen,
     Assembler,
     AssemblerChat,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 /// The menu a command sits in.
@@ -68,6 +74,7 @@ pub(crate) enum Menu {
     /// The application's own menu on macOS; on Windows and Linux its items go under File.
     App,
     File,
+    Edit,
     Machine,
     Debug,
     Build,
@@ -142,7 +149,7 @@ impl Command {
     /// whether or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first, and
     /// F12 would take Shift+F12. The ones with Cmd or Ctrl come first, in the order the Input
     /// tab lists them.
-    pub(crate) const ALL: [Command; 29] = [
+    pub(crate) const ALL: [Command; 35] = [
         Command::PauseResume,
         Command::StepOver,
         Command::Step,
@@ -159,6 +166,12 @@ impl Command {
         Command::FullScreen,
         Command::WriteDisksBack,
         Command::Settings,
+        Command::Undo,
+        Command::Redo,
+        Command::Cut,
+        Command::Copy,
+        Command::Paste,
+        Command::SelectAll,
         Command::QuarterSpeed,
         Command::AuthenticSpeed,
         Command::FourTimes,
@@ -404,6 +417,56 @@ impl Command {
                 f(Key::F9),
                 "show or hide the debugger",
             ),
+            // The keys every text field already answers to. The window leaves them to egui; the
+            // macOS menu bar takes them, and hands each edit to the field that has the keyboard.
+            Undo => same(
+                "Undo",
+                Menu::Edit,
+                0,
+                Scope::Both,
+                keys(CMD, Key::Z),
+                "undo, in the field that has the keyboard",
+            ),
+            Redo => same(
+                "Redo",
+                Menu::Edit,
+                0,
+                Scope::Both,
+                keys(SHIFT_CMD, Key::Z),
+                "redo, in the field that has the keyboard",
+            ),
+            Cut => same(
+                "Cut",
+                Menu::Edit,
+                1,
+                Scope::Both,
+                keys(CMD, Key::X),
+                "cut the selection",
+            ),
+            Copy => same(
+                "Copy",
+                Menu::Edit,
+                1,
+                Scope::Both,
+                keys(CMD, Key::C),
+                "copy the selection, or the screen's text",
+            ),
+            Paste => same(
+                "Paste",
+                Menu::Edit,
+                1,
+                Scope::Both,
+                keys(CMD, Key::V),
+                "paste into the field that has the keyboard, or type it into the machine",
+            ),
+            SelectAll => same(
+                "Select All",
+                Menu::Edit,
+                1,
+                Scope::Both,
+                keys(CMD, Key::A),
+                "select everything in the field",
+            ),
             FullScreen => spec(
                 "Enter Full Screen",
                 Menu::View,
@@ -509,11 +572,13 @@ impl Command {
             .filter(|c| c.keys(MAC).is_some() && !c.on_function_key())
     }
 
-    /// What the command is called now: Pause or Resume, Enter or Exit Full Screen.
+    /// What the command is called now: Pause or Resume, Enter or Exit Full Screen, and Copy
+    /// Screen Text while the machine has the keyboard.
     pub(crate) fn title(self, facts: &Facts) -> &'static str {
         match self {
             Command::PauseResume if facts.bar.paused => "Resume",
             Command::FullScreen if facts.bar.fullscreen => "Exit Full Screen",
+            Command::Copy if !facts.typing => "Copy Screen Text",
             other => other.spec().title,
         }
     }
@@ -540,6 +605,9 @@ impl Command {
             Command::SaveSourceAs => need(ready.build, "nothing to save yet"),
             Command::Compile | Command::CompileAndRun | Command::Load => {
                 need(ready.build, "nothing to assemble yet")
+            }
+            Command::Undo | Command::Redo | Command::Cut | Command::SelectAll => {
+                need(facts.typing, "no text field has the keyboard")
             }
             _ => Ok(()),
         }
@@ -578,6 +646,8 @@ pub(crate) struct Facts {
     pub(crate) bar: Bar,
     pub(crate) speed: Speed,
     pub(crate) source: crate::editor::Ready,
+    /// Whether a text field has the keyboard in the window in front.
+    pub(crate) typing: bool,
 }
 
 impl From<Action> for Command {
@@ -633,6 +703,7 @@ impl App {
             bar: self.bar(view, ctx),
             speed: view.speed,
             source: self.editor_ready(),
+            typing: self.typing(ctx),
         }
     }
 
@@ -708,6 +779,12 @@ impl App {
                 self.editor.pane = crate::editor::Pane::Chat;
                 self.editor.panel_open = true;
             }
+            Command::Undo
+            | Command::Redo
+            | Command::Cut
+            | Command::Copy
+            | Command::Paste
+            | Command::SelectAll => self.edit(command, ctx),
         }
     }
 
@@ -715,7 +792,8 @@ impl App {
     /// this sees them.
     pub(crate) fn run_keys(&mut self, ctx: &egui::Context, view: &MachineView, here: Scope) {
         for command in Command::ALL {
-            if !command.spec().scope.includes(here) {
+            // The edits' keys are every text field's, and egui's to turn into edits.
+            if !command.spec().scope.includes(here) || command.spec().menu == Menu::Edit {
                 continue;
             }
             for keys in command.all_keys(MAC) {
@@ -856,7 +934,10 @@ mod tests {
                         let shared = [Scope::Main, Scope::Assembler]
                             .into_iter()
                             .any(|w| a.spec().scope.includes(w) && b.spec().scope.includes(w));
+                        // The edits are never run from keys, so their order does not matter.
+                        let edits = a.spec().menu == Menu::Edit || b.spec().menu == Menu::Edit;
                         let contains = shared
+                            && !edits
                             && ka.logical_key == kb.logical_key
                             && ka.modifiers.shift
                             && !kb.modifiers.shift;
@@ -890,8 +971,9 @@ mod tests {
                 for k in c.all_keys(mac) {
                     let held = k.modifiers.command || k.modifiers.ctrl || k.modifiers.mac_cmd;
                     let editing = [Key::Z, Key::X, Key::C, Key::V, Key::A, Key::Y];
+                    let edit = c.spec().menu == Menu::Edit;
                     assert!(
-                        !(held && editing.contains(&k.logical_key)),
+                        edit || !(held && editing.contains(&k.logical_key)),
                         "{c:?} takes a text-editing key on mac={mac}"
                     );
                 }

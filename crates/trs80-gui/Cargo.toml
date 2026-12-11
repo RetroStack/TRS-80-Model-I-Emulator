@@ -48,6 +48,9 @@ egui = "=0.32.3"
 # this before egui is handed it, because egui panics on a font it cannot read. The version egui's
 # own epaint already takes, so it adds nothing to the build.
 ab_glyph = "0.2.32"
+# The Edit menu's Paste reads the clipboard: on macOS the menu bar takes Cmd-V before egui can,
+# and a menu item has no key event to turn into a paste. The version egui-winit already takes.
+arboard = { version = "3.6.1", default-features = false }
 # Native file dialogs. `xdg-portal` rather than the default set: on Linux it talks to
 # the desktop portal over DBus instead of linking GTK, so this adds no pkg-config native
 # dependency of the kind the workspace warns about for cpal. It only ever builds with the

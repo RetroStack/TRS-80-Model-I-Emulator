@@ -525,41 +525,24 @@ mod tests {
         stops
     }
 
-    /// In a restyled pane Tab reaches nothing but its text fields: every other control there is
+    /// In every pane Tab reaches nothing but the text fields: every other control there is
     /// clicked and never focused, as the toolbar's are, so even without the main window's hold
-    /// on Tab nothing but a field could take the keys from the machine.
-    fn tab_reaches_only_fields(pane: Pane, part: crate::library::MediaTab) {
-        let stops = tab_stops(pane, part);
-        let others: Vec<&String> = stops
-            .iter()
-            .filter(|s| !s.starts_with("TextInput"))
-            .collect();
-        assert!(
-            others.is_empty(),
-            "{} ({part:?}): Tab reached {others:?}",
-            pane.name()
-        );
-    }
-
-    /// The Media pane's parts, folds, buttons and rows are clicked, never focused.
+    /// on Tab ([`crate::input::hold_tab`]) nothing but a field could take the keys from the
+    /// machine. Each pane's buttons, tiles, folds, switches and pickers were focusable once.
     #[test]
-    fn tab_reaches_only_the_media_panes_fields() {
-        use crate::library::MediaTab;
-        tab_reaches_only_fields(Pane::Media, MediaTab::Folder);
-        tab_reaches_only_fields(Pane::Media, MediaTab::RetroStore);
-    }
-
-    /// The Storage pane's tiles, folds, picker, switches and buttons are clicked, never
-    /// focused.
-    #[test]
-    fn tab_reaches_only_the_storage_panes_fields() {
-        tab_reaches_only_fields(Pane::Storage, crate::library::MediaTab::Folder);
-    }
-
-    /// The Program pane's tiles, folds and buttons are clicked, never focused.
-    #[test]
-    fn tab_reaches_only_the_program_panes_fields() {
-        tab_reaches_only_fields(Pane::Program, crate::library::MediaTab::Folder);
+    fn tab_reaches_only_the_text_fields_in_every_pane() {
+        for (pane, part) in every_part() {
+            let stops = tab_stops(pane, part);
+            let others: Vec<&String> = stops
+                .iter()
+                .filter(|s| !s.starts_with("TextInput"))
+                .collect();
+            assert!(
+                others.is_empty(),
+                "{} ({part:?}): Tab reached {others:?}",
+                pane.name()
+            );
+        }
     }
 
     /// A pane's section folds to a line saying what it holds, and stays folded: the fold is kept

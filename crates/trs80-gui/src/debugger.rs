@@ -5,6 +5,8 @@
 //! the two share nothing but `App` itself.
 
 use crate::icons::Icon;
+use crate::widgets::click;
+use crate::window_state::Pane;
 use crate::App;
 use trs80_agent::browse::parse_hex_addr;
 use trs80_host::MachineView;
@@ -133,6 +135,28 @@ fn marked(listing: &str, pc: u16, breaks: &[u16]) -> String {
         .collect()
 }
 
+/// How many bytes a memory row holds in a pane `width` points wide, with monospace columns
+/// `column` points apart: 16 where a row of them fits, and 8 where it does not.
+fn row_bytes(width: f32, column: f32) -> usize {
+    // "3C00:" and three columns a byte.
+    let sixteen = (5 + 16 * 3) as f32 * column;
+    if width >= sixteen {
+        16
+    } else {
+        8
+    }
+}
+
+/// `bytes` from `at` as rows of `per_row`, each opening with its address.
+fn memory_rows(at: u16, bytes: &[u8], per_row: usize) -> String {
+    (bytes.chunks(per_row).enumerate())
+        .map(|(i, row)| {
+            let from = at.wrapping_add((i * per_row) as u16);
+            trs80_agent::encode::hex_dump(from, row)
+        })
+        .collect()
+}
+
 impl App {
     /// The Debugger pane: its own row of buttons, the registers, a listing that follows the
     /// PC, the breakpoints and memory. It was the floating Debugger window.
@@ -141,7 +165,7 @@ impl App {
         // the two windows look like one program. These were plain text buttons —
         // the last row in the emulator that was not.
         crate::toolbar::bar_frame(&ui.ctx().style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
                 let mut pressed = None;
                 // "Step" and "At PC" in particular are guesses until you press them,
@@ -218,16 +242,6 @@ impl App {
         if let Some(stop) = &view.stopped {
             ui.colored_label(crate::theme::warn(ui.visuals()), stop.note());
         }
-        crate::pills::draw(ui, &view.regs, &self.flash);
-        // The editor's labels while its build is the one in memory, over the ROM's
-        // names, as the agent overlays its own after assembling.
-        let mut syms = trs80_agent::symbols::Overlay::default();
-        syms.set(self.editor.live_labels().iter().cloned());
-        if let Some(context) = syms.context(view.pc) {
-            ui.small(context);
-        }
-
-        ui.separator();
         // A new stop the listing does not show moves the listing there. Only a new
         // stop, so an address typed while stopped stays put; and only while stopped,
         // since a running machine's PC moves every frame. Step and Over used to leave
@@ -239,7 +253,58 @@ impl App {
                 self.debugger.disasm_text = format!("{:04X}", view.pc);
             }
         }
-        ui.horizontal(|ui| {
+        // The editor's labels while its build is the one in memory, over the ROM's
+        // names, as the agent overlays its own after assembling.
+        let mut syms = trs80_agent::symbols::Overlay::default();
+        syms.set(self.editor.live_labels().iter().cloned());
+        // Each section folds to a line saying what it holds, and is kept folded or open in
+        // `window.toml`. The pane has no Settings tab of its own to link to.
+        let regs = format!("PC {:04X} · SP {:04X}", view.pc, view.regs.sp);
+        self.section(ui, Pane::Debugger, "Registers", &regs, false, |app, ui| {
+            crate::pills::draw(ui, &view.regs, &app.flash);
+            if let Some(context) = syms.context(view.pc) {
+                ui.small(context);
+            }
+        });
+        let follows = if self.debugger.follow_pc {
+            " · follows the PC"
+        } else {
+            ""
+        };
+        let at = format!("at {:04X}{follows}", self.debugger.disasm_at);
+        self.section(ui, Pane::Debugger, "Listing", &at, false, |app, ui| {
+            app.debugger_listing(ui, view, &syms)
+        });
+        let armed = match view.breaks.len() {
+            0 => String::from("none armed"),
+            _ => (view.breaks.iter())
+                .map(|a| format!("{a:04X}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        self.section(
+            ui,
+            Pane::Debugger,
+            "Breakpoints",
+            &armed,
+            false,
+            |app, ui| app.debugger_breaks(ui, view, &syms),
+        );
+        let mem = format!("at {:04X}", self.debugger.mem_at);
+        self.section(ui, Pane::Debugger, "Memory", &mem, false, |app, ui| {
+            app.debugger_memory(ui)
+        });
+    }
+
+    /// The listing: where it starts, whether it follows the PC, and the 48 bytes from there,
+    /// with paging either way.
+    fn debugger_listing(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &MachineView,
+        syms: &trs80_agent::symbols::Overlay,
+    ) {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Disassemble at");
             crate::addr::addr_field(
                 ui,
@@ -247,11 +312,12 @@ impl App {
                 &mut self.debugger.disasm_at,
                 80.0,
             );
-            ui.checkbox(&mut self.debugger.follow_pc, "Follow PC")
-                .on_hover_text(
-                    "when the machine stops somewhere the listing does not show, move the \
-                 listing there",
-                );
+            ui.label("Follow PC");
+            let follow = &mut self.debugger.follow_pc;
+            crate::form::switch(ui, follow, "Follow PC", crate::Focus::Never).on_hover_text(
+                "when the machine stops somewhere the listing does not show, move the listing \
+                 there",
+            );
         });
         let at = self.debugger.disasm_at;
         let listed = syms.clone();
@@ -272,10 +338,10 @@ impl App {
             .max_height((ui.available_height() - 240.0).max(220.0))
             .id_salt("disasm")
             .show(ui, |ui| ui.monospace(listing));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut to = None;
             if ui
-                .small_button("Earlier")
+                .add(click("Earlier").small())
                 .on_hover_text(
                     "the 48 bytes before; Z80 code cannot be read backwards for certain, \
                      so the first line may start inside an instruction",
@@ -285,7 +351,7 @@ impl App {
                 to = Some(at.wrapping_sub(LISTED));
             }
             if ui
-                .small_button("Later")
+                .add(click("Later").small())
                 .on_hover_text("carry on from the end of this listing")
                 .clicked()
             {
@@ -296,13 +362,20 @@ impl App {
                 self.debugger.disasm_text = format!("{to:04X}");
             }
         });
+    }
 
+    /// Breakpoints by address: arming one, and every one armed, with where it is and Remove.
+    fn debugger_breaks(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &MachineView,
+        syms: &trs80_agent::symbols::Overlay,
+    ) {
         // Breakpoints by address: ROM code, a /CMD, anything the assembler did not
         // build. They could be set only beside a line of the editor's source, and one
         // an agent set was nowhere to be seen.
-        ui.separator();
         let mut add = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Breakpoint at");
             ui.add(
                 egui::TextEdit::singleline(&mut self.debugger.break_text)
@@ -313,7 +386,7 @@ impl App {
             crate::addr::unread_mark(ui, &self.debugger.break_text);
             let ready = parse_hex_addr(&self.debugger.break_text).is_some();
             add = ui
-                .add_enabled(ready, egui::Button::new("Add").small())
+                .add_enabled(ready, click("Add").small())
                 .on_hover_text("stop the machine when it is about to run this address")
                 .clicked();
         });
@@ -322,7 +395,7 @@ impl App {
         }
         let mut remove = None;
         for &at in view.breaks.iter() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.monospace(format!("{at:04X}"));
                 let lines = self.editor.breaks.lines_armed_at(at);
                 match (lines.first(), syms.lookup(at)) {
@@ -334,7 +407,7 @@ impl App {
                     }
                     (None, None) => {}
                 }
-                if ui.small_button("Remove").clicked() {
+                if ui.add(click("Remove").small()).clicked() {
                     remove = Some(at);
                 }
             });
@@ -345,9 +418,11 @@ impl App {
         if let Some(at) = remove {
             self.debugger_remove_break(at);
         }
+    }
 
-        ui.separator();
-        ui.horizontal(|ui| {
+    /// Memory from an address, 128 bytes of it.
+    fn debugger_memory(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Memory at");
             crate::addr::addr_field(
                 ui,
@@ -357,9 +432,12 @@ impl App {
             );
         });
         let at = self.debugger.mem_at;
-        let dump = self
-            .session
-            .with(move |c| trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128)));
+        let bytes = self.session.with(move |c| c.machine.read_bytes(at, 128));
+        // 16 bytes a row where the pane is wide enough for one, 8 where it is not, rather
+        // than a 16-byte row wrapped in two.
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let column = ui.fonts(|f| f.glyph_width(&font, '0'));
+        let dump = memory_rows(at, &bytes, row_bytes(ui.available_width(), column));
         egui::ScrollArea::vertical()
             .max_height(ui.available_height().max(160.0))
             .id_salt("mem")
@@ -403,6 +481,23 @@ mod tests {
     use crate::testkit;
     use egui_kittest::Harness;
     use trs80_host::Speed;
+
+    /// Memory rows hold 16 bytes where the pane is wide enough for a row of them, and 8 where it
+    /// is not; each row opens with its own address.
+    #[test]
+    fn memory_rows_hold_what_the_pane_has_room_for() {
+        let column = 7.0;
+        assert_eq!(super::row_bytes(53.0 * column, column), 16);
+        assert_eq!(super::row_bytes(53.0 * column - 1.0, column), 8);
+        let bytes: Vec<u8> = (0..32).collect();
+        let eight = super::memory_rows(0x3C00, &bytes, 8);
+        assert_eq!(eight.lines().count(), 4);
+        assert!(
+            eight.lines().nth(1).unwrap().starts_with("3C08: 08 09"),
+            "{eight}"
+        );
+        assert_eq!(super::memory_rows(0x3C00, &bytes, 16).lines().count(), 2);
+    }
 
     /// Resume is off while the machine runs and Pause while it is stopped, as on the assembler's
     /// strip. Both were always on, one of them doing nothing.

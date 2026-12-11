@@ -59,7 +59,7 @@ class ChatForm(provider: String, model: String, address: String) {
  * Every call into the machine is made on the main thread; the HTTP and the Keystore never are.
  */
 @Stable
-class ChatTabState(
+class ChatModel(
     private val machine: Machine,
     private val keys: ChatKeys,
     private val prefs: SharedPreferences,
@@ -356,9 +356,9 @@ class ChatTabState(
         val (p, key) = form.provider to form.key.trim()
         scope.launch {
             val kept = withContext(Dispatchers.IO) { runCatching { keys.set(p, key) } }
-            if (this@ChatTabState.form !== form) return@launch
+            if (this@ChatModel.form !== form) return@launch
             kept.onSuccess {
-                this@ChatTabState.kept[p] = true
+                this@ChatModel.kept[p] = true
                 unreadable.remove(p)
                 apply()
             }.onFailure {
@@ -392,7 +392,7 @@ class ChatTabState(
                 kept[p] = false
                 unreadable.remove(p)
             }
-            if (this@ChatTabState.form?.provider == p) {
+            if (this@ChatModel.form?.provider == p) {
                 form.said = done.fold(
                     { "The key is forgotten." to false },
                     { keyTrouble(it, "the key could not be forgotten") to true },

@@ -74,7 +74,7 @@ internal fun forgetQuestion(provider: String): String =
  * [onSent] is called once a question has gone, to put the keyboard away.
  */
 @Composable
-fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit) {
+fun ChatPane(chat: ChatModel, onFocus: (Boolean) -> Unit, onSent: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val state = chat.state
     var askingClear by remember { mutableStateOf(false) }
@@ -209,7 +209,7 @@ private fun ChatRow(row: ChatState.Row) {
  * editor is in it.
  */
 @Composable
-fun ChatSettings(chat: ChatTabState) {
+fun ChatSettings(chat: ChatModel) {
     val form = chat.form ?: return
     val colors = MaterialTheme.colorScheme
     val provider = chat.providerOf(form.provider) ?: return
@@ -317,7 +317,7 @@ fun ChatSettings(chat: ChatTabState) {
 
 /** The model: picked from the provider's list once it is in, typed otherwise. */
 @Composable
-private fun ModelPicker(chat: ChatTabState, form: ChatForm) {
+private fun ModelPicker(chat: ChatModel, form: ChatForm) {
     val colors = MaterialTheme.colorScheme
     val list = chat.state.models.takeIf { it.provider == form.provider }
     if (list?.state == "listed" && list.models.isNotEmpty()) {

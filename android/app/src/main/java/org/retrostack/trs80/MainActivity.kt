@@ -64,7 +64,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
-import org.retrostack.trs80.ui.ChatTabState
+import org.retrostack.trs80.ui.ChatModel
 import org.retrostack.trs80.ui.DebuggerSheet
 import org.retrostack.trs80.ui.DiscardSetup
 import org.retrostack.trs80.ui.Draft
@@ -506,7 +506,7 @@ private fun Emulator(
     val store = remember(machine) { StoreModel(machine, scope) }
     // The same, for the editor's chat: an answer still coming when the editor closes is carried.
     val chat = remember(machine) {
-        ChatTabState(
+        ChatModel(
             machine,
             ChatKeys(context),
             context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE),

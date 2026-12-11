@@ -298,7 +298,7 @@ fun EditorHandle(onClose: () -> Unit) {
 fun EditorSheet(
     machine: Machine,
     state: EditorState,
-    chat: ChatTabState,
+    chat: ChatModel,
     status: Status,
     below: () -> Float?,
     // Read only by the Screen tab, so the rest of the sheet is not recomposed with every frame.

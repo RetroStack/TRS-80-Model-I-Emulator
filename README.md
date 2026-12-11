@@ -166,14 +166,14 @@ reads: the key does not exist.
 programs and `.asm` source. `trs80 media list` shows what it found and `trs80 media where`
 shows where it looked. Both, and `trs80 dos`, also search the folder a settings file saves,
 as the window does: `./trs80.toml`, or the file `--config` names; `--no-config` leaves it out. Point `--media-dir` at a folder of games and the
-**Media** button on the window's toolbar lists them, the browser view gets the same list,
+window's **Media** pane (the toolbar's Media, **⌘1** or **F8**) lists them, the browser view gets the same list,
 and an agent reaches them with `trs80_file kind:"media"`. A row loads with one click: a
 tape replaces whatever is in the deck, and a disk is written back to the file it came from
 before it comes out. A tape the machine is in the middle of reading is the one swap that
 is refused — rewinding the tape under the ROM's read loop wedges it. A `.bin` is listed and refused: it carries no
 load address, so nothing can load it.
 
-**The RetroStore** is the Media window's second tab. It lists the Model I titles in the
+**The RetroStore** is the Media pane's second tab. It lists the Model I titles in the
 [RetroStore](https://retrostore.org) catalogue, each with its picture, author and year, and
 nothing is fetched until the tab is first opened. A title with a `/CMD` program is loaded and
 started; one that comes only as a disk has it put in drive 0 and booted. Either way the file is
@@ -206,8 +206,8 @@ view:
   - Memory and Watch;
   - Chat.
 
-The **F9** debugger works on the machine rather than the source: disassembly, registers and
-memory, with breakpoints by address.
+The **Debugger** pane (**⌘4** or **F9**) works on the machine rather than the source:
+disassembly, registers and memory, with breakpoints by address.
 
 **A chat in the assembler.** The assembler window's last tab, Chat, is a conversation with a
 language model that works the machine you are looking at. It reads the screen and memory, runs
@@ -322,17 +322,45 @@ trs80 run --load prog.asm --call 0x7D00
 Sound is off unless `--audio` turns it on; [the CLI's README](crates/trs80-cli/README.md) says
 why.
 
-The window's toolbar runs left to right from the machine's own switches — power, RESET,
-pause — through the speed slider to what goes in and out of it, with the Assembler, the debugger and
-Settings held at the right-hand edge. Everything on it has a tooltip, and the bottom
-bar is a readout: the measured clock, emulated time, `PC`, the memory fitted, and a lamp
-per peripheral that opens the tab which configures it.
+**The window.** Every command is in a menu, with its key: macOS's own menu bar, or a menu bar
+inside the window on Windows and Linux.
+- **The menus:** File, Edit, Machine, Debug, Build, View, Window and Help. On macOS, About and
+  Settings… sit in the application's menu. Help has the Keyboard Reference, Copy Diagnostics,
+  Report a Problem and the Licences.
+- **The toolbar:** the machine's own switches (power, RESET, pause), the speed slider, what goes
+  in and comes out (media, state slots, disk write-back, screenshot), full screen, and, held at
+  the right-hand edge, the Assembler, the debugger and Settings. Everything on it has a tooltip.
+- **The sidebar** beside the screen has four panes, switched by their icons:
+  - **Media:** the media folder and the RetroStore;
+  - **Storage:** the drives and decks, recording, the printer and the RS-232 card, with Write
+    Back and Speaker at the top;
+  - **Program:** loading a program, Run from, and the state slot;
+  - **Debugger.**
 
-By key: **F1–F4** speed, **F5** the RESET button, **F6**/**F7** save and restore the state
-slot named on the Program tab, **F8** the media folder, **F9** the debugger, **F10**
-Settings, **F12** the assembler and **Shift-F12** its Chat tab. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
-arrow. **Cmd-V** (**Ctrl-V** off macOS) types what you copied into the machine at the ROM's
-pace, leaving out and counting anything a Model I has no key for.
+  It widens the window rather than shrinking the screen.
+- **Settings** is a window of its own, with a page list down its left: General, Display, Input,
+  Chat, Machine (in three parts: Model, Expansion and Drives), Video, and a Search across them
+  all.
+  - Each row has an ⓘ that says what it does.
+  - Each page says where its settings act: at once, or at Apply and Restart.
+  - A change waiting for Apply is marked on its row, and on its part.
+- **The bottom bar** is a readout: the measured clock, emulated time, `PC`, the memory fitted,
+  and a lamp per peripheral that opens where it is set.
+
+[`trs80-gui`'s README](crates/trs80-gui/README.md) has the table of where each control of the
+window before this layout went.
+
+**By key,** ⌘ on macOS and Ctrl on Windows and Linux:
+- **F1–F4** set the speed and **F5** is the RESET button;
+- **F6**/**F7** save and restore the state slot named on the Program pane;
+- **⌘1**–**⌘4** show the panes (**F8** shows Media and **F9** the Debugger, as they did), and
+  **Ctrl-⌘S** (**Ctrl-Shift-I** off macOS) shows or hides the sidebar;
+- **⌘,** or **F10** opens Settings, **⌘P** pauses and **⌘E** saves a screenshot;
+- **F12** opens the assembler and **Shift-F12** its Chat tab;
+- **⌘/** opens the Keyboard Reference, which lists every key;
+- **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left arrow;
+- **⌘V** types what you copied into the machine at the ROM's pace, leaving out and counting
+  anything a Model I has no key for.
 
 For Claude Code, `.mcp.json` in this directory starts `scripts/trs80`, which runs the source
 build in `target/release` or, failing that, the one `scripts/install-binary.sh` put in `bin/`,
@@ -372,7 +400,9 @@ as the skills; nothing is sent anywhere. A panic on the machine thread is also n
 ## Phones and tablets
 
 The same emulator runs as an Android app and an iOS app, with the drawn keyboard, a game pad,
-the media library and the RetroStore, the assembler and its chat, and the debugger. Both are
+the media library and the RetroStore, the assembler and its chat, and the debugger. Both are laid
+out as the desktop window is: Settings in pages, an inspector of Media, Storage and Debugger
+panes, and every command in More, with the desktop's keys on a hardware keyboard. Both are
 built from this repository: see [android/README.md](android/README.md) and
 [ios/README.md](ios/README.md) for what each does, how to build it and how it is tested.
 

@@ -15,7 +15,7 @@ a SwiftUI app.
 |---|---|
 | Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
 | Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification. With the printer set to capture, what it prints shows in Media. The RS-232 card is fitted but has nothing to plug into on a phone: what a program sends goes nowhere |
-| Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
+| Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, Green Phosphor and Scanline Gaps |
 | Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
@@ -23,16 +23,68 @@ a SwiftUI app.
 | Paste | A long press on the screen pastes what was copied, typed into the machine at the ROM's pace; what a Model I has no key for is left out and counted |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back, into any drive the machine has or either deck it can select, with write-protect, rewind and a new blank disk; and a recorder on deck 0 that saves what CSAVE wrote into the library under a name of its own, never over a file |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
-| About | At the foot of Settings: the app's version and build, the system and device, the engine's version, commit and snapshot format, and where to report a problem. Copy diagnostics puts all of that and this machine's state on the clipboard: never a key, a chat or a source |
-| RetroStore | The store's Model I titles with their pictures, on a tab of the media sheet. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
+| About | Settings' About page: the icon, the name, the app's version and build, the system and device, the engine's version, commit and snapshot format, the copyright lines, and Licences. Copy Diagnostics puts all of that and this machine's state on the clipboard, never a key, a chat or a source; Report a Problem opens the issues page |
+| RetroStore | The store's Model I titles with their pictures, on the Media pane's second tab. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
 | Sound | The cassette-port DAC, which is what every Model I game with sound uses |
 | State | Quick save and restore |
-| Debugger | Registers, disassembly and a memory window, live while the machine runs |
+| Debugger | The inspector's Debugger pane: registers, disassembly and a memory window, live while the machine runs |
 
 Files open from the Files app and from other apps' share sheets, and the app's own library
 is visible in Files — so a disk written inside the emulator can be got back out. Files offers
 the app for every format it opens: tapes, a `.wav` recording, disks, `.cmd` programs and
 `.bas`, `.asm` or `.z80` source, without claiming any of them as its own.
+
+## Where things are
+
+The layout follows the desktop window's, after the RetroStack app Lectern.
+
+- **The toolbar:**
+  - the machine's switches, the speed, and what goes in and comes out;
+  - at its right-hand end, More and Settings;
+  - **More** holds every command, grouped as the desktop's menus (File, Machine, View, Help),
+    each with its key. What does not fit on the bar is in it too.
+- **The menu bar** on an iPad has the same commands, under the app's menu, File, Machine, View
+  and Help, with their ⌘ keys.
+- **Settings** (the gear) has six pages: General, Machine, Display, Controls, Chat and About, in
+  grouped forms.
+  - Where there is room (a phone on its side, and on an iPad a page-sized sheet), the list of
+    pages is beside the page. Otherwise a page is pushed onto the list.
+  - Each page says where its settings act: at once, at Save, or at Apply and Restart.
+  - Each row's ⓘ opens a popover.
+  - Machine is in the desktop's three parts (Model, Expansion and Drives), with its changes
+    marked, and Apply and Revert.
+  - A lamp opens the Machine part that sets it. Pad opens Controls at half height, with the pad
+    still answering. The assembler's gear opens Chat.
+- **The inspector** has three panes behind an icon switcher:
+  - **Media:** the library and the RetroStore;
+  - **Storage:** Write Back and Speaker, then the drives, the decks with the recorder, and the
+    printer;
+  - **Debugger.**
+
+  It is a column beside the screen on an iPad and a sheet on an iPhone. Media and Debug on the
+  toolbar open it, and the drive and deck lamps open Storage.
+- **A hardware keyboard** has the desktop's macOS keys:
+  - **F1**–**F4** set the speed, **F5** resets, and **F6**/**F7** save and restore the state;
+  - **⌘P** pauses, **⌘E** shares a screenshot and **⌥⌘S** writes the disks back;
+  - **⌘1**, **⌘2** and **⌘4** open the panes, and **⌘,** opens Settings;
+  - **F12** opens the assembler;
+  - **⌘/** opens the Keyboard Reference, which lists them all.
+
+  Control does what ⌘ does, for a keyboard made for another computer.
+
+Where each thing the app had before went:
+
+| before | now |
+|---|---|
+| the settings sheet's presets, machine and Apply | Settings › Machine |
+| the settings sheet's display switches, and sound | Settings › Display, Settings › General |
+| the settings sheet's About and Copy diagnostics | Settings › About, and More's Help |
+| the game pad sheet | Settings › Controls, which Pad opens |
+| the chat's settings sheet | Settings › Chat, which the assembler's gear opens |
+| the media sheet's library and RetroStore | the Media pane |
+| the media sheet's drives, decks, recorder and printer | the Storage pane |
+| the debugger sheet | the Debugger pane |
+| More, for what did not fit on the bar | More, which now holds every command |
 
 ## What it asks of the device
 
@@ -224,9 +276,9 @@ nothing else calls a string-returning function directly.
 * **The lamps.** Which lamp is lit, and whether it is flashing.
 * **The machine's configuration, and the rules for changing it.** It crosses as the core's own
   serde JSON, so a field added to `MachineConfig` is carried through Apply and the saved
-  machine with nothing to keep in step; a control for it is still a line in the sheet. Every
-  control goes through `trs80_mobile::setup`, the desktop's own rules: ticking the controller
-  fits a drive, 48K fits the Expansion Interface, and the sheet says what else moved. The
+  machine with nothing to keep in step; a control for it is still a row on Settings' Machine
+  page. Every control goes through `trs80_mobile::setup`, the desktop's own rules: ticking the
+  controller fits a drive, 48K fits the Expansion Interface, and the page says what else moved. The
   doubler, the drives on the cable and their tracks, the printer's capture, how RAM fills at
   power-on and wide mode are all there.
 * **The app icon.** `AppIcon.appiconset/icon-1024.png` is the drawing in `crates/trs80-icon`,

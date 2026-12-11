@@ -40,6 +40,8 @@ mod slots;
 mod status;
 mod storage;
 #[cfg(test)]
+mod terms;
+#[cfg(test)]
 mod testkit;
 mod text;
 mod theme;
@@ -1884,6 +1886,7 @@ mod tests {
         own!("slots.rs"),
         own!("status.rs"),
         own!("storage.rs"),
+        own!("terms.rs"),
         own!("testkit.rs"),
         own!("text.rs"),
         own!("theme.rs"),

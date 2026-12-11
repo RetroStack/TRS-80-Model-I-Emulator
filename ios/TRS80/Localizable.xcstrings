@@ -3,7 +3,6 @@
   "strings" : {
     "32K and 48K are on the Expansion Interface: switch it on under Expansion." : {},
     "A double-density board for the controller, as Percom and Radio Shack sold them." : {},
-    "A green screen, for anyone who had a monitor rather than a television." : {},
     "A joystick for the arrows and two buttons, over the screen" : {},
     "A joystick for the arrows and two buttons, over the screen." : {},
     "A key is kept on this device, in its Keychain." : {},
@@ -55,6 +54,7 @@
     "Find: 3E 05, \"SCORE\" or =7D00" : {},
     "Floppy Controller" : {},
     "Follow" : {},
+    "For anyone who had a monitor rather than a television." : {},
     "Forget" : {},
     "Forget key" : {},
     "Four Times" : {},

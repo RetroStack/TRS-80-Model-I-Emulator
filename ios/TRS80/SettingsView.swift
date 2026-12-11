@@ -285,7 +285,7 @@ struct DisplayPage: View {
             Section {
                 InfoToggle(
                     title: String(localized: "Green Phosphor"),
-                    info: String(localized: "A green screen, for anyone who had a monitor rather than a television."),
+                    info: String(localized: "For anyone who had a monitor rather than a television."),
                     isOn: $look.green
                 )
                 InfoToggle(

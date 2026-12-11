@@ -128,7 +128,7 @@
     <string name="row_sound">Sound</string>
     <string name="row_sound_info">What the cassette port plays, through the speaker. The speaker lamp on the status bar switches it too.</string>
     <string name="row_green_phosphor">Green Phosphor</string>
-    <string name="row_green_phosphor_info">A green screen, for anyone who had a monitor rather than a television.</string>
+    <string name="row_green_phosphor_info">For anyone who had a monitor rather than a television.</string>
     <string name="row_scanline_gaps">Scanline Gaps</string>
     <string name="row_scanline_gaps_info">A softening between scans, half a dot tall, as a television showed them.</string>
     <string name="changed">Changed</string>

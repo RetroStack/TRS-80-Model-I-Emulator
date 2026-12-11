@@ -1,7 +1,10 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -9,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.TextUnit
@@ -32,39 +36,29 @@ import org.retrostack.trs80.Readout
  * **The activity amber is forced.** A drive light is yellow, and pure yellow measures
  * 1.01 : 1 against a light surface — invisible, not merely weak. `#9E7400` is the darkest
  * amber that clears the floor on light and `#FFC83C` the brightest on dark.
- */
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2E5C8A),
-    onPrimary = Color.White,
-    surface = Color(0xFFF2F2F0),
-    onSurface = Color(0xFF1A1A1A),
-    surfaceVariant = Color(0xFFE4E4E1),
-    onSurfaceVariant = Color(0xFF3A3A3A),
-    background = Color(0xFFF8F8F8),
-    onBackground = Color(0xFF1A1A1A),
-    error = Color(0xFF7A1200),
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF8FBBEA),
-    onPrimary = Color(0xFF0A1622),
-    surface = Color(0xFF1E1E1E),
-    onSurface = Color(0xFFE6E6E6),
-    surfaceVariant = Color(0xFF2A2A2A),
-    onSurfaceVariant = Color(0xFFCACACA),
-    background = Color(0xFF141414),
-    onBackground = Color(0xFFE6E6E6),
-    error = Color(0xFFFF9048),
-)
-
-/**
- * The colours Rust serves by role (`theme.rs`), for light and dark: what each role falls back on
- * when the library cannot answer, as light to dark. A contract test holds these to Rust's.
+ *
+ * **The window's colours are Lectern's,** the desktop's own (`trs80_host::palette`), where every
+ * colour text is drawn in clears 4.5:1 on every surface it sits on, in both themes.
+ *
+ * Below, the colours Rust serves by role (`theme.rs`), for light and dark: what each role falls
+ * back on when the library cannot answer, as light to dark. A contract test holds these to Rust's.
  */
 private val FALLBACK = mapOf(
     "flash" to (0xFF9E7400 to 0xFFFFC83C),
     "lamp_live" to (0xFF0A7A33 to 0xFF66FF88),
     "lamp_attention" to (0xFF7A1200 to 0xFFFF9048),
+    // The window's roles, Lectern's, which the desktop draws with too (`trs80_host::palette`).
+    "window" to (0xFFECECEC to 0xFF1F1F21),
+    "group" to (0xFFF7F7F7 to 0xFF2A2A2C),
+    "control" to (0xFFFFFFFF to 0xFF48484A),
+    "field" to (0xFFFFFFFF to 0xFF1C1C1E),
+    "float" to (0xFFF6F6F6 to 0xFF2C2C2E),
+    "line" to (0xFFD2D2D7 to 0xFF424245),
+    "text" to (0xFF1D1D1F to 0xFFF5F5F7),
+    "secondary" to (0xFF5E5E63 to 0xFFA1A1A6),
+    "accent" to (0xFF0066CC to 0xFF4DA3FF),
+    "warn" to (0xFFA84A00 to 0xFFFF9F0A),
+    "error" to (0xFFC40012 to 0xFFFF6B61),
 )
 
 /** The roles, as `light.flash` and `dark.flash`, read once. */
@@ -84,6 +78,65 @@ private fun role(name: String, dark: Boolean): Color {
     val (light, onDark) = FALLBACK.getValue(name)
     return Color(ROLES["${if (dark) "dark" else "light"}.$name"] ?: if (dark) onDark else light)
 }
+
+/**
+ * Material's colour scheme from the window's roles: the window behind everything, a group's box,
+ * a control at rest, a field, a floating surface, the hairlines, the text, the secondary text, the
+ * accent and the error, each the desktop's colour for the same role.
+ */
+private fun scheme(dark: Boolean): ColorScheme {
+    fun r(name: String) = role(name, dark)
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = r("accent"),
+        onPrimary = r("field"),
+        background = r("window"),
+        onBackground = r("text"),
+        surface = r("window"),
+        onSurface = r("text"),
+        surfaceVariant = r("control"),
+        onSurfaceVariant = r("secondary"),
+        surfaceContainerLowest = r("field"),
+        surfaceContainerLow = r("group"),
+        surfaceContainer = r("group"),
+        surfaceContainerHigh = r("float"),
+        surfaceContainerHighest = r("control"),
+        outline = r("line"),
+        outlineVariant = r("line"),
+        error = r("error"),
+        onError = r("field"),
+    )
+}
+
+/** Text that warns, in the window's warning role: it is not Material's error. */
+fun warnColor(dark: Boolean): Color = role("warn", dark)
+
+/**
+ * Lectern's type scale, by Material's names: body 13, a headline 13 and bold, a callout 12, a
+ * caption 10 and a title 26. In sp, so the system's font scale still applies.
+ */
+private val Type = Typography().let { t ->
+    t.copy(
+        bodyLarge = t.bodyLarge.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        bodyMedium = t.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        bodySmall = t.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+        labelLarge = t.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        labelMedium = t.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
+        labelSmall = t.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp),
+        titleSmall = t.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+        titleMedium = t.titleMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+        headlineSmall = t.headlineSmall.copy(fontSize = 26.sp, lineHeight = 32.sp),
+    )
+}
+
+/** Lectern's corners: 6 for widgets and tiles, 8 for menus, 10 for sheets, dialogs and groups. */
+private val Corners = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(10.dp),
+    extraLarge = RoundedCornerShape(10.dp),
+)
 
 /** Activity. See the note above about why this is amber and not yellow. */
 fun flashColor(dark: Boolean): Color = role("flash", dark)
@@ -119,8 +172,9 @@ fun drawnSize(dp: Float): TextUnit = with(LocalDensity.current) { dp.dp.toSp() }
 @Composable
 fun Trs80Theme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
-        typography = Typography(),
+        colorScheme = scheme(dark),
+        typography = Type,
+        shapes = Corners,
         content = content,
     )
 }

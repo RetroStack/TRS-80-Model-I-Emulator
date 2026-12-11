@@ -85,20 +85,22 @@ class NativeContractTest {
 
     /**
      * The colours the theme falls back on, if the library cannot answer, are the ones Rust
-     * serves: the same roles, and the same colour for each on light and on dark.
+     * serves: the same roles, and the same colour for each on light and on dark. The lamps' are
+     * the mobile crate's; the window's, Lectern's, are the host's, which the desktop draws with.
      */
     @Test
     fun `the theme's fallback colours are Rust's`() {
         fun hex(s: String) = s.replace("_", "").removePrefix("0x").toLong(16)
+        val roles = crate("trs80-mobile/src/theme.rs") + crate("trs80-host/src/palette.rs")
         val rust = Regex("""\("(\w+)", (0x[0-9A-F_]+), (0x[0-9A-F_]+)\)""")
-            .findAll(crate("trs80-mobile/src/theme.rs"))
+            .findAll(roles)
             .map { Triple(it.groupValues[1], hex(it.groupValues[2]), hex(it.groupValues[3])) }
             .toSet()
         val app = Regex(""""(\w+)" to \((0x[0-9A-F_]+) to (0x[0-9A-F_]+)\)""")
             .findAll(app("ui/Theme.kt"))
             .map { Triple(it.groupValues[1], hex(it.groupValues[2]), hex(it.groupValues[3])) }
             .toSet()
-        assertTrue("no roles were found to check", rust.size >= 3)
+        assertTrue("no roles were found to check", rust.size >= 14)
         assertEquals(rust, app)
     }
 

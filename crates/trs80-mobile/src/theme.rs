@@ -5,7 +5,9 @@
 //! against the surface it sits on, and the activity amber is the darkest amber that does on light
 //! and the brightest on dark.
 //!
-//! Keyed by role, so that a role can be added without a readout of its own.
+//! Keyed by role, so that a role can be added without a readout of its own. The window's own roles,
+//! Lectern's, are `trs80_host::palette`'s, which the desktop draws with too, and are served here
+//! beside these.
 
 use serde_json::{Map, Value};
 
@@ -19,11 +21,11 @@ pub const ROLES: [(&str, u32, u32); 3] = [
     ("lamp_attention", 0xFF7A_1200, 0xFFFF_9048),
 ];
 
-/// The roles as JSON: `{"light": {role: colour}, "dark": {role: colour}}`.
+/// The roles as JSON, these and the window's: `{"light": {role: colour}, "dark": {role: colour}}`.
 pub fn json() -> String {
     let mode = |dark: bool| -> Map<String, Value> {
-        ROLES
-            .iter()
+        (ROLES.iter())
+            .chain(trs80_host::palette::ROLES.iter())
             .map(|&(role, light, on_dark)| {
                 (
                     role.to_string(),
@@ -48,15 +50,20 @@ mod tests {
         assert_eq!(ROLES[1], ("lamp_live", 0xFF0A_7A33, green));
     }
 
-    /// Every role is in both modes, as an opaque colour.
+    /// Every role, these and the window's, is in both modes, once, as an opaque colour.
     #[test]
     fn every_role_has_a_colour_for_light_and_for_dark() {
         let v: Value = serde_json::from_str(&json()).unwrap();
         for mode in ["light", "dark"] {
             let m = v[mode].as_object().unwrap();
-            assert_eq!(m.len(), ROLES.len(), "{mode}");
-            for (role, ..) in ROLES {
-                let c = m[role].as_u64().unwrap();
+            let palette = trs80_host::palette::ROLES;
+            assert_eq!(
+                m.len(),
+                ROLES.len() + palette.len(),
+                "{mode}: a role named twice"
+            );
+            for (role, ..) in ROLES.iter().chain(palette.iter()) {
+                let c = m[*role].as_u64().unwrap();
                 assert_eq!(c >> 24, 0xFF, "{mode} {role} is not opaque");
             }
         }

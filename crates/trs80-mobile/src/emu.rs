@@ -2666,11 +2666,7 @@ mod tests {
     use super::*;
 
     fn temp_root(name: &str) -> PathBuf {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-mobile-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        p
+        crate::testutil::scratch("mobile", name)
     }
 
     /// With the printer capturing, what LPRINT printed can be read and cleared on a phone. The

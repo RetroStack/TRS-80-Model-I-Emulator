@@ -22,6 +22,8 @@ pub mod panics;
 pub mod said;
 pub mod setup;
 pub mod syntax;
+#[cfg(test)]
+mod testutil;
 
 pub use emu::{Emu, Status};
 pub use frame::Look;

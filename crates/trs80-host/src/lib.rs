@@ -45,6 +45,8 @@ pub mod screen;
 pub mod serial;
 pub mod settings;
 pub mod setup;
+#[cfg(test)]
+mod testutil;
 
 pub use runner::{cassette_view, disk_view};
 

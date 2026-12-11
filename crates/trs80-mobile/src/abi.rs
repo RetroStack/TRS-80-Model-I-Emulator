@@ -292,9 +292,7 @@ mod tests {
     use crate::frame::Look;
 
     fn emu(name: &str) -> Emu {
-        let root = std::env::temp_dir().join(format!("trs80-abi-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::testutil::scratch("abi", name);
         Emu::new(MachineConfig::base_16k(), root, Look::default()).expect("a machine starts")
     }
 

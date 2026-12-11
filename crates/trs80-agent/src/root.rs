@@ -297,7 +297,10 @@ mod tests {
 
         impl Drop for Guard {
             fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.dir);
+                // The folder made for this test, not only the `root` inside it.
+                if let Some(made) = self.dir.parent() {
+                    let _ = std::fs::remove_dir_all(made);
+                }
             }
         }
 

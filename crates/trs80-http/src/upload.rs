@@ -331,7 +331,10 @@ mod tests {
             std::thread::current().id()
         ));
         let _ = std::fs::remove_dir_all(&p);
-        UploadDir::at(&p).unwrap()
+        let mut dir = UploadDir::at(&p).unwrap();
+        // A test's folder is removed with it, as a scratch folder of the server's own is.
+        dir.temporary = true;
+        dir
     }
 
     /// A path is refused, not reduced to its last component.

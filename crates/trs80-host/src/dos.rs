@@ -153,11 +153,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-doslib-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        p
+        crate::testutil::scratch("doslib", name)
     }
 
     #[test]

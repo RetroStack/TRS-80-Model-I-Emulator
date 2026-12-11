@@ -52,15 +52,30 @@ fn booted() -> Agent {
     a
 }
 
-/// The one directory these tests write into, and the file tool's root.
+/// The directory a test writes into, and its file tool's root: one per test, removed when the
+/// test's thread ends, which every test has to itself. One shared by the whole run was never
+/// removed.
 ///
 /// Distinguished by pid, or two concurrent runs collide — a CI matrix testing the
 /// default and headless configurations in one container is enough to do it, and the
 /// failure would look like a decoder bug rather than a test-harness one.
 fn scratch() -> std::path::PathBuf {
-    let p = std::env::temp_dir().join(format!("trs80-test-{}", std::process::id()));
-    std::fs::create_dir_all(&p).expect("scratch directory");
-    p
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    thread_local! {
+        static FOLDER: Folder = {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("trs80-test-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&p).expect("scratch directory");
+            Folder(p)
+        };
+    }
+    FOLDER.with(|f| f.0.clone())
 }
 
 /// The absolute path of a scratch file, for a test's own filesystem assertions. What

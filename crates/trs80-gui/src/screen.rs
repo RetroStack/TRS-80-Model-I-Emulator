@@ -199,3 +199,275 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trs80_core::VRAM_LEN;
+    use trs80_host::screen::is_dim_row;
+
+    /// A screenshot carries the phosphor colour and the scanline dimming.
+    ///
+    /// The picture is rendered from video RAM rather than grabbed off the screen, which
+    /// is what keeps other windows out of it — and that used to mean it came out plain
+    /// white on black however the window was set. What a screenshot is for is showing
+    /// someone what you are looking at, so the two filters have to reach the file.
+    ///
+    /// The agent's encoder is deliberately not covered by this: `trs80_screen` stays one
+    /// grey channel, because its output is paid for in tokens.
+    #[test]
+    fn a_screenshot_is_shaded_the_way_the_window_is() {
+        // One lit dot, which is all this needs: it is the colour of a lit dot that the
+        // two filters change.
+        let mut bmp = trs80_core::video::Bitmap::new(2, 1);
+        bmp.set(0, 0, true);
+
+        let pixel = |rgb: &[u8], w: usize, x: usize, y: usize| {
+            let at = (y * w + x) * 3;
+            (rgb[at], rgb[at + 1], rgb[at + 2])
+        };
+
+        // White phosphor, no scanlines: every sub-row of the lit dot is the same.
+        let (w, h, plain) = shaded_rgb(&bmp, Look::default());
+        // Four host pixels to the dot, in both directions: two of those rows come from
+        // the shading, which splits a dot in half so a scanline has somewhere to live.
+        assert_eq!((w, h), (8, 4));
+        let top = pixel(&plain, w, 0, 0);
+        assert_eq!(top, pixel(&plain, w, 0, 3), "no scanline, no difference");
+        assert_eq!(
+            top,
+            (
+                theme::PHOSPHOR.r(),
+                theme::PHOSPHOR.g(),
+                theme::PHOSPHOR.b()
+            ),
+            "a lit dot should be the phosphor colour"
+        );
+        assert_eq!(
+            pixel(&plain, w, 4, 0),
+            (0, 0, 0),
+            "an unlit dot stays black"
+        );
+
+        // Green phosphor: the lit dot is green, and green is not grey.
+        let (_, _, green) = shaded_rgb(
+            &bmp,
+            Look {
+                green: true,
+                scanlines: false,
+            },
+        );
+        let lit = pixel(&green, w, 0, 0);
+        assert_eq!(lit, (theme::GREEN.r(), theme::GREEN.g(), theme::GREEN.b()));
+        assert!(
+            lit.1 > lit.0 && lit.1 > lit.2,
+            "the green tint should actually be green, got {lit:?}"
+        );
+
+        // Scanlines: the lower half of each dot is dimmed, which is where the scan is.
+        let (_, _, scanned) = shaded_rgb(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
+        let bright = pixel(&scanned, w, 0, 0);
+        let dim = pixel(&scanned, w, 0, 3);
+        assert_eq!(bright, top, "the bright half is unchanged");
+        assert!(
+            dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
+            "the dim half should be darker: {dim:?} against {bright:?}"
+        );
+    }
+
+    /// A screen with `READY` on it, rendered the way the window renders one.
+    fn a_screen_of_text() -> Bitmap {
+        let mut ram = [b' '; VRAM_LEN];
+        for (i, c) in b"READY".iter().enumerate() {
+            ram[i] = *c;
+        }
+        let roms = Roms::embedded();
+        let chargen = CharGen::new(&roms).expect("the embedded character generator");
+        trs80_core::render_ram(
+            &ram,
+            false,
+            false,
+            &trs80_core::VideoConfig::default(),
+            chargen.select(false),
+            CellRect::FULL,
+        )
+    }
+
+    /// The toggle has to change pixels, not just a flag.
+    ///
+    /// Asserting that the cache key moved would pass while the screen stayed identical,
+    /// which is exactly the state this crate shipped in. So this renders a real line of
+    /// text through the core and compares the two pictures.
+    #[test]
+    fn scanlines_change_what_a_screen_of_text_looks_like() {
+        let bmp = a_screen_of_text();
+        let plain = shade(&bmp, Look::default());
+        let striped = shade(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
+        assert_ne!(plain, striped, "the scanline toggle changed nothing");
+
+        // Only lit pixels on a dimmed sub-row differ, and there is at least one.
+        let mut dimmed = 0;
+        for y in 0..bmp.h {
+            for sub in 0..ROWS_PER_DOT {
+                for x in 0..bmp.w {
+                    let i = (y * ROWS_PER_DOT + sub) * bmp.w + x;
+                    if is_dim_row(sub) && bmp.get(x, y) {
+                        assert_ne!(plain[i], striped[i], "{x},{y}.{sub} should be dimmed");
+                        dimmed += 1;
+                    } else {
+                        assert_eq!(plain[i], striped[i], "{x},{y}.{sub} should be untouched");
+                    }
+                }
+            }
+        }
+        assert!(dimmed > 0, "no lit pixel fell on a dimmed sub-row");
+    }
+
+    /// Every lit dot is half bright and half dim, which is what "thinner" means.
+    ///
+    /// This replaces a test that asked whether text lands on both kinds of *line*. That
+    /// question mattered while the dimming picked whole dot rows and could therefore
+    /// land entirely on rows no glyph ever lights — the bug that shipped the effect
+    /// invisible, twice. Splitting each dot in half retires the question by
+    /// construction, and this is the property that retires it: exactly half of every
+    /// lit dot's rows are dimmed, so no glyph can hide the toggle and the dark band is
+    /// half a dot rather than a whole one.
+    #[test]
+    fn every_lit_dot_is_half_bright_and_half_dim() {
+        let bmp = a_screen_of_text();
+        let striped = shade(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
+        let two_thirds = |c: u8| (c as u16 * 2 / 3) as u8;
+        let dim = Color32::from_rgba_premultiplied(
+            two_thirds(theme::PHOSPHOR.r()),
+            two_thirds(theme::PHOSPHOR.g()),
+            two_thirds(theme::PHOSPHOR.b()),
+            255,
+        );
+        assert_eq!(striped.len(), bmp.w * bmp.h * ROWS_PER_DOT);
+
+        let mut lit = 0;
+        for y in 0..bmp.h {
+            for x in 0..bmp.w {
+                if !bmp.get(x, y) {
+                    continue;
+                }
+                lit += 1;
+                let rows: Vec<Color32> = (0..ROWS_PER_DOT)
+                    .map(|sub| striped[(y * ROWS_PER_DOT + sub) * bmp.w + x])
+                    .collect();
+                assert_eq!(
+                    rows.iter().filter(|c| **c == theme::PHOSPHOR).count(),
+                    ROWS_PER_DOT / 2,
+                    "{x},{y} is not half bright"
+                );
+                assert_eq!(
+                    rows.iter().filter(|c| **c == dim).count(),
+                    ROWS_PER_DOT / 2,
+                    "{x},{y} is not half dim"
+                );
+            }
+        }
+        assert!(lit > 0, "the fixture drew nothing");
+    }
+
+    /// And the dimming is a softening rather than a blanking.
+    ///
+    /// A thin line at half brightness reads as a fence. This pins that the dim colour
+    /// keeps most of the phosphor rather than most of the black, so nobody "simplifies"
+    /// it back to `/ 2` now that the band is half as tall.
+    #[test]
+    fn the_dimmed_half_is_still_clearly_lit() {
+        let bmp = a_screen_of_text();
+        let striped = shade(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
+        let lit = (0..bmp.h * ROWS_PER_DOT)
+            .flat_map(|r| (0..bmp.w).map(move |x| (r, x)))
+            .find(|(r, x)| bmp.get(*x, r / ROWS_PER_DOT) && is_dim_row(r % ROWS_PER_DOT))
+            .map(|(r, x)| striped[r * bmp.w + x])
+            .expect("no lit pixel on a dimmed sub-row");
+        assert!(
+            lit.r() as u32 * 2 > theme::PHOSPHOR.r() as u32,
+            "the dimmed half lost more than half its brightness: {lit:?}"
+        );
+        assert!(
+            lit.r() < theme::PHOSPHOR.r(),
+            "the dimmed half was not dimmed"
+        );
+    }
+
+    /// Green is a different picture too, and was dead for the same reason.
+    #[test]
+    fn green_phosphor_changes_what_a_screen_of_text_looks_like() {
+        let bmp = a_screen_of_text();
+        assert_ne!(
+            shade(&bmp, Look::default()),
+            shade(
+                &bmp,
+                Look {
+                    green: true,
+                    scanlines: false
+                }
+            )
+        );
+    }
+
+    /// Every input the picture is built from has to be in the cache key.
+    ///
+    /// `wide` is the one that is easy to miss: switching to 32 double-width columns is
+    /// a write to port `FF`, which never touches video RAM, so the version does not
+    /// move and the old key could not tell the two pictures apart.
+    #[test]
+    fn the_cache_key_covers_everything_that_changes_the_picture() {
+        let base = TextureKey {
+            vram_version: 7,
+            alt_charset: false,
+            wide: false,
+            scanlines: false,
+            green: false,
+        };
+        for other in [
+            TextureKey {
+                vram_version: 8,
+                ..base
+            },
+            TextureKey {
+                alt_charset: true,
+                ..base
+            },
+            TextureKey { wide: true, ..base },
+            TextureKey {
+                scanlines: true,
+                ..base
+            },
+            TextureKey {
+                green: true,
+                ..base
+            },
+        ] {
+            assert_ne!(base, other, "this change would not repaint");
+        }
+    }
+}

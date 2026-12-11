@@ -19,6 +19,10 @@ data class StoreRows(
     val why: String = "",
     /** Whether something failed that asking again would fetch. */
     val retry: Boolean = false,
+    /** What the tab says while the catalogue is asked for, from the store crate. */
+    val asking: String = "",
+    /** How many titles came, with the noun agreeing, from the store crate. */
+    val heading: String = "",
     val titles: List<Title> = emptyList(),
 ) {
     /** One title, judged against the machine as it is now. */
@@ -30,6 +34,8 @@ data class StoreRows(
         val year: Int?,
         val description: String,
         val size: Long?,
+        /** "author, year, size", with what the store left out left out, from the store crate. */
+        val about: String,
         /** Whether its picture has come, to be read with [Machine.storePicture]. */
         val picture: Boolean,
         /** `waiting`, `ready`, `blocked`, `failed` or `never`. */
@@ -57,6 +63,8 @@ data class StoreRows(
                 status = o.optString("status", "fetching"),
                 why = o.text("why") ?: "",
                 retry = o.optBoolean("retry"),
+                asking = o.optString("asking"),
+                heading = o.optString("heading"),
                 titles = (0 until titles.length()).map { i ->
                     val t = titles.getJSONObject(i)
                     Title(
@@ -66,6 +74,7 @@ data class StoreRows(
                         year = if (t.isNull("year")) null else t.optInt("year"),
                         description = t.optString("description"),
                         size = if (t.isNull("size")) null else t.optLong("size"),
+                        about = t.optString("about"),
                         picture = t.optBoolean("picture"),
                         state = t.optString("state", "waiting"),
                         why = t.text("why"),

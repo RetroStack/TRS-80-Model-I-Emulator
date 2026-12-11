@@ -6,11 +6,6 @@ import SwiftUI
 /// with the switch that would let it load beside it. The reason is also the button's help, so
 /// an iPad's pointer finds it on hover, as the desktop's does.
 struct StoreTab: View {
-    /// How many titles there are, with the noun agreeing: it said "1 titles".
-    static func titlesLine(_ n: Int) -> String {
-        "\(n) \(n == 1 ? "title" : "titles") for the Model I, from retrostore.org"
-    }
-
     let store: StoreModel
     var onLoad: (String) -> Void
     var onSwitch: (String) -> Void
@@ -47,7 +42,7 @@ struct StoreTab: View {
                     }
                 } header: {
                     HStack {
-                        Text(Self.titlesLine(store.rows.titles.count))
+                        Text(store.rows.heading)
                         Spacer()
                         if store.rows.retry {
                             Button("Try again") { store.open(again: true) }
@@ -58,7 +53,7 @@ struct StoreTab: View {
             default:
                 HStack(spacing: 12) {
                     ProgressView()
-                    Text("Asking retrostore.org for its Model I titles…")
+                    Text(store.rows.asking)
                 }
             }
         }
@@ -95,8 +90,8 @@ private struct StoreRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title.name).font(.headline).lineLimit(1)
-                if !about.isEmpty {
-                    Text(about).font(.caption).foregroundStyle(.secondary)
+                if !title.about.isEmpty {
+                    Text(title.about).font(.caption).foregroundStyle(.secondary)
                 }
                 if !title.description.isEmpty {
                     Text(title.description)
@@ -129,16 +124,5 @@ private struct StoreRow: View {
             }
         }
         .padding(.vertical, 4)
-    }
-
-    /// "author, year, size", with whatever the store left out left out.
-    private var about: String {
-        [
-            title.author.isEmpty ? nil : title.author,
-            title.year.map { String($0) },
-            title.size.map(human),
-        ]
-        .compactMap { $0 }
-        .joined(separator: ", ")
     }
 }

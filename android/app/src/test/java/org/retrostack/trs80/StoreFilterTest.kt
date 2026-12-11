@@ -7,7 +7,7 @@ import org.junit.Test
 /** The store's filter: hundreds of titles, and nothing to find one by. */
 class StoreFilterTest {
     private fun title(name: String, author: String) = StoreRows.Title(
-        id = name, name = name, author = author, year = null, description = "", size = null,
+        id = name, name = name, author = author, year = null, description = "", size = null, about = "",
         picture = false, state = "ready", why = null, button = "Load", switch = null,
     )
 

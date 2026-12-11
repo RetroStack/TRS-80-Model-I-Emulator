@@ -151,7 +151,7 @@ impl App {
             Status::Closed | Status::Fetching => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Asking retrostore.org for its Model I titles…");
+                    ui.label(trs80_retrostore::ASKING);
                 });
                 return;
             }
@@ -167,7 +167,7 @@ impl App {
 
         let all = self.store.store.titles().count();
         ui.horizontal(|ui| {
-            ui.small(format!("{all} titles for the Model I, from retrostore.org"));
+            ui.small(trs80_retrostore::titles_line(all));
             if self.store.store.failed() && ui.small_button("Try again").clicked() {
                 self.store.store.retry();
             }
@@ -335,14 +335,7 @@ fn row(
         }
         ui.vertical(|ui| {
             ui.strong(&title.name);
-            let mut about = vec![title.author.clone()];
-            if let Some(year) = title.year {
-                about.push(year.to_string());
-            }
-            if let Some(size) = size {
-                about.push(human(u64::from(size)));
-            }
-            ui.small(about.join(", "));
+            ui.small(title.about(size.map(|s| human(u64::from(s))).as_deref()));
             let mut job = egui::text::LayoutJob::simple(
                 title.description.clone(),
                 egui::TextStyle::Small.resolve(ui.style()),

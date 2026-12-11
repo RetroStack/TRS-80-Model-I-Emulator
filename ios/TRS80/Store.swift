@@ -13,6 +13,10 @@ struct StoreRows: Equatable {
     var why = ""
     /// Whether something failed that asking again would fetch.
     var retry = false
+    /// What the tab says while the catalogue is asked for, from the store crate.
+    var asking = ""
+    /// How many titles came, with the noun agreeing, from the store crate.
+    var heading = ""
     var titles: [Title] = []
 
     /// One title, judged against the machine as it is now.
@@ -23,6 +27,8 @@ struct StoreRows: Equatable {
         let year: Int?
         let description: String
         let size: Int?
+        /// "author, year, size", with what the store left out left out, from the store crate.
+        let about: String
         /// Whether its picture has come, to be read with `Machine.storePicture`.
         let picture: Bool
         /// `waiting`, `ready`, `blocked`, `failed` or `never`.
@@ -52,6 +58,7 @@ struct StoreRows: Equatable {
                 year: t["year"] as? Int,
                 description: t["description"] as? String ?? "",
                 size: t["size"] as? Int,
+                about: t["about"] as? String ?? "",
                 picture: t["picture"] as? Bool ?? false,
                 state: t["state"] as? String ?? "waiting",
                 why: t["why"] as? String,
@@ -63,6 +70,8 @@ struct StoreRows: Equatable {
             status: object["status"] as? String ?? "fetching",
             why: object["why"] as? String ?? "",
             retry: object["retry"] as? Bool ?? false,
+            asking: object["asking"] as? String ?? "",
+            heading: object["heading"] as? String ?? "",
             titles: titles
         )
     }

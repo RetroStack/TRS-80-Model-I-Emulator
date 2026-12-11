@@ -27,3 +27,12 @@ mod wire;
 pub use api::{catalogue, files, refs, File, FileRef, Kind, Request, StoreError, Title, API};
 pub use load::{choose, file_name, judge, needs, Action, Needs, Switch, Verdict};
 pub use store::{Fetch, Loading, Status, Store, TIMEOUT};
+
+/// What the store tab says while the catalogue is asked for.
+pub const ASKING: &str = "Asking retrostore.org for its Model I titles…";
+
+/// What the store tab says of its titles, with the noun agreeing: it said "1 titles".
+pub fn titles_line(n: usize) -> String {
+    let noun = if n == 1 { "title" } else { "titles" };
+    format!("{n} {noun} for the Model I, from retrostore.org")
+}

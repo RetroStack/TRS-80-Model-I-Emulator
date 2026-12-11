@@ -5,7 +5,7 @@ import Testing
 struct StoreFilterTests {
     private func title(_ name: String, _ author: String) -> StoreRows.Title {
         StoreRows.Title(
-            id: name, name: name, author: author, year: nil, description: "", size: nil,
+            id: name, name: name, author: author, year: nil, description: "", size: nil, about: "",
             picture: false, state: "ready", why: nil, button: "Load", switchLabel: nil)
     }
 

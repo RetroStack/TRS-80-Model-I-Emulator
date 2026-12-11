@@ -1728,6 +1728,13 @@ impl Emu {
                     "year": t.year,
                     "description": t.description,
                     "size": self.store.size(&t.id),
+                    // The line under its name, from the store crate, as the window says it.
+                    "about": t.about(
+                        self.store
+                            .size(&t.id)
+                            .map(|s| trs80_host::media::human_size(u64::from(s)))
+                            .as_deref()
+                    ),
                     "picture": self.store.picture(&t.id).is_some(),
                     "state": state,
                     "why": why,
@@ -1745,6 +1752,9 @@ impl Emu {
             "status": status,
             "why": why,
             "retry": self.store.failed(),
+            // The tab's words, the store crate's: while it asks, and how many came.
+            "asking": trs80_retrostore::ASKING,
+            "heading": trs80_retrostore::titles_line(titles.len()),
             "titles": titles,
         })
         .to_string()
@@ -4099,6 +4109,10 @@ mod tests {
         assert_eq!(ready["status"], "ready");
         assert_eq!(ready["retry"], false);
         assert_eq!(
+            ready["heading"],
+            "1 title for the Model I, from retrostore.org"
+        );
+        assert_eq!(
             ready["titles"],
             serde_json::json!([{
                 "id": "g",
@@ -4108,6 +4122,7 @@ mod tests {
                 "year": 1981,
                 "description": "",
                 "size": 10,
+                "about": "Someone, 1981, 10 B",
                 "picture": true,
                 "state": "ready",
                 "why": null,
@@ -4657,6 +4672,9 @@ mod tests {
         );
         let rows: serde_json::Value = serde_json::from_str(&e.store_rows()).unwrap();
         assert_eq!(rows["status"], "failed");
+        // The tab's words come with the rows, from the store crate: both apps wrote them out.
+        assert_eq!(rows["asking"], trs80_retrostore::ASKING);
+        assert_eq!(rows["heading"], trs80_retrostore::titles_line(0));
         let why = rows["why"].as_str().unwrap();
         assert!(why.contains("retrostore.org answered 500"), "{why}");
         e.shutdown();

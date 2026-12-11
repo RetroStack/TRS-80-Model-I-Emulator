@@ -133,7 +133,7 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
         "ready" -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    titlesLine(rows.titles.size),
+                    rows.heading,
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -183,7 +183,7 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
         ) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.asking_retrostore_org_for_its_model_i_titles_more))
+            Text(rows.asking)
         }
     }
 }
@@ -224,13 +224,8 @@ private fun StoreRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val about = listOfNotNull(
-                title.author.ifBlank { null },
-                title.year?.toString(),
-                title.size?.let { human(it) },
-            )
-            if (about.isNotEmpty()) {
-                Text(about.joinToString(", "), fontSize = 11.sp, color = colors.onSurfaceVariant)
+            if (title.about.isNotEmpty()) {
+                Text(title.about, fontSize = 11.sp, color = colors.onSurfaceVariant)
             }
             if (title.description.isNotBlank()) {
                 Text(
@@ -261,7 +256,3 @@ private fun StoreRow(
         }
     }
 }
-
-/** How many titles there are, with the noun agreeing: it said "1 titles". */
-internal fun titlesLine(n: Int): String =
-    "$n ${if (n == 1) "title" else "titles"} for the Model I, from retrostore.org"

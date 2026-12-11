@@ -117,6 +117,18 @@ pub struct Title {
 }
 
 impl Title {
+    /// "author, year, size", with whatever the store left out left out: the line under a title's
+    /// name on every front end. `size` is already said, as the front end says sizes.
+    pub fn about(&self, size: Option<&str>) -> String {
+        let year = self.year.map(|y| y.to_string());
+        [Some(self.author.as_str()), year.as_deref(), size]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Where to fetch a small picture of this title from, if it has one that can be trusted.
     ///
     /// The URL comes from the store, and a front end may hand it to another program to fetch.
@@ -310,6 +322,33 @@ fn text(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tab's words are this crate's, which the window calls and the phones are sent: each
+    /// front end wrote them out, and the window said ", 1981" for a title with no author.
+    #[test]
+    fn the_tab_counts_its_titles_and_says_what_each_is() {
+        assert_eq!(
+            crate::titles_line(1),
+            "1 title for the Model I, from retrostore.org"
+        );
+        assert_eq!(
+            crate::titles_line(12),
+            "12 titles for the Model I, from retrostore.org"
+        );
+        assert!(crate::ASKING.starts_with("Asking retrostore.org"));
+        let title = Title {
+            author: "Jo".into(),
+            year: Some(1981),
+            ..Title::default()
+        };
+        assert_eq!(title.about(Some("3 KB")), "Jo, 1981, 3 KB");
+        let anonymous = Title {
+            year: Some(1981),
+            ..Title::default()
+        };
+        assert_eq!(anonymous.about(None), "1981");
+        assert_eq!(Title::default().about(None), "");
+    }
 
     /// An `App`, as the store writes one.
     fn app(id: &str, name: &str, model: u64) -> Vec<u8> {

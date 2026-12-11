@@ -392,7 +392,7 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
 }
 
 /** Four hex digits, the way every address here is written. */
-fun hex4(v: Int): String = (v and 0xFFFF).toString(16).uppercase().padStart(4, '0')
+internal fun hex4(v: Int): String = (v and 0xFFFF).toString(16).uppercase().padStart(4, '0')
 
 /**
  * What an address field keeps of what was typed: up to four hex digits, in capitals. A pasted

@@ -35,7 +35,7 @@ class RequestLogTest {
     @Test
     fun `a request's line keeps out the key, the body and the query`() {
         val reply = ChatReply(429, "a secret body".toByteArray())
-        val line = requestLine(
+        val line = ChatCarrier.requestLine(
             "POST",
             "https://user:pw@api.example.com:8443/v1/messages?key=sk-test#part",
             Result.success(reply),
@@ -46,7 +46,7 @@ class RequestLogTest {
         for (secret in listOf("sk-test", "secret", "pw", "user", "part")) {
             assertFalse(line, line.contains(secret))
         }
-        val failed = requestLine("GET", "https://h.example/x?key=sk-test", Result.failure(java.io.IOException("timed out")), 5, 0)
+        val failed = ChatCarrier.requestLine("GET", "https://h.example/x?key=sk-test", Result.failure(java.io.IOException("timed out")), 5, 0)
         assertEquals("fetch GET https://h.example/x: failed in 5 ms: IOException: timed out", failed)
     }
 }

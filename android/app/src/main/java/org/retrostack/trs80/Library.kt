@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Everything already in the library, newest first. */
-fun library(root: File): List<File> =
+internal fun library(root: File): List<File> =
     File(root, "media").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
 
 /**
@@ -18,7 +18,7 @@ fun library(root: File): List<File> =
  * survive a reboot, and a disk that could not be written back after one would lose
  * whatever was saved to it.
  */
-suspend fun copyIntoLibrary(
+internal suspend fun copyIntoLibrary(
     context: Context,
     uri: android.net.Uri,
     name: String,

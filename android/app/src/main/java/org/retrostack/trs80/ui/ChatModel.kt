@@ -24,7 +24,7 @@ import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
 import org.retrostack.trs80.UnreadableJob
 import org.retrostack.trs80.asSentence
-import org.retrostack.trs80.carry
+import org.retrostack.trs80.ChatCarrier
 import org.retrostack.trs80.keyTrouble
 import java.io.File
 
@@ -52,7 +52,7 @@ class ChatForm(provider: String, model: String, address: String) {
  * Held by the activity and given its scope, as the store's state is: an answer still coming
  * when the editor closes must still be carried, or the conversation would wait on it for ever.
  * What to send, what came back and what happens next are Rust's (see `emu/chat.rs`). This carries
- * each request over [carry], adding the key the request names, answers the model's calls on the
+ * each request over [ChatCarrier.carry], adding the key the request names, answers the model's calls on the
  * source, and keeps the settings: the provider, model and Ollama's address in the app's
  * preferences, the key in [ChatKeys].
  *
@@ -216,7 +216,7 @@ class ChatModel(
                             is ChatJob.Fetch -> {
                                 out++
                                 scope.launch {
-                                    val answer = runCatching { carry(job, keyFor(job)) }
+                                    val answer = runCatching { ChatCarrier.carry(job, keyFor(job)) }
                                     out--
                                     machine.chatDone(job.ticket, answer)
                                 }

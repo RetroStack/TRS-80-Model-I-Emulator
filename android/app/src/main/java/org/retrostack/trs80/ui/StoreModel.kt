@@ -15,7 +15,7 @@ import org.retrostack.trs80.Diag
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.StoreRows
 import org.retrostack.trs80.UnreadableJob
-import org.retrostack.trs80.carry
+import org.retrostack.trs80.ChatCarrier
 
 /**
  * What the RetroStore tab keeps while the media sheet is closed, and the requests it carries.
@@ -23,7 +23,7 @@ import org.retrostack.trs80.carry
  * Held by the activity, as the editor's state is, and given the activity's own scope: the
  * sheet is composed from nothing each time it opens, and a request cut off when it closed
  * would never be answered, so the store would wait on it for ever. What to fetch next and
- * what has come are Rust's (see `emu/store.rs`). This carries each request over [carry] and hands
+ * what has come are Rust's (see `emu/store.rs`). This carries each request over [ChatCarrier.carry] and hands
  * the answer back on the main thread, where every call into the machine is made.
  */
 @Stable
@@ -61,7 +61,7 @@ class StoreModel(private val machine: Machine, private val scope: CoroutineScope
             when (val job = machine.storeNext() ?: break) {
                 // Carried as the chat's are, with no key, by the one carrier the app has.
                 is ChatJob.Fetch -> scope.launch {
-                    machine.storeDone(job.ticket, runCatching { carry(job, null) })
+                    machine.storeDone(job.ticket, runCatching { ChatCarrier.carry(job, null) })
                     pump()
                 }
                 // The ticket and the kind only: never a URL or a body.

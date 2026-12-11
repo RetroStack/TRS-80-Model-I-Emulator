@@ -85,7 +85,7 @@ class ChatCarryTest {
 
     @Test
     fun `the key goes in the header the request names, and an error's body comes back`() {
-        val reply = exchange(job("/refused"), "sk-ant-test")
+        val reply = ChatCarrier.exchange(job("/refused"), "sk-ant-test")
         assertEquals(401, reply.status)
         assertArrayEquals("""{"error":{"message":"invalid x-api-key"}}""".toByteArray(), reply.body)
         val headers = seen.single()
@@ -96,23 +96,23 @@ class ChatCarryTest {
 
     @Test
     fun `a request without a key gets no key header`() {
-        exchange(job("/ok", auth = null), "sk-ant-test")
+        ChatCarrier.exchange(job("/ok", auth = null), "sk-ant-test")
         assertNull(seen.single()["x-api-key"])
     }
 
     @Test
     fun `a redirect is not followed unless the request allows it`() {
-        val reply = exchange(job("/moved"), "sk-ant-test")
+        val reply = ChatCarrier.exchange(job("/moved"), "sk-ant-test")
         assertEquals(302, reply.status)
         assertEquals(listOf("/moved"), paths.toList())
     }
 
     @Test
     fun `plain http is refused for a request not marked for it`() {
-        val refused = runCatching { exchange(job("/ok", cleartext = false), null) }
+        val refused = runCatching { ChatCarrier.exchange(job("/ok", cleartext = false), null) }
         assertTrue(refused.isFailure)
         assertTrue(paths.isEmpty())
-        assertEquals(200, exchange(job("/ok"), null).status)
+        assertEquals(200, ChatCarrier.exchange(job("/ok"), null).status)
     }
 
     /**
@@ -123,9 +123,9 @@ class ChatCarryTest {
     @Test
     fun `an answer larger than the request takes is refused`() {
         for (path in listOf("/large", "/large-unsized")) {
-            val refused = runCatching { exchange(job(path, auth = null, maxBytes = 4096), null) }
+            val refused = runCatching { ChatCarrier.exchange(job(path, auth = null, maxBytes = 4096), null) }
             assertTrue(path, refused.isFailure)
-            assertEquals(path, 5000, exchange(job(path, auth = null, maxBytes = 5000), null).body.size)
+            assertEquals(path, 5000, ChatCarrier.exchange(job(path, auth = null, maxBytes = 5000), null).body.size)
         }
     }
 

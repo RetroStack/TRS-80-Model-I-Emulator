@@ -854,7 +854,7 @@ internal fun failedBecause(e: Throwable): String {
 }
 
 /** Runs [poll] on a loop for as long as the scope lives. */
-fun CoroutineScope.pump(machine: Machine, onFrame: (Boolean) -> Unit) = launch {
+internal fun CoroutineScope.pump(machine: Machine, onFrame: (Boolean) -> Unit) = launch {
     while (isActive && !machine.closed) {
         onFrame(machine.poll())
         // Sixteen milliseconds, matched to a 60 Hz display rather than to the machine.

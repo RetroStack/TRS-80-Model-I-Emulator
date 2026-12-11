@@ -47,7 +47,7 @@ data class Split(val source: Int, val body: Int)
  * the same reason as typing: the prompt and the newest of the conversation are what has to stay in
  * view. The source is kept, at no height, so it is still there when the keyboard goes.
  */
-fun split(
+internal fun split(
     visible: Int,
     top: Int,
     tabs: Int,

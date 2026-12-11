@@ -38,6 +38,9 @@ This entry grows as each phase lands.
 
   Each piece is read out by a screen reader under its role and name. In the machine's window
   Tab reaches none of them, so the machine keeps the keys.
+- **Eleven new drawn icons,** for what comes next: the sidebar switch, the "i", the Settings
+  tabs (sliders, the computer, a character glyph, a monitor, a keyboard, a speech bubble, a
+  magnifier) and the Storage and Program panes.
 
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 

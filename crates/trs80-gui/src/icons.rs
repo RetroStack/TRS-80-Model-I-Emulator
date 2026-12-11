@@ -28,6 +28,16 @@ pub(crate) const STROKE: f32 = 1.5;
 /// [`Icon::Floppy`] a 3.5-inch disk, [`Icon::Chip`] a 14-pin IC and [`Icon::Serial`] the
 /// D-shell of an RS-232 plug.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+// The icons from `Sidebar` on are drawn ahead of the inspector and the Settings window, which put
+// them on the toolbar, the pane switcher and the tab strip. `expect` rather than `allow`, so the
+// build fails once all of them are used and this line is due to go.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the sidebar's, panes' and Settings tabs' icons arrive with them"
+    )
+)]
 pub(crate) enum Icon {
     Pause,
     Play,
@@ -59,12 +69,27 @@ pub(crate) enum Icon {
     // The editor's panel: which way it will go when pressed.
     ChevronDown,
     ChevronUp,
+    // The toolbar's sidebar switch, and the "i" beside a setting.
+    Sidebar,
+    Info,
+    // The Settings window's tabs: General, Machine, Video, Display, Input, Chat and Search.
+    Sliders,
+    Computer,
+    Glyph,
+    Monitor,
+    Keyboard,
+    Bubble,
+    Magnifier,
+    // The inspector's Storage and Program panes. Media keeps the folder, and the Debugger the
+    // chip.
+    Drives,
+    Program,
 }
 
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 25] = [
+    pub(crate) const ALL: [Icon; 36] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -90,6 +115,17 @@ impl Icon {
         Icon::Media,
         Icon::ChevronDown,
         Icon::ChevronUp,
+        Icon::Sidebar,
+        Icon::Info,
+        Icon::Sliders,
+        Icon::Computer,
+        Icon::Glyph,
+        Icon::Monitor,
+        Icon::Keyboard,
+        Icon::Bubble,
+        Icon::Magnifier,
+        Icon::Drives,
+        Icon::Program,
     ];
 }
 
@@ -505,6 +541,177 @@ pub(crate) fn shapes(
             line(u(r, 0.50, 0.80), u(r, 0.50, 0.96)),
             line(u(r, 0.04, 0.50), u(r, 0.20, 0.50)),
             line(u(r, 0.80, 0.50), u(r, 0.96, 0.50)),
+        ],
+        // A window with a column down its right side: the sidebar, which is what the button
+        // shows or hides. The column carries three short lines, a pane's rows.
+        Icon::Sidebar => {
+            let frame = egui::Rect::from_min_max(u(r, 0.06, 0.16), u(r, 0.94, 0.84));
+            let mut v = vec![
+                egui::Shape::rect_stroke(
+                    frame,
+                    egui::CornerRadius::same(2),
+                    stroke,
+                    egui::StrokeKind::Inside,
+                ),
+                line(u(r, 0.62, 0.16), u(r, 0.62, 0.84)),
+            ];
+            for y in [0.34, 0.50, 0.66] {
+                v.push(line(u(r, 0.70, y), u(r, 0.86, y)));
+            }
+            v
+        }
+        // A ring with an "i" in it: drawn, so no font has to carry a circled letter.
+        Icon::Info => vec![
+            egui::Shape::circle_stroke(centre, r.width() * 0.40, stroke),
+            egui::Shape::circle_filled(u(r, 0.50, 0.30), r.width() * 0.06, colour),
+            line(u(r, 0.50, 0.44), u(r, 0.50, 0.74)),
+        ],
+        // Three sliders at different settings: how the emulator behaves, which is what General
+        // holds. Not the gear, which is the Settings window itself.
+        Icon::Sliders => {
+            let mut v = Vec::new();
+            for (y, knob) in [(0.26, 0.66), (0.50, 0.34), (0.74, 0.56)] {
+                v.push(line(u(r, 0.10, y), u(r, 0.90, y)));
+                v.push(egui::Shape::circle_filled(
+                    u(r, knob, y),
+                    r.width() * 0.10,
+                    bg,
+                ));
+                v.push(egui::Shape::circle_stroke(
+                    u(r, knob, y),
+                    r.width() * 0.10,
+                    stroke,
+                ));
+            }
+            v
+        }
+        // The Model I as it sat on a desk: the monitor on top of the keyboard unit's wedge.
+        Icon::Computer => {
+            let screen = egui::Rect::from_min_max(u(r, 0.22, 0.08), u(r, 0.78, 0.50));
+            vec![
+                egui::Shape::rect_stroke(
+                    screen,
+                    egui::CornerRadius::same(1),
+                    stroke,
+                    egui::StrokeKind::Inside,
+                ),
+                egui::Shape::closed_line(
+                    vec![
+                        u(r, 0.18, 0.64),
+                        u(r, 0.82, 0.64),
+                        u(r, 0.94, 0.90),
+                        u(r, 0.06, 0.90),
+                    ],
+                    stroke,
+                ),
+                line(u(r, 0.28, 0.77), u(r, 0.72, 0.77)),
+            ]
+        }
+        // A character cell with an A in it: the ROMs and the character generators, which is what
+        // a letter on the screen is made from.
+        Icon::Glyph => vec![
+            egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.14, 0.08), u(r, 0.86, 0.92)),
+                egui::CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            ),
+            egui::Shape::line(
+                vec![u(r, 0.32, 0.76), u(r, 0.50, 0.24), u(r, 0.68, 0.76)],
+                stroke,
+            ),
+            line(u(r, 0.39, 0.56), u(r, 0.61, 0.56)),
+        ],
+        // A screen on a stand, with two of its scanlines: how the picture is drawn.
+        Icon::Monitor => vec![
+            egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.08, 0.14), u(r, 0.92, 0.70)),
+                egui::CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            ),
+            line(u(r, 0.24, 0.36), u(r, 0.76, 0.36)),
+            line(u(r, 0.24, 0.50), u(r, 0.60, 0.50)),
+            line(u(r, 0.50, 0.70), u(r, 0.50, 0.84)),
+            line(u(r, 0.30, 0.86), u(r, 0.70, 0.86)),
+        ],
+        // A keyboard: two rows of keys and the space bar.
+        Icon::Keyboard => {
+            let mut v = vec![egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.04, 0.24), u(r, 0.96, 0.78)),
+                egui::CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            )];
+            for y in [0.38, 0.52] {
+                for i in 0..5 {
+                    let x = 0.18 + i as f32 * 0.16;
+                    v.push(egui::Shape::circle_filled(
+                        u(r, x, y),
+                        r.width() * 0.04,
+                        colour,
+                    ));
+                }
+            }
+            v.push(line(u(r, 0.28, 0.66), u(r, 0.72, 0.66)));
+            v
+        }
+        // A speech bubble with its tail at the lower left.
+        Icon::Bubble => vec![
+            egui::Shape::closed_line(
+                vec![
+                    u(r, 0.10, 0.16),
+                    u(r, 0.90, 0.16),
+                    u(r, 0.90, 0.66),
+                    u(r, 0.42, 0.66),
+                    u(r, 0.22, 0.86),
+                    u(r, 0.26, 0.66),
+                    u(r, 0.10, 0.66),
+                ],
+                stroke,
+            ),
+            line(u(r, 0.26, 0.34), u(r, 0.74, 0.34)),
+            line(u(r, 0.26, 0.48), u(r, 0.58, 0.48)),
+        ],
+        // A magnifier: a lens and its handle.
+        Icon::Magnifier => vec![
+            egui::Shape::circle_stroke(u(r, 0.42, 0.42), r.width() * 0.28, stroke),
+            line(u(r, 0.62, 0.62), u(r, 0.88, 0.88)),
+        ],
+        // Two drives stacked, each with its light: the drives and the decks, which is what
+        // Storage holds.
+        Icon::Drives => {
+            let mut v = Vec::new();
+            for (top, bottom) in [(0.14, 0.44), (0.56, 0.86)] {
+                v.push(egui::Shape::rect_stroke(
+                    egui::Rect::from_min_max(u(r, 0.08, top), u(r, 0.92, bottom)),
+                    egui::CornerRadius::same(2),
+                    stroke,
+                    egui::StrokeKind::Inside,
+                ));
+                let mid = (top + bottom) / 2.0;
+                v.push(egui::Shape::circle_filled(
+                    u(r, 0.76, mid),
+                    r.width() * 0.05,
+                    colour,
+                ));
+                v.push(line(u(r, 0.20, mid), u(r, 0.52, mid)));
+            }
+            v
+        }
+        // A page with a run arrow on it: a program to load and start.
+        Icon::Program => vec![
+            egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.18, 0.06), u(r, 0.82, 0.94)),
+                egui::CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            ),
+            egui::Shape::convex_polygon(
+                vec![u(r, 0.40, 0.34), u(r, 0.66, 0.50), u(r, 0.40, 0.66)],
+                colour,
+                egui::Stroke::NONE,
+            ),
         ],
         // Four corner brackets, arms out to fill the screen and in to leave it.
         Icon::Expand | Icon::Contract => {

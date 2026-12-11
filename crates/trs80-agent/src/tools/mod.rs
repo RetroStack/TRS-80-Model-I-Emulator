@@ -212,7 +212,7 @@ impl Agent {
     pub fn screen_bitmap(&self, rect: trs80_core::CellRect) -> trs80_core::video::Bitmap {
         let gen = self.chargen.clone();
         self.session
-            .with(move |ctx| ctx.machine.hw.video.render(&gen, rect))
+            .with(move |ctx| ctx.machine.video().render(&gen, rect))
     }
 
     /// `ok t=5610ms v=94 cur=14,1 idle`
@@ -241,7 +241,7 @@ impl Agent {
         let (millis, version, cursor, halted, paused, waiting) = self.session.with(|ctx| {
             (
                 ctx.machine.millis(),
-                ctx.machine.hw.video.version(),
+                ctx.machine.video().version(),
                 ctx.machine.cursor(),
                 ctx.machine.cpu.halted,
                 ctx.pacer.is_paused(),

@@ -43,7 +43,7 @@ impl Agent {
                 };
                 // The watches too, a line each: nothing listed them, so a watch armed and
                 // forgotten stopped runs with no way to see why.
-                for (lo, hi, write) in ctx.machine.hw.watch.list() {
+                for (lo, hi, write) in ctx.machine.watchpoints().list() {
                     let rw = if write { "w" } else { "r" };
                     out.push_str(&format!("\nwatch {lo:04X}-{hi:04X} {rw}"));
                 }
@@ -52,7 +52,7 @@ impl Agent {
             "clear" => {
                 self.session.with(|ctx| {
                     ctx.machine.breakpoints.clear();
-                    ctx.machine.hw.watch.clear();
+                    ctx.machine.watchpoints_mut().clear();
                 });
                 "cleared".into()
             }
@@ -165,7 +165,7 @@ impl Agent {
                 }
                 let write = r.write.unwrap_or(true);
                 self.session.with(move |ctx| {
-                    let w = &mut ctx.machine.hw.watch;
+                    let w = ctx.machine.watchpoints_mut();
                     if write {
                         w.watch_write(a, b);
                     } else {
@@ -185,7 +185,7 @@ impl Agent {
                     let write = r.write.unwrap_or(true);
                     let was = self
                         .session
-                        .with(move |ctx| ctx.machine.hw.watch.remove(a, b, write));
+                        .with(move |ctx| ctx.machine.watchpoints_mut().remove(a, b, write));
                     let what = if write { "writes" } else { "reads" };
                     if !was {
                         return Err(bad(format!(
@@ -195,7 +195,8 @@ impl Agent {
                     format!("stopped watching {a:04X}-{b:04X} for {what}")
                 }
                 None => {
-                    self.session.with(|ctx| ctx.machine.hw.watch.clear());
+                    self.session
+                        .with(|ctx| ctx.machine.watchpoints_mut().clear());
                     "watchpoints cleared".into()
                 }
             },

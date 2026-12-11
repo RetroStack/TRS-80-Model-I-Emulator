@@ -20,7 +20,7 @@ impl Agent {
             _ => None,
         };
         let (text, version, hashes) = self.session.with(move |ctx| {
-            let v = &ctx.machine.hw.video;
+            let v = ctx.machine.video();
             let out = crate::encode::screen_text(v, rect, enc, trim, prev.as_ref());
             (out.text, v.version(), *v.row_hashes())
         });
@@ -39,7 +39,7 @@ impl Agent {
             "raw" => {
                 let bytes = self.session.with(move |ctx| {
                     rect.cells()
-                        .map(|(c, rw)| ctx.machine.hw.video.ram()[rw as usize * 64 + c as usize])
+                        .map(|(c, rw)| ctx.machine.video().ram()[rw as usize * 64 + c as usize])
                         .collect::<Vec<u8>>()
                 });
                 Body::Text(encode::base64(&bytes))
@@ -47,7 +47,7 @@ impl Agent {
             "blocks" => {
                 let bmp = self
                     .session
-                    .with(move |ctx| ctx.machine.hw.video.render_blocks(rect));
+                    .with(move |ctx| ctx.machine.video().render_blocks(rect));
                 match r.style.unwrap_or(PixelStyle::Ascii) {
                     PixelStyle::Braille => Body::Text(encode::braille(&bmp)),
                     PixelStyle::Png => Body::Image {
@@ -64,7 +64,7 @@ impl Agent {
                 let gen = self.chargen.clone();
                 let bmp = self
                     .session
-                    .with(move |ctx| ctx.machine.hw.video.render(&gen, rect));
+                    .with(move |ctx| ctx.machine.video().render(&gen, rect));
                 match r.style.unwrap_or(PixelStyle::Png) {
                     PixelStyle::Png => Body::Image {
                         mime: "image/png",

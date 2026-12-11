@@ -88,9 +88,9 @@ impl Agent {
             // delta silently starts from the wrong place.
             let (version, cursor, wide) = self.session.with(|ctx| {
                 (
-                    ctx.machine.hw.video.version(),
+                    ctx.machine.video().version(),
                     ctx.machine.cursor(),
-                    ctx.machine.hw.video.wide,
+                    ctx.machine.video().wide,
                 )
             });
             out.push_str(&format!(
@@ -120,7 +120,7 @@ impl Agent {
                 (
                     ctx.machine.config().clone(),
                     ctx.pacer.speed(),
-                    ctx.machine.hw.video.alt_charset,
+                    ctx.machine.video().alt_charset,
                 )
             });
             out.push_str(&format!(

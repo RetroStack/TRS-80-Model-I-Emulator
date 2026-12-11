@@ -191,17 +191,14 @@ struct CodeTextView: UIViewRepresentable {
                 [.font: font, .foregroundColor: ink],
                 range: NSRange(location: 0, length: out.length)
             )
-            let bytes = Array(line.utf8)
             for i in stride(from: 0, to: triples.count - 2, by: 3) {
                 let kind = Int(triples[i + 2])
                 guard kind >= 0, kind < palette.count, let colour = palette[kind] else { continue }
-                // Byte offsets from the assembler, UTF-16 units in the storage. A single
-                // accented character in a comment above would shift everything after it.
-                let from = min(max(Int(triples[i]), 0), bytes.count)
-                let to = min(from + max(Int(triples[i + 1]), 0), bytes.count)
-                let head = String(decoding: bytes[0..<from], as: UTF8.self).utf16.count
-                let body = String(decoding: bytes[from..<to], as: UTF8.self).utf16.count
-                guard body > 0, head + body <= out.length else { continue }
+                // In UTF-16 units, as the storage counts: Rust turned the assembler's bytes into
+                // them.
+                let head = Int(triples[i])
+                let body = Int(triples[i + 1])
+                guard head >= 0, body > 0, head + body <= out.length else { continue }
                 out.addAttribute(
                     .foregroundColor,
                     value: colour,

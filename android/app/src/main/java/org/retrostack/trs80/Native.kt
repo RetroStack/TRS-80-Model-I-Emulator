@@ -142,7 +142,8 @@ object Native {
     /**
      * Classifies one line of assembly into flat `start, length, kind` triples.
      *
-     * Byte offsets into the line, and an index into the palette [Text.SYNTAX] gives. Static —
+     * UTF-16 units into the line, as a text view counts, and an index into the palette
+     * [Text.SYNTAX] gives. Static —
      * no handle — because it describes the language rather than a running machine.
      */
     external fun nativeHighlight(line: String): IntArray?

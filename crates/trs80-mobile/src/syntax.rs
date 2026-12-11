@@ -32,14 +32,20 @@ const _: () = assert!(KINDS == Kind::COUNT);
 /// One line's spans, flattened to `start, length, kind` triples.
 ///
 /// Flat because it crosses a JNI boundary and a C ABI, where an array of three-field structs
-/// is a marshalling problem and an array of ints is not. `start` and `length` are **byte**
-/// offsets into the line, which is what the assembler works in; converting them is the app's
-/// job, and it is the same conversion tapping a problem already needs.
+/// is a marshalling problem and an array of ints is not. `start` and `length` are in **UTF-16
+/// units**, as both apps' text views count: the assembler's byte offsets are turned into them
+/// here, once, where each app turned every span itself.
 pub fn spans(line: &str) -> Vec<i32> {
+    let units = |s: &str| s.chars().map(char::len_utf16).sum::<usize>() as i32;
     let mut out = Vec::new();
     for span in hl::spans(line) {
-        out.push(span.start as i32);
-        out.push(span.len as i32);
+        let start = span.start as usize;
+        let end = (start + span.len as usize).min(line.len());
+        let (Some(head), Some(body)) = (line.get(..start), line.get(start..end)) else {
+            continue;
+        };
+        out.push(units(head));
+        out.push(units(body));
         out.push(kind_index(span.kind) as i32);
     }
     out
@@ -83,7 +89,10 @@ mod tests {
         assert!(!flat.is_empty());
         for chunk in flat.chunks(3) {
             let (start, len, kind) = (chunk[0] as usize, chunk[1] as usize, chunk[2] as usize);
-            assert!(start + len <= line.len(), "{chunk:?} is past the end");
+            assert!(
+                start + len <= line.encode_utf16().count(),
+                "{chunk:?} is past the end"
+            );
             assert!(len > 0, "an empty span");
             assert!(kind < KINDS, "kind {kind} has no colour");
         }
@@ -97,6 +106,30 @@ mod tests {
         assert!(!flat.is_empty());
         let last = &flat[flat.len() - 3..];
         assert_eq!(last[2] as usize, kind_index(Kind::Bad));
+    }
+
+    /// Spans are counted in UTF-16 units, as the apps' text views count: an accented
+    /// character in a comment is one unit and two bytes, and the next line's colours must not
+    /// shift for it. Each app converted from bytes, twice.
+    #[test]
+    fn spans_are_counted_as_the_apps_count() {
+        let line = "\tLD\tA,5\t; café é 𝄞";
+        let flat = spans(line);
+        let units: Vec<u16> = line.encode_utf16().collect();
+        let comment = flat
+            .chunks(3)
+            .find(|c| c[2] as usize == kind_index(Kind::Comment))
+            .expect("a comment span");
+        let (start, len) = (comment[0] as usize, comment[1] as usize);
+        assert_eq!(
+            start + len,
+            units.len(),
+            "the comment runs to the end, in UTF-16 units"
+        );
+        assert_eq!(
+            String::from_utf16(&units[start..start + len]).unwrap(),
+            "; café é 𝄞"
+        );
     }
 
     /// An empty line is no spans rather than a panic.

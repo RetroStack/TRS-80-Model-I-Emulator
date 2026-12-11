@@ -440,7 +440,7 @@ class Machine private constructor(
     fun assemble(src: String, origin: Int, inject: Boolean, run: Boolean): String =
         guardValue("{}") { Native.nativeAssemble(handle, src, origin, inject, run) ?: "{}" }
 
-    /** One line's spans, as flat `start, length, kind` triples over byte offsets. */
+    /** One line's spans, as flat `start, length, kind` triples in UTF-16 units. */
     fun highlight(line: String): IntArray = Native.nativeHighlight(line) ?: IntArray(0)
 
     /** Reads a source file, or null if it could not be read — the reason is in [message]. */

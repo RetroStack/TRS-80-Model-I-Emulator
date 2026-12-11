@@ -182,7 +182,8 @@ char *trs80_assemble(trs80_t *handle, const char *src, int origin, bool inject, 
 /**
  * Classify one line of assembly into flat `start, length, kind` triples.
  *
- * Byte offsets into the line, and an index into the palette TRS80_TEXT_SYNTAX gives.
+ * UTF-16 units into the line, as a text view counts, and an index into the palette
+ * TRS80_TEXT_SYNTAX gives.
  *
  * Writes at most `cap` ints into `out` and returns how many it *would* have written, so a
  * caller can size a buffer once and still know when a line outgrew it.

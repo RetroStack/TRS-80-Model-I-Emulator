@@ -382,14 +382,10 @@ class CodeEditText(context: Context) : FrameLayout(context) {
             while (i + 2 < triples.size) {
                 val colour = palette.getOrElse(triples[i + 2]) { 0 }
                 if (colour != 0) {
-                    // Byte offsets, because that is what the assembler works in. Converting
-                    // them is this side's job, and it is the same conversion `goTo` needs.
-                    val head = String(line.toByteArray(Charsets.UTF_8), 0, triples[i], Charsets.UTF_8).length
-                    val body = String(
-                        line.toByteArray(Charsets.UTF_8), triples[i], triples[i + 1], Charsets.UTF_8
-                    ).length
-                    val from = (start + head).coerceIn(start, end)
-                    val to = (from + body).coerceIn(from, end)
+                    // In UTF-16 units, as this view counts: Rust turned the assembler's bytes
+                    // into them.
+                    val from = (start + triples[i]).coerceIn(start, end)
+                    val to = (from + triples[i + 1]).coerceIn(from, end)
                     if (to > from) {
                         text.setSpan(
                             ForegroundColorSpan(colour),

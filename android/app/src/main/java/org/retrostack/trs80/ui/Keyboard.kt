@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import org.retrostack.trs80.KeyLayout
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Readout
 
@@ -53,7 +54,7 @@ import org.retrostack.trs80.Readout
  * someone pressing `SHIFT`-`2` expecting `@` and getting `"`. It also has no `BREAK` at
  * all, which means a runaway program cannot be stopped.
  *
- * The layout comes from Rust — [Machine.keyboard] — so it cannot drift from the matrix,
+ * The layout comes from Rust — [KeyLayout.keyboard] — so it cannot drift from the matrix,
  * and the app decides only how a cap looks.
  *
  * ## Shift is held, not toggled
@@ -114,9 +115,9 @@ fun Keyboard(
     modifier: Modifier = Modifier,
 ) {
     val layout = remember {
-        runCatching { Machine.keyboard() }.getOrElse {
+        runCatching { KeyLayout.keyboard() }.getOrElse {
             Readout.failed("keyboard", it)
-            Machine.Layout(1, emptyList(), DEAD_PALETTE)
+            KeyLayout.Layout(1, emptyList(), KeyLayout.DEAD_PALETTE)
         }
     }
     val capDp = capHeight(column, reserved, layout.rows.size.coerceAtLeast(1))
@@ -265,9 +266,9 @@ class ShiftLatch(
 
 @Composable
 private fun Cap(
-    cap: Machine.Cap,
+    cap: KeyLayout.Cap,
     height: Float,
-    palette: Machine.Palette,
+    palette: KeyLayout.Palette,
     shifted: Boolean,
     held: Boolean,
     modifier: Modifier,
@@ -278,7 +279,7 @@ private fun Cap(
     var down by remember { mutableStateOf(false) }
     val lit = down || held
     // Every cap is black but ENTER, which is light grey, as on the machine.
-    val enter = cap.family == Machine.Family.ENTER
+    val enter = cap.family == KeyLayout.Family.ENTER
     val face = when {
         lit -> Color(palette.lit)
         enter -> Color(palette.enter)
@@ -384,18 +385,3 @@ private fun DrawScope.bevel(face: Color, light: Color, dark: Color) {
     drawLine(dark, Offset(0f, size.height - w), Offset(size.width, size.height - w), w)
     drawLine(dark, Offset(size.width - w, 0f), Offset(size.width - w, size.height), w)
 }
-
-/// What to draw if the layout could not be read at all — which would mean the native library
-/// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
-private val DEAD_PALETTE = Machine.Palette(
-    case = 0xFF303030,
-    panel = 0xFF303030,
-    cap = 0xFF303030,
-    enter = 0xFF303030,
-    enterLegend = 0xFF808080,
-    legend = 0xFF808080,
-    legendSmall = 0xFF808080,
-    bevelLight = 0xFF303030,
-    bevelDark = 0xFF303030,
-    lit = 0xFF505050,
-)

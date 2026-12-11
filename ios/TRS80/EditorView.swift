@@ -516,7 +516,7 @@ struct EditorView: View {
                 text: $model.text,
                 jump: $jump,
                 show: $show,
-                palette: Native.syntaxPalette(dark: scheme == .dark),
+                palette: KeyLayout.syntaxPalette(dark: scheme == .dark),
                 ink: .label,
                 breaks: Set(debug.breaks),
                 live: debug.live,

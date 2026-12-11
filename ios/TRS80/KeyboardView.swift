@@ -134,7 +134,7 @@ struct KeyboardView: View {
     /// The column's width, which lets the caps grow on a wide screen.
     var width = 0.0
 
-    @State private var layout = Native.Layout(width: 1, rows: [], palette: Native.deadLayoutPalette)
+    @State private var layout = KeyLayout.Layout(width: 1, rows: [], palette: KeyLayout.deadLayoutPalette)
     @State private var held: Set<Int32> = []
 
     private var shifted: Bool { shift.on }
@@ -191,11 +191,11 @@ struct KeyboardView: View {
         .padding(3)
         .background(layout.palette.case_)
         .task {
-            if layout.rows.isEmpty { layout = Native.keyboard() }
+            if layout.rows.isEmpty { layout = KeyLayout.keyboard() }
         }
     }
 
-    private func down(_ cap: Native.Cap) {
+    private func down(_ cap: KeyLayout.Cap) {
         guard !held.contains(cap.code) else { return }
         if cap.code == shiftCode {
             shift.toggle()
@@ -205,7 +205,7 @@ struct KeyboardView: View {
         machine.key(cap.code, down: true)
     }
 
-    private func up(_ cap: Native.Cap) {
+    private func up(_ cap: KeyLayout.Cap) {
         guard cap.code != shiftCode else { return }
         guard held.remove(cap.code) != nil else { return }
         machine.key(cap.code, down: false)
@@ -216,8 +216,8 @@ struct KeyboardView: View {
 }
 
 private struct KeyCap: View {
-    let cap: Native.Cap
-    let palette: Native.Palette
+    let cap: KeyLayout.Cap
+    let palette: KeyLayout.Palette
     let lit: Bool
     let width: CGFloat
     let height: Double

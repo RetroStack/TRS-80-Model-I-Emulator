@@ -34,7 +34,7 @@ class NativeContractTest {
     private fun crate(path: String) = File("../../crates/$path").readText()
 
     /** The app's files that decode what the bridge writes. */
-    private val decoders = listOf("Machine.kt", "Debug.kt")
+    private val decoders = listOf("Machine.kt", "Debug.kt", "KeyLayout.kt")
 
     /** One of the app's own sources, by its path under the package. */
     private fun app(path: String) = File("src/main/java/org/retrostack/trs80/$path").readText()
@@ -186,7 +186,7 @@ class NativeContractTest {
             .map { it.groupValues[1] }
             .toSet()
         val read = Regex("""colour\("(\w+)"\)""")
-            .findAll(app("Machine.kt"))
+            .findAll(app("KeyLayout.kt"))
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no colours were found to check", written.size >= 8)
@@ -208,9 +208,9 @@ class NativeContractTest {
             .associate { it.groupValues[1].uppercase() to it.groupValues[2].toInt() }
         assertEquals(
             rust,
-            Machine.Family.entries.associate { it.name to it.ordinal },
+            KeyLayout.Family.entries.associate { it.name to it.ordinal },
         )
-        assertEquals(Machine.Family.ENTER, Machine.Family.of(rust.getValue("ENTER")))
+        assertEquals(KeyLayout.Family.ENTER, KeyLayout.Family.of(rust.getValue("ENTER")))
     }
 
     /**

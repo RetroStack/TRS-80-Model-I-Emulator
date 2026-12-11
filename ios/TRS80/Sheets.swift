@@ -265,7 +265,7 @@ struct SettingsSheet: View {
         .task {
             original = machine.configJSON()
             config = machineObject(original)
-            presets = Native.presets()
+            presets = Machine.presets()
             if let opened = machine.editConfig(original, "none", from: original) {
                 problem = opened.problem
                 printer = opened.printer
@@ -988,7 +988,7 @@ struct PadSheet: View {
     @Binding var pad: Machine.Pad
 
     @Environment(\.dismiss) private var dismiss
-    @State private var keys: [Native.Assignable] = []
+    @State private var keys: [KeyLayout.Assignable] = []
     @State private var picking: Slot?
 
     /// Which control is being reassigned.
@@ -1067,7 +1067,7 @@ struct PadSheet: View {
                 }
             }
         }
-        .task { if keys.isEmpty { keys = Native.assignable() } }
+        .task { if keys.isEmpty { keys = KeyLayout.assignable() } }
         .sheet(item: $picking) { slot in
             KeyPicker(keys: keys) { chosen in
                 picking = nil
@@ -1134,7 +1134,7 @@ struct PadSheet: View {
             HStack {
                 Text(label).foregroundStyle(.primary)
                 Spacer()
-                Text(Native.label(of: code)).foregroundStyle(.tint)
+                Text(KeyLayout.label(of: code)).foregroundStyle(.tint)
             }
         }
     }
@@ -1145,8 +1145,8 @@ struct PadSheet: View {
 /// The list comes from Rust, built from the same table the drawn keyboard is, so it cannot
 /// offer a key that does not exist and cannot miss one that does.
 private struct KeyPicker: View {
-    let keys: [Native.Assignable]
-    let onPick: (Native.Assignable) -> Void
+    let keys: [KeyLayout.Assignable]
+    let onPick: (KeyLayout.Assignable) -> Void
 
     @Environment(\.dismiss) private var dismiss
 

@@ -162,7 +162,7 @@ private struct StickView: View {
     /// One of the stick's four legends, lit when that key is actually down.
     private func legend(_ code: Int, _ edge: Alignment) -> some View {
         let down = lit & (1 << UInt64(code & 63)) != 0
-        return Text(Native.label(of: code))
+        return Text(KeyLayout.label(of: code))
             .font(.system(size: 13))
             .foregroundStyle(Color.white.opacity(down ? alpha : alpha * 0.55))
             .padding(6)

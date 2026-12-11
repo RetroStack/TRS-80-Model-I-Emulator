@@ -32,6 +32,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import org.retrostack.trs80.KeyLayout
 import org.retrostack.trs80.Machine
 import kotlin.math.abs
 import kotlin.math.min
@@ -229,7 +230,7 @@ private fun Stick(
 @Composable
 private fun BoxScope.Arrow(code: Int, lit: Long, alpha: Float, where: Alignment) {
     val down = lit and (1L shl (code and 63)) != 0L
-    val label = remember(code) { Machine.labelOf(code) }
+    val label = remember(code) { KeyLayout.labelOf(code) }
     androidx.compose.material3.Text(
         label,
         color = Color.White.copy(alpha = if (down) alpha else alpha * 0.55f),

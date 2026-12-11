@@ -138,7 +138,7 @@ struct NativeContractTests {
         let written = Set(
             try Regex(#""(\w+)": PALETTE\."#).matchesAsStrings(in: String(emu[palette.lowerBound...]), group: 1)
         )
-        let read = Set(try Regex(#"colour\("(\w+)"\)"#).matchesAsStrings(in: try Self.app("Native.swift"), group: 1))
+        let read = Set(try Regex(#"colour\("(\w+)"\)"#).matchesAsStrings(in: try Self.app("KeyLayout.swift"), group: 1))
         #expect(written.count >= 8, "no colours were found to check")
         #expect(read == written)
     }
@@ -155,7 +155,7 @@ struct NativeContractTests {
         let rust = try Regex(#"(\w+) = (\d+),"#).matchesAsPairs(in: String(body))
         #expect(rust.count == 7, "Family's variants were not found")
         for (name, number) in rust {
-            #expect(Native.Family(rawValue: number).map { "\($0)" } == name.lowercased(), "Family::\(name)")
+            #expect(KeyLayout.Family(rawValue: number).map { "\($0)" } == name.lowercased(), "Family::\(name)")
         }
     }
 

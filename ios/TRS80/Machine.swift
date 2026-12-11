@@ -737,6 +737,20 @@ final class Machine {
         }
     }()
 
+    /// The presets, as a name and the sentence each machine uses about itself.
+    ///
+    /// The sentence is the core's own, derived from the configuration, so a machine list
+    /// on a phone cannot claim something the machine will not do.
+    static func presets() -> [(name: String, describes: String)] {
+        guard let rows = Readout.rows("presets", Native.takingString(trs80_text(nil, Native.Text.presets.rawValue, 0, 0)))
+        else { return [] }
+        return rows.compactMap { row in
+            guard let name = row["name"] as? String,
+                  let describes = row["describes"] as? String else { return nil }
+            return (name, describes)
+        }
+    }
+
     /// Which engine this is: version and commit, snapshot format and target, where to report.
     static func about() -> [String] {
         let o = Readout.object("about", Native.takingString(trs80_text(nil, Native.Text.about.rawValue, 0, 0))) ?? [:]

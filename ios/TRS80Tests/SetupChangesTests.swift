@@ -10,7 +10,7 @@ import Testing
 /// typed program. Both sides now go through one spelling.
 struct SetupChangesTests {
     @Test func everyPresetOpensWithNothingToApply() throws {
-        let presets = Native.presets()
+        let presets = Machine.presets()
         #expect(!presets.isEmpty, "the presets were not found")
         for preset in presets {
             let machine = try #require(Machine(config: preset.name, look: Look()), "\(preset.name)")

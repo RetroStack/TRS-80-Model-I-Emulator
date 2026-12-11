@@ -65,6 +65,7 @@ import org.retrostack.trs80.Debug
 import org.retrostack.trs80.Diag
 import org.retrostack.trs80.EditorKey
 import org.retrostack.trs80.editorKeyOf
+import org.retrostack.trs80.KeyLayout
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Readout
 import org.retrostack.trs80.Status
@@ -632,7 +633,7 @@ fun EditorSheet(
                             // Colouring comes from the assembler, so the editor cannot disagree
                             // with the compiler about what a word is — see `syntax.rs`.
                             it.classify = machine::highlight
-                            it.palette = Machine.syntaxPalette(dark)
+                            it.palette = KeyLayout.syntaxPalette(dark)
                             it.setSource(state.text)
                             // An edit makes the map stale — its line numbers may no longer
                             // describe the buffer — which only this side can see happen.
@@ -660,7 +661,7 @@ fun EditorSheet(
                     update = {
                         // A light or dark switch while the editor is open: the colours were set
                         // once, when the view was made, and stayed as they were.
-                        val palette = Machine.syntaxPalette(dark)
+                        val palette = KeyLayout.syntaxPalette(dark)
                         if (!it.palette.contentEquals(palette)) {
                             it.paint(
                                 colors.onSurface.toArgb(),

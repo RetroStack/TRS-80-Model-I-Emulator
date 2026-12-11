@@ -66,6 +66,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import org.json.JSONObject
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.retrostack.trs80.KeyLayout
 import org.retrostack.trs80.Lamp
 import org.retrostack.trs80.Look
 import org.retrostack.trs80.Machine
@@ -139,7 +140,7 @@ private fun Toggle(
  */
 @Composable
 fun PadSheet(machine: Machine, pad: Machine.Pad, onPad: (Machine.Pad) -> Unit) {
-    val keys = remember { runCatching { Machine.assignable() }.getOrDefault(emptyList()) }
+    val keys = remember { runCatching { KeyLayout.assignable() }.getOrDefault(emptyList()) }
     var picking by remember { mutableStateOf<String?>(null) }
 
     fun store(next: Machine.Pad) {
@@ -255,7 +256,7 @@ private fun Amount(label: String, value: Int, range: IntRange, onChange: (Int) -
 /** One assignable slot: what it is, what it posts, and a tap to change it. */
 @Composable
 private fun Assign(label: String, code: Int, onPick: () -> Unit) {
-    val key = remember(code) { Machine.labelOf(code) }
+    val key = remember(code) { KeyLayout.labelOf(code) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -275,7 +276,7 @@ private fun Assign(label: String, code: Int, onPick: () -> Unit) {
  * offer a key that does not exist and cannot miss one that does.
  */
 /** The keys whose names hold `typed`, ignoring case; all of them for nothing typed. */
-fun keysMatching(keys: List<Machine.Assignable>, typed: String): List<Machine.Assignable> =
+fun keysMatching(keys: List<KeyLayout.Assignable>, typed: String): List<KeyLayout.Assignable> =
     keys.filter { typed.isBlank() || it.label.contains(typed.trim(), ignoreCase = true) }
 
 /** The row shown while a file is copied into the library, or null when none is. */
@@ -287,10 +288,10 @@ fun addingLine(name: String?): String? = name?.let { "Adding $it…" }
  */
 @Composable
 private fun KeyPicker(
-    keys: List<Machine.Assignable>,
+    keys: List<KeyLayout.Assignable>,
     current: Int?,
     onClose: () -> Unit,
-    onPick: (Machine.Assignable) -> Unit,
+    onPick: (KeyLayout.Assignable) -> Unit,
 ) {
     var typed by remember { mutableStateOf("") }
     // A dialog and not a second bottom sheet: this one opens from inside the pad sheet, and

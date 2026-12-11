@@ -42,11 +42,11 @@ struct LibraryTests {
     /// Which is what lets the settings sheet list the machines without asking the running one.
     @Test("The build describes itself without a machine")
     func staticReadouts() {
-        let presets = Native.presets()
+        let presets = Machine.presets()
         #expect(presets.count >= 4, "this build knows no machines")
         #expect(presets.allSatisfy { !$0.describes.isEmpty })
 
-        let layout = Native.keyboard()
+        let layout = KeyLayout.keyboard()
         #expect(layout.rows.count == 5, "the Model I keyboard has five rows")
         #expect(layout.width > 0, "every row is drawn to the widest row's scale")
         let caps = layout.rows.flatMap { $0 }

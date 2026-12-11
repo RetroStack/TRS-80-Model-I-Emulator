@@ -16,7 +16,7 @@ struct RegisterPills: View {
     var body: some View {
         let dark = scheme == .dark
         // The editor's own colour for a register, so a pill reads as the word it names.
-        let palette = Native.syntaxPalette(dark: dark)
+        let palette = KeyLayout.syntaxPalette(dark: dark)
         let accent = palette.indices.contains(Self.register)
             ? palette[Self.register].map { Color(uiColor: $0) } ?? Color.accentColor
             : Color.accentColor

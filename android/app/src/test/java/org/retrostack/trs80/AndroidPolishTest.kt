@@ -21,10 +21,10 @@ class AndroidPolishTest {
     @Test
     fun `the key picker filters by what is typed`() {
         val keys = listOf(
-            Machine.Assignable(1, "A"),
-            Machine.Assignable(2, "BREAK"),
-            Machine.Assignable(3, "SPACE"),
-            Machine.Assignable(4, "up arrow"),
+            KeyLayout.Assignable(1, "A"),
+            KeyLayout.Assignable(2, "BREAK"),
+            KeyLayout.Assignable(3, "SPACE"),
+            KeyLayout.Assignable(4, "up arrow"),
         )
         assertEquals(keys, keysMatching(keys, ""))
         assertEquals(listOf("BREAK"), keysMatching(keys, "brea").map { it.label })

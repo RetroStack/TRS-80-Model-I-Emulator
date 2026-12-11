@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import android.os.SystemClock
 import org.retrostack.trs80.Flash
 import org.retrostack.trs80.FlashSeen
+import org.retrostack.trs80.KeyLayout
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.RegisterCell
 import org.retrostack.trs80.RegisterGroup
@@ -50,7 +51,7 @@ fun RegisterPills(groups: List<RegisterGroup>, flash: Flash, modifier: Modifier 
     val dark = isSystemInDarkTheme()
     // The editor's own colour for a register, so a pill reads as the word it names.
     val accent = remember(dark) {
-        Machine.syntaxPalette(dark).getOrNull(REGISTER)?.takeIf { it != 0 }?.let { Color(it) }
+        KeyLayout.syntaxPalette(dark).getOrNull(REGISTER)?.takeIf { it != 0 }?.let { Color(it) }
     }
     var lit by remember { mutableStateOf(emptySet<String>()) }
     // From the moment a new stop is first seen, for as long as Rust says, and then plain again:

@@ -1,0 +1,85 @@
+# macOS
+== TRS-80 ==
+  Settings…  [Cmd+,]
+== File ==
+  New Source  [Cmd+N]  (greyed: this is a new source already)
+  Open…  [Cmd+O]
+  Open Source…  [Cmd+O]
+  Save Source  [Cmd+S]  (greyed: no changes to save)
+  Save Source As…  [Shift+Cmd+S]  (greyed: nothing to save yet)
+  Close Window  [Cmd+W]
+  ---
+  Save State  [F6]  (greyed: name a state slot on the Program tab first)
+  Load State  [F7]  (greyed: name a state slot on the Program tab first)
+  Write Disks Back  [Option+Cmd+S]  (greyed: nothing to write: every mounted disk matches its file)
+  ---
+  Save Screenshot…  [Cmd+E]
+== Machine ==
+  Pause  [Cmd+P]
+  Reset  [F5]
+  Power Cycle
+  ---
+  Speed >
+    Quarter Speed  [F1]  (not ticked)
+    Authentic Speed  [F2]  (ticked)
+    Four Times  [F3]  (not ticked)
+    Unthrottled  [F4]  (not ticked)
+== Debug ==
+  Step  [Cmd+T]
+  Step Over  [Shift+Cmd+T]
+  Show PC
+== Build ==
+  Compile  [Cmd+B]  (greyed: nothing to assemble yet)
+  Compile and Run  [Cmd+R]  (greyed: nothing to assemble yet)
+  Load  [Cmd+L]  (greyed: nothing to assemble yet)
+== View ==
+  Media  [F8]  (not ticked)
+  Debugger  [F9]  (not ticked)
+  ---
+  Enter Full Screen  [Ctrl+Cmd+F]
+== Window ==
+  Assembler  [F12]  (not ticked)
+  Assembler Chat  [Shift+F12]
+
+# Windows and Linux
+== File ==
+  New Source  [Ctrl+N]  (greyed: this is a new source already)
+  Open…  [Ctrl+O]
+  Open Source…  [Ctrl+O]
+  Save Source  [Ctrl+S]  (greyed: no changes to save)
+  Save Source As…  [Ctrl+Shift+S]  (greyed: nothing to save yet)
+  Close Window  [Ctrl+W]
+  ---
+  Save State  [F6]  (greyed: name a state slot on the Program tab first)
+  Load State  [F7]  (greyed: name a state slot on the Program tab first)
+  Write Disks Back  [Ctrl+Shift+D]  (greyed: nothing to write: every mounted disk matches its file)
+  ---
+  Save Screenshot…  [Ctrl+E]
+  ---
+  Settings…  [Ctrl+,]
+== Machine ==
+  Pause  [Ctrl+P]
+  Reset  [F5]
+  Power Cycle
+  ---
+  Speed >
+    Quarter Speed  [F1]  (not ticked)
+    Authentic Speed  [F2]  (ticked)
+    Four Times  [F3]  (not ticked)
+    Unthrottled  [F4]  (not ticked)
+== Debug ==
+  Step  [Ctrl+T]
+  Step Over  [Ctrl+Shift+T]
+  Show PC
+== Build ==
+  Compile  [Ctrl+B]  (greyed: nothing to assemble yet)
+  Compile and Run  [Ctrl+R]  (greyed: nothing to assemble yet)
+  Load  [Ctrl+L]  (greyed: nothing to assemble yet)
+== View ==
+  Media  [F8]  (not ticked)
+  Debugger  [F9]  (not ticked)
+  ---
+  Enter Full Screen  [Ctrl+Shift+F]
+== Window ==
+  Assembler  [F12]  (not ticked)
+  Assembler Chat  [Shift+F12]

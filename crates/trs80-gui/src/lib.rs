@@ -21,6 +21,7 @@ mod lamps;
 mod last_exit;
 mod library;
 mod media;
+mod menus;
 mod messages;
 mod pills;
 mod printout;
@@ -112,7 +113,7 @@ const DESKTOP_MARGIN: f32 = 64.0;
 fn window_at(scale: f32, extra_width: f32) -> egui::Vec2 {
     egui::vec2(
         SCREEN_W as f32 * PIXEL_ASPECT * scale + extra_width,
-        SCREEN_H as f32 * scale + STATUS_H + TOOLBAR_H,
+        SCREEN_H as f32 * scale + STATUS_H + TOOLBAR_H + menus::BAND_H,
     )
 }
 
@@ -678,6 +679,11 @@ impl eframe::App for App {
         // `default_height`, because a top panel's first pass sizes itself to
         // `interact_size.y` plus its margins — 22 points — and a 46-point row of buttons
         // would be sliced in half for exactly one frame on the way up.
+        // Windows and Linux have no menu bar of their own, so the menus are a band above the
+        // toolbar. macOS has one, which the window fills instead.
+        if !commands::MAC {
+            egui::TopBottomPanel::top("menus").show(ctx, |ui| self.menu_band(ui, &view));
+        }
         egui::TopBottomPanel::top("toolbar")
             .frame(toolbar::bar_frame(&ctx.style()))
             .default_height(TOOLBAR_H)
@@ -1759,6 +1765,7 @@ mod tests {
         own!("library.rs"),
         own!("media/mod.rs"),
         own!("media/tests.rs"),
+        own!("menus.rs"),
         own!("messages.rs"),
         own!("pills.rs"),
         own!("printout.rs"),

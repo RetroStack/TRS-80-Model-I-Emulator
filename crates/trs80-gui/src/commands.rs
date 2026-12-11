@@ -17,14 +17,6 @@
 //! - every function key the window keeps is in the table;
 //! - no shortcut reaches the machine.
 
-// The keys, the tips and the Input tab move onto the table in the next commit, and the toolbar
-// and the menus after it. `expect` rather than `allow`, so the build fails once all of it is
-// used and this line is due to go.
-#![expect(
-    dead_code,
-    reason = "the window's keys, tips and buttons move onto this table next"
-)]
-
 use crate::debugger::DebugAction;
 use crate::editor::EditorCommand;
 use crate::input::FUNCTION_KEYS;
@@ -112,8 +104,6 @@ pub(crate) struct Spec {
     /// A second key that runs it too, the same on every platform: a function key it had before
     /// it had a menu, which a menu item cannot show beside its shortcut.
     alt: Option<KeyboardShortcut>,
-    /// Whether it asks something before it acts: a file panel, a window, a question.
-    pub(crate) asks: bool,
     /// What it does, in a phrase, for the Input tab's list and the tooltips.
     pub(crate) does: &'static str,
 }
@@ -187,7 +177,7 @@ impl Command {
     /// The command's entry in the table.
     pub(crate) fn spec(self) -> Spec {
         use Command::*;
-        let spec = |title, menu, group, scope, mac, other, asks, does| Spec {
+        let spec = |title, menu, group, scope, mac, other, does| Spec {
             title,
             menu,
             group,
@@ -195,11 +185,10 @@ impl Command {
             mac,
             other,
             alt: None,
-            asks,
             does,
         };
-        let same = |title, menu, group, scope, k: Option<KeyboardShortcut>, asks, does| {
-            spec(title, menu, group, scope, k, k, asks, does)
+        let same = |title, menu, group, scope, k: Option<KeyboardShortcut>, does| {
+            spec(title, menu, group, scope, k, k, does)
         };
         match self {
             NewSource => same(
@@ -208,7 +197,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::N),
-                false,
                 "in the assembler: a new, untitled source",
             ),
             Open => same(
@@ -217,7 +205,6 @@ impl Command {
                 0,
                 Scope::Main,
                 keys(CMD, Key::O),
-                true,
                 "open a disk, tape or program, or a source for the assembler",
             ),
             OpenSource => same(
@@ -226,7 +213,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::O),
-                true,
                 "in the assembler: open a source",
             ),
             SaveSource => same(
@@ -235,7 +221,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::S),
-                false,
                 "in the assembler: save the source",
             ),
             SaveSourceAs => same(
@@ -244,7 +229,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(SHIFT_CMD, Key::S),
-                true,
                 "in the assembler: save the source as…",
             ),
             CloseWindow => same(
@@ -253,7 +237,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::W),
-                false,
                 "in the assembler: close the window",
             ),
             SaveState => same(
@@ -262,7 +245,6 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F6),
-                false,
                 "save the machine into the slot named on the Program tab",
             ),
             LoadState => same(
@@ -271,7 +253,6 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F7),
-                false,
                 "put back the state saved in that slot",
             ),
             WriteDisksBack => spec(
@@ -281,7 +262,6 @@ impl Command {
                 Scope::Main,
                 keys(OPT_CMD, Key::S),
                 keys(CTRL_SHIFT, Key::D),
-                false,
                 "write disks with unsaved changes back to their files",
             ),
             SaveScreenshot => same(
@@ -290,7 +270,6 @@ impl Command {
                 2,
                 Scope::Main,
                 keys(CMD, Key::E),
-                true,
                 "save a screenshot",
             ),
             PauseResume => same(
@@ -299,7 +278,6 @@ impl Command {
                 0,
                 Scope::Both,
                 keys(CMD, Key::P),
-                false,
                 "pause, or resume",
             ),
             Reset => same(
@@ -308,7 +286,6 @@ impl Command {
                 0,
                 Scope::Main,
                 f(Key::F5),
-                false,
                 "the RESET button, a warm start",
             ),
             PowerCycle => same(
@@ -317,7 +294,6 @@ impl Command {
                 0,
                 Scope::Main,
                 None,
-                false,
                 "clear memory and start the ROM again",
             ),
             QuarterSpeed => same(
@@ -326,7 +302,6 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F1),
-                false,
                 "run at a quarter of the real speed",
             ),
             AuthenticSpeed => same(
@@ -335,7 +310,6 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F2),
-                false,
                 "run at the real 1.774 MHz",
             ),
             FourTimes => same(
@@ -344,7 +318,6 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F3),
-                false,
                 "run four times as fast",
             ),
             Unthrottled => same(
@@ -353,7 +326,6 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F4),
-                false,
                 "run as fast as this computer can",
             ),
             // Cmd+, as every Mac application's settings are, and F10 as it always was.
@@ -365,7 +337,6 @@ impl Command {
                     0,
                     Scope::Main,
                     keys(CMD, Key::Comma),
-                    true,
                     "open or close Settings",
                 )
             },
@@ -375,7 +346,6 @@ impl Command {
                 0,
                 Scope::Both,
                 keys(CMD, Key::T),
-                false,
                 "step one instruction, pausing first",
             ),
             StepOver => same(
@@ -384,7 +354,6 @@ impl Command {
                 0,
                 Scope::Both,
                 keys(SHIFT_CMD, Key::T),
-                false,
                 "step over: a call, a restart or a block move runs to the next instruction",
             ),
             ShowPc => same(
@@ -393,7 +362,6 @@ impl Command {
                 0,
                 Scope::Main,
                 None,
-                false,
                 "show where the processor is",
             ),
             Compile => same(
@@ -402,7 +370,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::B),
-                false,
                 "in the assembler: compile",
             ),
             CompileAndRun => same(
@@ -411,7 +378,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::R),
-                false,
                 "in the assembler: compile and run",
             ),
             Load => same(
@@ -420,7 +386,6 @@ impl Command {
                 0,
                 Scope::Assembler,
                 keys(CMD, Key::L),
-                false,
                 "in the assembler: load and stop at the entry",
             ),
             MediaLibrary => same(
@@ -429,7 +394,6 @@ impl Command {
                 0,
                 Scope::Main,
                 f(Key::F8),
-                false,
                 "show or hide the media library",
             ),
             Debugger => same(
@@ -438,7 +402,6 @@ impl Command {
                 0,
                 Scope::Main,
                 f(Key::F9),
-                false,
                 "show or hide the debugger",
             ),
             FullScreen => spec(
@@ -448,7 +411,6 @@ impl Command {
                 Scope::Main,
                 keys(CTRL_CMD, Key::F),
                 keys(CTRL_SHIFT, Key::F),
-                false,
                 "enter or leave full screen",
             ),
             Assembler => same(
@@ -457,7 +419,6 @@ impl Command {
                 0,
                 Scope::Main,
                 f(Key::F12),
-                false,
                 "show or hide the assembler",
             ),
             AssemblerChat => same(
@@ -466,10 +427,23 @@ impl Command {
                 0,
                 Scope::Main,
                 keys(Modifiers::SHIFT, Key::F12),
-                false,
                 "the assembler's Chat tab",
             ),
         }
+    }
+
+    /// Whether the command asks something before it acts: a file panel, a window, a question.
+    /// Its title ends in "…" exactly then, which a test holds it to.
+    #[cfg(test)]
+    fn asks(self) -> bool {
+        matches!(
+            self,
+            Command::Open
+                | Command::OpenSource
+                | Command::SaveSourceAs
+                | Command::SaveScreenshot
+                | Command::Settings
+        )
     }
 
     /// The keys on this platform, or on macOS when `mac`.
@@ -831,10 +805,10 @@ mod tests {
             let spec = c.spec();
             assert_eq!(
                 spec.title.ends_with('…'),
-                spec.asks,
+                c.asks(),
                 "{c:?}: {:?} asks={}",
                 spec.title,
-                spec.asks
+                c.asks()
             );
             assert!(!spec.title.contains(".."), "{c:?}: dots, not an ellipsis");
         }

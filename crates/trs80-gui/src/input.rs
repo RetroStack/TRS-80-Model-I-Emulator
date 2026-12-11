@@ -33,21 +33,7 @@ impl App {
     /// timings: a person really is holding the key down, and the ROM's debounce sees
     /// exactly that.
     pub(crate) fn handle_input(&mut self, ctx: &egui::Context, view: &MachineView) {
-        let lowercase = view.config.lowercase_mod;
-        let to_widget = ctx.wants_keyboard_input();
-        let events = ctx.input(|i| i.events.clone());
-        for text in pasted(&events, to_widget) {
-            self.paste_into_machine(&text);
-        }
-        let shift = ctx.input(|i| i.modifiers.shift);
-        let posts = keyboard_posts(
-            &events,
-            self.key_mode,
-            lowercase,
-            to_widget,
-            &mut self.held,
-            shift,
-        );
+        let posts = self.machine_posts(ctx, view);
         if posts.is_empty() {
             return;
         }
@@ -100,6 +86,39 @@ impl App {
                 }
             }
         });
+    }
+
+    /// What this frame's events ask of the machine's keyboard, with text pasted into it on the
+    /// way: what [`App::handle_input`] posts.
+    pub(crate) fn machine_posts(&mut self, ctx: &egui::Context, view: &MachineView) -> Vec<Post> {
+        let lowercase = view.config.lowercase_mod;
+        let to_widget = ctx.wants_keyboard_input();
+        let mut events = ctx.input(|i| i.events.clone());
+        // Esc closes a menu or a pop-up that was open, and is the pop-up's: it is BREAK too, and
+        // closing the File menu sent the machine a BREAK on the way.
+        if egui::Popup::is_any_open(ctx) {
+            events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        ..
+                    }
+                )
+            });
+        }
+        for text in pasted(&events, to_widget) {
+            self.paste_into_machine(&text);
+        }
+        let shift = ctx.input(|i| i.modifiers.shift);
+        keyboard_posts(
+            &events,
+            self.key_mode,
+            lowercase,
+            to_widget,
+            &mut self.held,
+            shift,
+        )
     }
 
     /// The window's keys: every command's shortcut and function key, from the command table,

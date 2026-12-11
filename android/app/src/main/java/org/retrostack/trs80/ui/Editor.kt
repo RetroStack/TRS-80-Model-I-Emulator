@@ -91,7 +91,7 @@ class EditorModel {
      * whose name nobody chose, so its Save asks before it replaces a file already there.
      */
     var named by mutableStateOf(false)
-    var report by mutableStateOf<Build?>(null)
+    var build by mutableStateOf<Build?>(null)
     var note by mutableStateOf<String?>(null)
     var failed by mutableStateOf(false)
 
@@ -407,7 +407,7 @@ fun EditorSheet(
         // A different document: its line 40 is not the last one's.
         machine.edited(newDocument = true)
         asked++
-        state.report = null
+        state.build = null
         say("a new source")
     }
 
@@ -430,7 +430,7 @@ fun EditorSheet(
             asked++
             state.name = file
             state.named = true
-            state.report = null
+            state.build = null
             say("opened ${file.substringAfterLast('/')}")
         }
     }
@@ -507,7 +507,7 @@ fun EditorSheet(
         val editor = view ?: return
         val origin = state.origin.toIntOrNull(16) ?: ORIGIN
         val out = Build.of(machine.assemble(editor.source(), origin, inject, run))
-        state.report = out
+        state.build = out
         asked++
         // Worded in Rust, as every editor words it.
         say(out.said, wrong = out.failed)
@@ -726,10 +726,10 @@ fun EditorSheet(
                             Modifier.fillMaxWidth().aspectRatio(SCREEN_ASPECT),
                         )
                         Pane.REGISTERS -> RegistersPane(debug)
-                        Pane.ERRORS -> ErrorsPane(state.report) {
+                        Pane.ERRORS -> ErrorsPane(state.build) {
                             view?.goTo(it.line, it.column, it.length)
                         }
-                        Pane.REPORT -> ReportPane(state.report)
+                        Pane.REPORT -> ReportPane(state.build)
                         Pane.MEMORY -> MemoryPane(machine, state.memory, debug)
                         Pane.WATCH -> WatchPane(machine, state.memory, debug) { asked++ }
                         Pane.CHAT -> {}

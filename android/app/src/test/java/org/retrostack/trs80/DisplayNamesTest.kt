@@ -19,7 +19,7 @@ class DisplayNamesTest {
 
     @Test
     fun `the switches go by the desktop's names`() {
-        val sheets = File("src/main/java/org/retrostack/trs80/ui/Sheets.kt").readText()
+        val sheets = File("src/main/java/org/retrostack/trs80/ui/SettingsSheet.kt").readText()
         assertTrue(sheets.contains("\"Scanline gaps\""))
         assertTrue(sheets.contains("\"Green phosphor\""))
         assertFalse(sheets.contains("\"Scanlines\""))

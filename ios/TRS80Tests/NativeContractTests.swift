@@ -456,7 +456,7 @@ struct NativeContractTests {
     /// differed would play every note at the wrong pitch, with nothing said.
     @Test("The pixel aspect and the sample rate are the library's")
     func aspectAndRate() throws {
-        let video = try Self.crate("trs80-core/src/video.rs")
+        let video = try Self.crate("trs80-core/src/video/mod.rs")
         let aspect = try #require(try Regex(#"pub const PIXEL_ASPECT: f32 = ([0-9.]+);"#).matchesAsStrings(in: video, group: 1).first)
         #expect(try Self.app("Native.swift").contains("static let pixelAspect: CGFloat = \(aspect)"))
         let audio = try Self.shared("src/audio.rs")

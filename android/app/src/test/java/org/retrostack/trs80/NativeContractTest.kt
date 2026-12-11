@@ -494,7 +494,7 @@ class NativeContractTest {
      */
     @Test
     fun `the pixel aspect and the sample rate are Rust's`() {
-        val video = crate("trs80-core/src/video.rs")
+        val video = crate("trs80-core/src/video/mod.rs")
         val aspect = Regex("""pub const PIXEL_ASPECT: f32 = ([0-9.]+);""").find(video)!!.groupValues[1]
         val screen = app("ui/Screen.kt")
         assertTrue("the screen's aspect is not $aspect", screen.contains("PIXEL_ASPECT = ${aspect}f"))

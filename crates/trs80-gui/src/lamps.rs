@@ -305,7 +305,7 @@ pub fn tip(
                 );
             }
         }
-        // The wording follows the table in `trs80-core/src/video.rs`, which is where this
+        // The wording follows the table in `trs80-core/src/video/mod.rs`, which is where this
         // behaviour is actually decided.
         Which::Lowercase => {
             if cfg.lowercase_mod {

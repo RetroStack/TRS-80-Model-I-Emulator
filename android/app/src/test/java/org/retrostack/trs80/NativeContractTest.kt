@@ -15,8 +15,8 @@ import java.io.File
  * loudly. A **renumbered constant is worse**: `nativeFile` would quietly eject a disk
  * where it was asked to insert a tape, with no error anywhere.
  *
- * So these tests read the Rust file and compare. They run on the JVM with no device and
- * no NDK, which means they run in a plain `./gradlew test` and in CI.
+ * So these tests read the Rust file and compare. They run on the JVM with no device, in
+ * `./gradlew testDebugUnitTest` and in `android/test.sh`. CI does not run them.
  */
 class NativeContractTest {
 

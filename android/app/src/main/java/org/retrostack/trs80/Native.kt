@@ -19,8 +19,9 @@ import java.nio.ByteBuffer
  * ## The handle
  *
  * A `Long` holding a Rust pointer. [nativeFree] reclaims it and must be called exactly
- * once; the Rust side treats zero as "already freed" so that `onDestroy` and a finaliser
- * can both arrive without a crash. [Machine] is the only thing that should touch it.
+ * once, which [Machine.close] does from `onDestroy`; the Rust side treats zero as "already
+ * freed", so a late call after that gets a default rather than a crash. [Machine] is the only
+ * thing that should touch it.
  */
 object Native {
 

@@ -16,9 +16,9 @@
 //! [`nativeFree`]: Java_org_retrostack_trs80_Native_nativeFree
 //!
 //! A zero handle means "already freed" and every entry point returns a default rather
-//! than dereferencing it. This is not defensive padding: `Activity.onDestroy` and a
-//! finaliser both run, in an order the runtime picks, and a configuration change —
-//! rotating the phone — destroys and recreates the activity while the process lives on.
+//! than dereferencing it. `Machine.close()` frees it from the activity's `onDestroy`, once
+//! the audio pump has stopped and been joined, and zeroes its own copy; a call that still
+//! arrives after that, from a coroutine finishing late, gets the default.
 //!
 //! # Errors
 //!
@@ -176,9 +176,9 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeNew(
 
 /// Stop the machine thread and free everything.
 ///
-/// Idempotent: a zero handle is a no-op, so `onDestroy` and a finaliser can both call it.
-/// The app zeroes its own field immediately after, which is what stops a *second*
-/// non-zero call — this side cannot, because it is given the handle by value.
+/// Idempotent: a zero handle is a no-op. The app zeroes its own field immediately after,
+/// which is what stops a *second* non-zero call — this side cannot, because it is given the
+/// handle by value.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFree(
     mut env: JNIEnv,
@@ -196,11 +196,11 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFree(
     })
 }
 
-/// Replace the machine with one built from a different configuration.
+/// Power-cycle with a different configuration, keeping the handle.
 ///
-/// Returns the new handle; the old one is freed and must not be used again. A power
-/// cycle, not a reconfiguration — a Model I cannot gain RAM while it is running, because
-/// the ROM sizes memory once at power-on.
+/// Returns what to tell the person: that the machine was rebuilt, and what went back in and
+/// what did not. A failure is thrown. A power cycle, not a reconfiguration — a Model I cannot
+/// gain RAM while it is running, because the ROM sizes memory once at power-on.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure<'a>(
     mut env: JNIEnv<'a>,

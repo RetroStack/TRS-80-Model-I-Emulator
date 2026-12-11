@@ -22,18 +22,19 @@ val abiTargets = mapOf(
  * Which ABIs to build. All four unless `-Ptrs80.abis=` narrows it.
  *
  * This matters more here than it would for a normal app. The native half is an *emulator*
- * — a cycle-accurate Z80 with `lto = "thin"` and `codegen-units = 1` — and a full
- * optimised build of it takes minutes per architecture. Building all four to put the
+ * — a cycle-accurate Z80, built for a release with `lto = "thin"` and `codegen-units = 1`,
+ * and for a debug task with the dev profile, whose emulator crates are optimised all the
+ * same — and a build of it takes minutes per architecture. Building all four to put the
  * result on one emulator, which needs exactly one, multiplies every edit-run cycle by four
  * for no benefit at all.
  *
  *     ./gradlew installDebug -Ptrs80.abis=x86_64      an Intel Mac's emulator
  *     ./gradlew installDebug -Ptrs80.abis=arm64-v8a   an Apple silicon emulator, or a phone
  *
- * A release build is left alone deliberately: `bundleRelease` with an ABI missing produces
- * an app bundle that installs fine and then crashes on the devices it left out, which is
- * exactly the kind of mistake that reaches a store. Narrowing is opt-in, per invocation,
- * and never sticks.
+ * Narrowing applies to whatever task it is given, a release one included, so it is never
+ * passed to `bundleRelease`: a bundle with an ABI missing installs fine and then crashes on
+ * the devices it left out, which is exactly the kind of mistake that reaches a store.
+ * Narrowing is opt-in, per invocation, and never sticks.
  */
 val wantedAbis: List<String> = (findProperty("trs80.abis") as String?)
     ?.split(',')

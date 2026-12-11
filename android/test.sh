@@ -11,8 +11,8 @@
 # This crate is not in the root workspace — `android/rust/Cargo.toml` declares its own empty
 # `[workspace]` table on purpose, so that Cargo stops walking up and this folder stays
 # self-contained. For a long time the consequence was that nothing outside this folder had
-# ever compiled, let alone tested, a line of it. `no_key_appears_on_two_caps` guards the
-# whole drawn keyboard and had never once run.
+# ever compiled, let alone tested, a line of it. The keyboard's tests, `only_shift_repeats`
+# among them, guard the whole drawn keyboard and had never once run.
 #
 # CI has a job for the crate now, `bridges` in .github/workflows/ci.yml: it lints it and
 # runs the first half of this script. The second half, the app's JVM tests, runs nowhere
@@ -35,7 +35,7 @@ for arg in "$@"; do
     case "$arg" in
         --rust-only) rust_only=true ;;
         --strict) strict=true ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,7p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown option $arg (try --help)" >&2; exit 2 ;;
     esac
 done

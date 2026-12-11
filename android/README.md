@@ -114,20 +114,21 @@ git diff --exit-code gradle/wrapper/                     # nothing else changed
 ```
 
 Gradle builds the Rust library first, through `cargo ndk`, and puts the result where
-`jniLibs` expects it. If that step fails with `no such subcommand: ndk`, the two commands
-above have not been run.
+`jniLibs` expects it. If it says "No `cargo` with `cargo-ndk` beside it was found", or "No NDK
+was found", the two commands above have not been run; it says which it looked for, and where.
 
-**Build one architecture while developing.** The native half is a cycle-accurate Z80 built
-with full optimisation, so each ABI takes minutes; all four to install on one device is
-four times the wait for no benefit:
+**Build one architecture while developing.** The native half is a cycle-accurate Z80 whose
+crates are optimised even in a debug build, so each ABI takes minutes; all four to install
+on one device is four times the wait for no benefit:
 
 ```sh
 ./gradlew installDebug -Ptrs80.abis=x86_64      # an Intel Mac's emulator
 ./gradlew installDebug -Ptrs80.abis=arm64-v8a   # Apple silicon's emulator, or a phone
 ```
 
-Release builds deliberately ignore this and always build all four: a bundle with an ABI
-missing installs fine and then crashes on the devices it left out.
+Narrowing applies to whatever task it is given, a release one included, so never pass it to
+`bundleRelease` or `assembleRelease`: a bundle with an ABI missing installs fine and then
+crashes on the devices it left out.
 
 ### On the emulator
 
@@ -156,12 +157,13 @@ Or the two halves by hand:
 ```sh
 cargo test -p trs80-mobile     # from the repository root: sandbox, frame, lamps, keyboard, audio
 cd rust && cargo test          # the JNI surface itself
-./gradlew test                 # the JNI contract, on the JVM — no device needed
+./gradlew testDebugUnitTest -Ptrs80.abis=x86_64   # the JNI contract, on the JVM, no device needed
 ```
 
 `test.sh` runs all three. CI runs the first two (the shared crate with the root workspace,
-the bridge in its `bridges` job), but `./gradlew test` runs nowhere else, so `./test.sh` is
-what checks the two languages against each other.
+the bridge in its `bridges` job), but the JVM tests run nowhere else, so `./test.sh` is what
+checks the two languages against each other. They build the Rust library first, so they need
+what Building needs, and the wrapper's jar; one ABI is enough for them.
 
 Both run without a device. `cargo test` covers everything that decides what the app
 *does*, because that is all in Rust; `./gradlew test` checks the boundary between the two
@@ -173,6 +175,7 @@ languages, which nothing else checks — see below.
 
 ```
 android/
+  test.sh        everything in this folder that can be tested, tested
   rust/          A Rust library: the JNI surface over crates/trs80-mobile
     src/lib.rs       re-exports the shared half, and installs the panic logger
     src/jni_bridge.rs   type conversion, and nothing else

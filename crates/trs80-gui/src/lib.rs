@@ -2007,6 +2007,7 @@ mod tests {
         own!("debugger.rs"),
         own!("editor/mod.rs"),
         own!("editor/highlight.rs"),
+        own!("editor/tip.rs"),
         own!("icons.rs"),
         own!("input.rs"),
         own!("keymap.rs"),

@@ -73,6 +73,7 @@ import org.retrostack.trs80.MediaKind
 import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import org.retrostack.trs80.R
+import org.retrostack.trs80.text
 
 /**
  * The sheets: settings, media, and the debugger.
@@ -788,7 +789,7 @@ fun MediaSheet(
                 // A drive that is not on the cable is not "empty", and listing it sent people
                 // looking for somewhere to put a disk.
                 if (!d.optBoolean("present", true)) continue
-                val label = if (d.isNull("label")) null else d.getString("label")
+                val label = d.text("label")
                 val protected = d.optBoolean("writeProtect")
                 Slot(
                     title = "Drive $i",
@@ -819,7 +820,7 @@ fun MediaSheet(
             val d = decks!!.getJSONObject(i)
             // Deck 1 only where an Expansion Interface can select it.
             if (!d.optBoolean("usable", true)) continue
-            val label = if (d.isNull("label")) null else d.getString("label")
+            val label = d.text("label")
             Slot(
                 title = "Deck $i",
                 holding = label,
@@ -882,7 +883,7 @@ fun MediaSheet(
 
     fun names(list: org.json.JSONArray?) = (0 until (list?.length() ?: 0)).map {
         val o = list!!.getJSONObject(it)
-        if (o.isNull("label")) null else o.getString("label")
+        o.text("label")
     }
 
     // A library only grew: a file could be deleted but not given a better name.

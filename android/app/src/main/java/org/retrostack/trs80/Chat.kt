@@ -31,8 +31,7 @@ data class ChatProvider(
     companion object {
         fun all(json: String): List<ChatProvider> {
             val all = Readout.arr("chat providers", json)
-            return (0 until all.length()).map { i ->
-                val o = all.getJSONObject(i)
+            return all.objects().map { o ->
                 ChatProvider(
                     id = o.optString("id"),
                     name = o.optString("name"),
@@ -40,7 +39,7 @@ data class ChatProvider(
                     hint = o.optString("hint"),
                     sends = o.optString("sends"),
                     openList = o.optBoolean("open_list"),
-                    address = if (o.isNull("address")) null else o.optString("address"),
+                    address = o.text("address"),
                 )
             }
         }
@@ -127,7 +126,7 @@ sealed interface ChatJob {
                         authHeader = auth?.getString("header"),
                         authPrefix = auth?.optString("prefix") ?: "",
                         key = o.getString("key"),
-                        provider = if (o.isNull("provider")) null else o.getString("provider"),
+                        provider = o.text("provider"),
                     )
                 }
                 else -> null
@@ -215,15 +214,14 @@ data class ChatState(
                 version = o.optLong("version"),
                 busy = o.optBoolean("busy"),
                 undo = o.optBoolean("undo"),
-                rows = (0 until rows.length()).map { i ->
-                    val r = rows.getJSONObject(i)
+                rows = rows.objects().map { r ->
                     Row(r.optString("kind"), r.optString("text"))
                 },
                 skills = o.optJSONObject("skills")?.let { s ->
                     Skills(
                         note = s.optString("note"),
                         check = s.optBoolean("check"),
-                        download = s.optString("download").takeUnless { s.isNull("download") },
+                        download = s.text("download"),
                     )
                 } ?: Skills(),
                 check = progress(o.optJSONObject("check")),
@@ -241,11 +239,10 @@ data class ChatState(
                 state = o.optString("state", "idle"),
                 provider = o.optString("provider"),
                 why = o.optString("why"),
-                models = (0 until models.length()).map { i ->
-                    val m = models.getJSONObject(i)
+                models = models.objects().map { m ->
                     Model(m.optString("id"), m.optString("name"))
                 },
-                best = if (o.isNull("best")) null else o.optString("best"),
+                best = o.text("best"),
             )
         }
     }

@@ -19,8 +19,7 @@ data class RegisterGroup(val title: String, val cells: List<RegisterCell>) {
                 val cells = g.optJSONArray("cells") ?: JSONArray()
                 RegisterGroup(
                     title = g.optString("title"),
-                    cells = (0 until cells.length()).map { j ->
-                        val c = cells.getJSONObject(j)
+                    cells = cells.objects().map { c ->
                         RegisterCell(
                             key = c.optString("key"),
                             name = c.optString("name"),

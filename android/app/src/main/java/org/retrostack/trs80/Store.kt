@@ -2,7 +2,6 @@ package org.retrostack.trs80
 
 import androidx.compose.runtime.Immutable
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * The RetroStore tab, decoded from [Native.nativeStoreRows].
@@ -65,8 +64,7 @@ data class StoreRows(
                 retry = o.optBoolean("retry"),
                 asking = o.optString("asking"),
                 heading = o.optString("heading"),
-                titles = (0 until titles.length()).map { i ->
-                    val t = titles.getJSONObject(i)
+                titles = titles.objects().map { t ->
                     Title(
                         id = t.optString("id"),
                         name = t.optString("name"),
@@ -86,6 +84,5 @@ data class StoreRows(
         }
 
         /** A string, or null where the JSON has none: `optString` would say "null". */
-        private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key)
     }
 }

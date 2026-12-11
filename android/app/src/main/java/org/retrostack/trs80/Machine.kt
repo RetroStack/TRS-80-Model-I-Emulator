@@ -92,9 +92,9 @@ data class Edited(
             Edited(
                 config = o.getJSONObject("config").toString(),
                 notes = (0 until (notes?.length() ?: 0)).map { notes!!.getString(it) },
-                problem = if (o.isNull("problem")) null else o.getString("problem"),
+                problem = o.text("problem"),
                 printer = o.optString("printer", "none"),
-                preset = if (o.isNull("preset")) null else o.optString("preset").ifEmpty { null },
+                preset = o.text("preset")?.ifEmpty { null },
                 changes = o.optInt("changes", 0),
             )
         }
@@ -190,20 +190,19 @@ data class Debug(
                 pc = o.optInt("pc"),
                 sp = o.optInt("sp"),
                 hl = o.optInt("hl"),
-                stopped = if (o.isNull("stopped")) null else o.optString("stopped"),
+                stopped = o.text("stopped"),
                 line = if (o.isNull("line")) null else o.optInt("line"),
                 breaks = (0 until breaks.length()).map { breaks.getInt(it) },
                 live = o.optBoolean("live"),
                 note = o.optString("note"),
                 groups = RegisterGroup.list(o.optJSONArray("groups")),
                 flash = Flash.of(o.optJSONObject("flash")),
-                watches = (0 until watches.length()).map {
-                    val w = watches.getJSONObject(it)
+                watches = watches.objects().map { w ->
                     Watch(w.optInt("lo"), w.optInt("hi"), w.optBoolean("write"))
                 },
                 place = o.optString("place"),
-                rest = if (o.isNull("rest")) null else o.optString("rest"),
-                condition = if (o.isNull("condition")) null else o.optString("condition"),
+                rest = o.text("rest"),
+                condition = o.text("condition"),
             )
         }
     }
@@ -236,8 +235,7 @@ data class MemoryPage(
             val v = o.optJSONObject("values") ?: JSONObject()
             return MemoryPage(
                 at = o.optInt("at"),
-                rows = (0 until rows.length()).map { i ->
-                    val r = rows.getJSONObject(i)
+                rows = rows.objects().map { r ->
                     val b = r.optJSONArray("bytes") ?: JSONArray()
                     Row(
                         addr = r.optInt("addr"),
@@ -914,8 +912,7 @@ class Machine private constructor(
             json.keys().asSequence().mapNotNull { key ->
                 // Only the lists: the captions sit beside them, as an object.
                 val list = json.optJSONArray(key) ?: return@mapNotNull null
-                key to (0 until list.length()).map {
-                    val o = list.getJSONObject(it)
+                key to list.objects().map { o ->
                     SetupChoice(o.getString("says"), o.get("value"))
                 }
             }.toMap()
@@ -945,8 +942,7 @@ class Machine private constructor(
         /** The machine presets, as `name` to the sentence each one uses about itself. */
         fun presets(): List<Pair<String, String>> {
             val json = JSONArray(Native.nativeText(0L, Native.Text.PRESETS, 0, 0) ?: "[]")
-            return (0 until json.length()).map {
-                val o = json.getJSONObject(it)
+            return json.objects().map { o ->
                 o.getString("name") to o.getString("describes")
             }
         }
@@ -985,8 +981,7 @@ class Machine private constructor(
 
         fun assignable(): List<Assignable> {
             val arr = Readout.arr("pad keys", Native.nativeText(0L, Native.Text.PAD_KEYS, 0, 0))
-            return (0 until arr.length()).map {
-                val o = arr.getJSONObject(it)
+            return arr.objects().map { o ->
                 Assignable(o.optInt("code"), o.optString("label", "?"))
             }
         }
@@ -997,8 +992,7 @@ class Machine private constructor(
             val rows = o.optJSONArray("rows") ?: JSONArray()
             val caps = (0 until rows.length()).map { r ->
                 val row = rows.getJSONArray(r)
-                (0 until row.length()).map { c ->
-                    val cap = row.getJSONObject(c)
+                row.objects().map { cap ->
                     Cap(
                         id = cap.getInt("id"),
                         code = cap.getInt("code"),
@@ -1138,8 +1132,7 @@ class Machine private constructor(
                         left = s.optInt("left", 53),
                         right = s.optInt("right", 54),
                     ),
-                    buttons = (0 until b.length()).map { i ->
-                        val item = b.getJSONObject(i)
+                    buttons = b.objects().map { item ->
                         PadButton(item.optInt("code"), item.optString("label", "?"))
                     },
                 )

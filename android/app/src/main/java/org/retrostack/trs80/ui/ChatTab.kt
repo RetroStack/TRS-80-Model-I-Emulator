@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.ChatSettingsState
@@ -236,53 +238,56 @@ fun ChatPage(chat: ChatModel) {
         )
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Picker(
-            label = stringResource(R.string.provider),
-            shown = provider.name,
-            choices = chat.providers.map { it.id to it.name },
-            onPick = chat::showing,
-        )
-        if (provider.keyed) {
-            var reveal by remember { mutableStateOf(false) }
-            OutlinedTextField(
-                value = chat.key,
-                onValueChange = chat::typeKey,
-                label = { Text(stringResource(R.string.key)) },
-                placeholder = { Text(provider.hint) },
-                singleLine = true,
-                // Shown on asking, to check a paste: it was always masked.
-                visualTransformation =
-                    if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    TextButton(onClick = { reveal = !reveal }) {
-                        Text(if (reveal) "Hide" else "Show")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                supportingText = {
-                    Text(
-                        when (kept) {
-                            true -> "A key is kept on this device, sealed by its keystore."
-                            false -> "None kept yet. Save checks it, then keeps it on this device."
-                            null -> ""
-                        },
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
+        Section(footer = provider.sends) {
+            Picker(
+                label = stringResource(R.string.provider),
+                shown = provider.name,
+                choices = chat.providers.map { it.id to it.name },
+                onPick = chat::showing,
             )
-        } else {
-            OutlinedTextField(
-                value = form.address,
-                onValueChange = chat::typeAddress,
-                label = { Text(stringResource(R.string.address)) },
-                placeholder = { Text(stringResource(R.string.http_192_168_1_20_11434)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            RowRule()
+            if (provider.keyed) {
+                var reveal by remember { mutableStateOf(false) }
+                OutlinedTextField(
+                    value = chat.key,
+                    onValueChange = chat::typeKey,
+                    label = { Text(stringResource(R.string.key)) },
+                    placeholder = { Text(provider.hint) },
+                    singleLine = true,
+                    // Shown on asking, to check a paste: it was always masked.
+                    visualTransformation =
+                        if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { reveal = !reveal }) {
+                            Text(if (reveal) "Hide" else "Show")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    supportingText = {
+                        Text(
+                            when (kept) {
+                                true -> "A key is kept on this device, sealed by its keystore."
+                                false -> "None kept yet. Save checks it, then keeps it on this device."
+                                null -> ""
+                            },
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = form.address,
+                    onValueChange = chat::typeAddress,
+                    label = { Text(stringResource(R.string.address)) },
+                    placeholder = { Text(stringResource(R.string.http_192_168_1_20_11434)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            RowRule()
+            ModelPicker(chat, form)
         }
-        ModelPicker(chat, form)
-        Text(provider.sends, fontSize = 13.sp)
         when (form.saving) {
             "checking" -> Busy("checking the key")
             "keeping" -> Busy("keeping the key")
@@ -299,13 +304,14 @@ fun ChatPage(chat: ChatModel) {
             }
         }
         val skills = chat.state.skills
-        Text(skills.note, color = colors.onSurfaceVariant, fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(enabled = skills.check, onClick = chat::checkSkills) {
-                Text(stringResource(R.string.check_for_updates))
-            }
-            skills.download?.let { label ->
-                TextButton(onClick = chat::downloadSkills) { Text(label) }
+        Section(header = stringResource(R.string.skills), footer = skills.note) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = skills.check, onClick = chat::checkSkills) {
+                    Text(stringResource(R.string.check_for_updates))
+                }
+                skills.download?.let { label ->
+                    TextButton(onClick = chat::downloadSkills) { Text(label) }
+                }
             }
         }
     }
@@ -356,18 +362,19 @@ private fun Picker(
     onPick: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    Column {
-        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(
-            onClick = { open = true },
-            modifier = Modifier.semantics { contentDescription = "$label: $shown" },
-        ) { Text(shown) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for ((id, name) in choices) {
-                DropdownMenuItem(text = { Text(name) }, onClick = {
-                    open = false
-                    onPick(id)
-                })
+    SettingRow(label, info = "") {
+        Box {
+            OutlinedButton(
+                onClick = { open = true },
+                modifier = Modifier.semantics { contentDescription = "$label: $shown" },
+            ) { Text(shown, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for ((id, name) in choices) {
+                    DropdownMenuItem(text = { Text(name) }, onClick = {
+                        open = false
+                        onPick(id)
+                    })
+                }
             }
         }
     }

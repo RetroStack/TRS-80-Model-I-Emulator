@@ -45,6 +45,9 @@ val SETTING_ROWS: List<SettingRowInfo> = listOf(
     SettingRowInfo(SettingsPage.MACHINE, R.string.row_ram_fill, R.string.row_ram_fill_info),
     SettingRowInfo(SettingsPage.MACHINE, R.string.printer, R.string.row_printer_info),
     SettingRowInfo(SettingsPage.MACHINE, R.string.row_doubler, R.string.row_doubler_info),
+    SettingRowInfo(SettingsPage.CONTROLS, R.string.row_show_pad, R.string.row_show_pad_info),
+    SettingRowInfo(SettingsPage.CONTROLS, R.string.row_left_handed, R.string.row_left_handed_info),
+    SettingRowInfo(SettingsPage.CONTROLS, R.string.row_diagonals, R.string.row_diagonals_info),
 )
 
 /**

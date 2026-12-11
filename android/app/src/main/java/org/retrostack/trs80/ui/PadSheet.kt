@@ -61,46 +61,53 @@ fun PadSheet(machine: Machine, pad: Pad, onPad: (Pad) -> Unit) {
     }
 
     Column(Modifier.fillMaxWidth()) {
-        Heading(stringResource(R.string.game_pad))
+        Section(header = stringResource(R.string.game_pad)) {
+            SwitchRow(stringResource(R.string.row_show_pad), stringResource(R.string.row_show_pad_info), pad.on) {
+                store(pad.copy(on = it))
+            }
+            RowRule()
+            SwitchRow(
+                stringResource(R.string.row_left_handed),
+                stringResource(R.string.row_left_handed_info),
+                pad.leftHanded,
+            ) { store(pad.copy(leftHanded = it)) }
+            RowRule()
+            // Worth saying plainly rather than leaving to be discovered: the ROM's own keyboard
+            // scan reports only newly-pressed keys, so a game that goes through it sees one
+            // direction at a time however many are held.
+            SwitchRow(
+                stringResource(R.string.row_diagonals),
+                stringResource(R.string.row_diagonals_info),
+                pad.diagonals,
+            ) { store(pad.copy(diagonals = it)) }
+        }
 
-        Toggle(
-            "Show the pad",
-            "A joystick for the arrows and two buttons, over the screen",
-            pad.on,
-        ) { store(pad.copy(on = it)) }
+        Section(header = stringResource(R.string.size_and_opacity)) {
+            Amount(stringResource(R.string.size), pad.scale, 70..140) { store(pad.copy(scale = it)) }
+            RowRule()
+            Amount(stringResource(R.string.opacity), pad.opacity, 20..100) { store(pad.copy(opacity = it)) }
+            RowRule()
+            Amount(stringResource(R.string.dead_zone), pad.deadZone, 10..50) { store(pad.copy(deadZone = it)) }
+        }
 
-        Toggle(
-            "Left-handed",
-            "Stick on the right, buttons on the left",
-            pad.leftHanded,
-        ) { store(pad.copy(leftHanded = it)) }
+        Section(header = stringResource(R.string.what_the_stick_does)) {
+            Assign(stringResource(R.string.up), pad.stick.up) { picking = "up" }
+            RowRule()
+            Assign(stringResource(R.string.down), pad.stick.down) { picking = "down" }
+            RowRule()
+            Assign(stringResource(R.string.left), pad.stick.left) { picking = "left" }
+            RowRule()
+            Assign(stringResource(R.string.right), pad.stick.right) { picking = "right" }
+        }
 
-        Toggle(
-            "Diagonals",
-            // Worth saying plainly rather than leaving to be discovered: the ROM's own
-            // keyboard scan reports only newly-pressed keys, so a game that goes through it
-            // sees one direction at a time however many are held.
-            "Hold two arrows at once. Only games that read the matrix themselves will notice",
-            pad.diagonals,
-        ) { store(pad.copy(diagonals = it)) }
-
-        Heading(stringResource(R.string.size_and_opacity))
-        Amount(stringResource(R.string.size), pad.scale, 70..140) { store(pad.copy(scale = it)) }
-        Amount(stringResource(R.string.opacity), pad.opacity, 20..100) { store(pad.copy(opacity = it)) }
-        Amount(stringResource(R.string.dead_zone), pad.deadZone, 10..50) { store(pad.copy(deadZone = it)) }
-
-        Heading(stringResource(R.string.what_the_stick_does))
-        Assign(stringResource(R.string.up), pad.stick.up) { picking = "up" }
-        Assign(stringResource(R.string.down), pad.stick.down) { picking = "down" }
-        Assign(stringResource(R.string.left), pad.stick.left) { picking = "left" }
-        Assign(stringResource(R.string.right), pad.stick.right) { picking = "right" }
-
-        Heading(stringResource(R.string.what_the_buttons_do))
-        pad.buttons.forEachIndexed { i, button ->
-            // Named by where the thumb finds them, not by their index: "button 1" means
-            // nothing when you are looking at two circles.
-            val where = if (i == 0) "Bottom" else if (i == 1) "Top" else "Button ${i + 1}"
-            Assign(where, button.code) { picking = "button$i" }
+        Section(header = stringResource(R.string.what_the_buttons_do)) {
+            pad.buttons.forEachIndexed { i, button ->
+                if (i > 0) RowRule()
+                // Named by where the thumb finds them, not by their index: "button 1" means
+                // nothing when you are looking at two circles.
+                val where = if (i == 0) "Bottom" else if (i == 1) "Top" else "Button ${i + 1}"
+                Assign(where, button.code) { picking = "button$i" }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -163,14 +170,7 @@ private fun Amount(label: String, value: Int, range: IntRange, onChange: (Int) -
 @Composable
 private fun Assign(label: String, code: Int, onPick: () -> Unit) {
     val key = remember(code) { KeyLayout.labelOf(code) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onPick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, Modifier.weight(1f))
+    SettingRow(label, info = "", modifier = Modifier.clickable(onClick = onPick)) {
         Text(key, color = MaterialTheme.colorScheme.primary)
     }
 }

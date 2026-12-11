@@ -51,17 +51,17 @@
     <string name="load">Load</string>
     <string name="compile_run">Compile &amp; run</string>
     <string name="got_it">Got it</string>
-    <string name="game_pad">Game pad</string>
-    <string name="size_and_opacity">Size and opacity</string>
+    <string name="game_pad">Game Pad</string>
+    <string name="size_and_opacity">Size and Opacity</string>
     <string name="size">Size</string>
     <string name="opacity">Opacity</string>
-    <string name="dead_zone">Dead zone</string>
-    <string name="what_the_stick_does">What the stick does</string>
+    <string name="dead_zone">Dead Zone</string>
+    <string name="what_the_stick_does">What the Stick Does</string>
     <string name="up">Up</string>
     <string name="down">Down</string>
     <string name="left">Left</string>
     <string name="right">Right</string>
-    <string name="what_the_buttons_do">What the buttons do</string>
+    <string name="what_the_buttons_do">What the Buttons Do</string>
     <string name="pick_a_key">Pick a key</string>
     <string name="find_a_key">Find a key</string>
     <string name="settings">Settings</string>
@@ -160,4 +160,11 @@
     <string name="revert">Revert</string>
     <string name="no_changes">No changes</string>
     <string name="disks_and_tapes_are_in_media">Disks and tapes are in Media, on the toolbar.</string>
+    <string name="row_show_pad">Show the Pad</string>
+    <string name="row_show_pad_info">A joystick for the arrows and two buttons, over the screen.</string>
+    <string name="row_left_handed">Left-Handed</string>
+    <string name="row_left_handed_info">The stick on the right, and the buttons on the left.</string>
+    <string name="row_diagonals">Diagonals</string>
+    <string name="row_diagonals_info">Hold two arrows at once. Only games that read the matrix themselves will notice.</string>
+    <string name="skills">Skills</string>
 </resources>

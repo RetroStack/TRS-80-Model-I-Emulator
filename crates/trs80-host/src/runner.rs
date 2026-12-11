@@ -174,7 +174,7 @@ pub(crate) fn run(
                 ctx.machine.run_slice(stops, target, from, polls)
             }
             None => {
-                let stops = if ctx.machine.hw.watch.is_empty() {
+                let stops = if ctx.machine.watchpoints().is_empty() {
                     &nothing
                 } else {
                     &watching
@@ -341,7 +341,7 @@ fn start_run(
     // agent's `trs80_run` asked for it, so a call, typing, a settle or a step over ran past the
     // watched access, and the hit it left behind stopped a later run somewhere unrelated.
     let mut stops = req.stops;
-    if !ctx.machine.hw.watch.is_empty() {
+    if !ctx.machine.watchpoints().is_empty() {
         stops = stops.with(trs80_core::Stop::Watchpoint);
     }
 

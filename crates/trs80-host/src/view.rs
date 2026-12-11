@@ -173,7 +173,7 @@ pub fn cassette_view(ctx: &Ctx) -> CassetteView {
 /// prompt may not run one for milliseconds. Asking through the mailbox is exact.
 pub fn disk_view(ctx: &Ctx) -> DiskView {
     let m = &ctx.machine;
-    let Some(fdc) = m.hw.fdc.as_ref() else {
+    let Some(fdc) = m.fdc() else {
         return DiskView::default();
     };
     let now = m.cycles();
@@ -205,11 +205,11 @@ pub(crate) fn build_view(
     MachineView {
         cycles: m.cycles(),
         millis: m.millis(),
-        vram: *m.hw.video.ram(),
-        vram_version: m.hw.video.version(),
+        vram: *m.video().ram(),
+        vram_version: m.video().version(),
         cursor: m.cursor(),
-        wide: m.hw.video.wide,
-        alt_charset: m.hw.video.alt_charset,
+        wide: m.video().wide,
+        alt_charset: m.video().alt_charset,
         pc: m.cpu.pc,
         sp: m.cpu.sp,
         halted: m.cpu.halted,
@@ -219,7 +219,7 @@ pub(crate) fn build_view(
         config: m.config().clone(),
         regs: trs80_core::Registers::of(m),
         breaks: m.breakpoints.iter().collect(),
-        watches: m.hw.watch.list().into(),
+        watches: m.watchpoints().list().into(),
         // Only while the machine is still where it stopped. Pausing does not clear the record —
         // it cannot, since a breakpoint stop *is* a pause — so a Load, a reset or a restored state
         // that moves the program counter of a paused machine would otherwise go on publishing

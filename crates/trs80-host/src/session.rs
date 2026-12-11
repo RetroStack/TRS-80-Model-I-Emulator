@@ -323,14 +323,14 @@ impl Session {
         self.post(move |ctx| {
             if on {
                 if write {
-                    ctx.machine.hw.watch.watch_write(lo, hi);
+                    ctx.machine.watchpoints_mut().watch_write(lo, hi);
                 } else {
-                    ctx.machine.hw.watch.watch_read(lo, hi);
+                    ctx.machine.watchpoints_mut().watch_read(lo, hi);
                 }
                 // A hit recorded while nothing was listening is not news about this watch.
-                ctx.machine.hw.watch_hit = None;
+                ctx.machine.forget_watch_hit();
             } else {
-                ctx.machine.hw.watch.remove(lo, hi, write);
+                ctx.machine.watchpoints_mut().remove(lo, hi, write);
             }
         });
     }

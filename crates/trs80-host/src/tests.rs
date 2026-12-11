@@ -35,7 +35,7 @@ fn the_view_carries_enough_to_draw_a_debugger() {
         c.machine.cpu.sp = 0x7FF0;
         c.machine.breakpoints.add(0x7D10);
         c.machine.breakpoints.add(0x7D04);
-        c.machine.hw.watch.watch_write(0x3C00, 0x3FFF);
+        c.machine.watchpoints_mut().watch_write(0x3C00, 0x3FFF);
     });
     // One publish happens per slice; a paused machine publishes before it blocks.
     s.step();

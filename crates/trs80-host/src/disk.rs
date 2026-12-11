@@ -489,7 +489,7 @@ mod tests {
         host.insert(&mut m, 0, &path).unwrap();
 
         // Scribble on track 3, sector 2, through the drive itself.
-        let fdc = m.hw.fdc.as_mut().unwrap();
+        let fdc = m.fdc_mut().unwrap();
         fdc.drives[0].seek_to(3);
         let track = fdc.drives[0].track_mut(0).unwrap();
         let found = track.find(0, 2, None, Density::Single).unwrap();
@@ -517,7 +517,7 @@ mod tests {
     /// Scribble on a mounted disk, the way `a_write_reaches_the_file_only_on_a_flush`
     /// does.
     fn dirty_drive(m: &mut Machine, drive: usize) {
-        let fdc = m.hw.fdc.as_mut().unwrap();
+        let fdc = m.fdc_mut().unwrap();
         fdc.drives[drive].seek_to(3);
         let track = fdc.drives[drive].track_mut(0).unwrap();
         let found = track.find(0, 2, None, Density::Single).unwrap();
@@ -539,7 +539,7 @@ mod tests {
         let again = dir.join(".").join(path.file_name().unwrap());
         host.insert(&mut m, 1, &again).unwrap();
         assert!(host.drives[1].write_protect, "the second copy can write");
-        assert!(m.hw.fdc.as_ref().unwrap().drives[1].write_protected());
+        assert!(m.fdc().unwrap().drives[1].write_protected());
         assert!(
             !host.drives[0].write_protect,
             "the first copy lost its writes"
@@ -878,7 +878,7 @@ mod tests {
         host.insert(&mut m, 0, &path).unwrap();
         assert_eq!(host.drives[0].format, Some(Format::Dmk));
 
-        let track = m.hw.fdc.as_mut().unwrap().drives[0].track_mut(0).unwrap();
+        let track = m.fdc_mut().unwrap().drives[0].track_mut(0).unwrap();
         let found = track.find(0, 0, None, Density::Single).unwrap();
         track.write_sector_data(&found, &[1; 256]);
         host.eject(&mut m, 0).unwrap();
@@ -905,7 +905,7 @@ mod tests {
         let mut host = DiskHost::default();
         host.insert(&mut m, 0, &path).unwrap();
         assert!(host.drives[0].write_protect);
-        assert!(m.hw.fdc.as_ref().unwrap().drives[0].write_protected());
+        assert!(m.fdc().unwrap().drives[0].write_protected());
 
         let mut perms = std::fs::metadata(&path).unwrap().permissions();
         #[allow(clippy::permissions_set_readonly_false)]
@@ -960,7 +960,7 @@ mod tests {
         let mut host = DiskHost::default();
         host.insert(&mut m, 0, &path).unwrap();
 
-        let track = m.hw.fdc.as_mut().unwrap().drives[0].track_mut(0).unwrap();
+        let track = m.fdc_mut().unwrap().drives[0].track_mut(0).unwrap();
         let found = track.find(0, 0, None, Density::Single).unwrap();
         track.write_sector_data(&found, &[0x77; 256]);
         host.discard(&mut m, 0);
@@ -993,7 +993,7 @@ mod tests {
         // Track 0 stays FM even on a double-density disk, because the FD1771 that reads
         // the boot sector at power-on cannot read MFM. This assertion used to say
         // `Double`, which is the bug: a blank made that way could never be booted.
-        let fdc = m.hw.fdc.as_mut().unwrap();
+        let fdc = m.fdc_mut().unwrap();
         assert_eq!(
             fdc.drives[1].track(0).unwrap().density(),
             Density::Single,

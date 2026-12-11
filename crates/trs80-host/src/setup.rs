@@ -614,8 +614,8 @@ pub fn changes_between(a: &Build, b: &Build) -> Vec<Change> {
     note(
         Field::Printer,
         "Parallel printer",
-        printer_of(&a.config).describe().into(),
-        printer_of(&b.config).describe().into(),
+        Printer::of(&a.config).describe().into(),
+        Printer::of(&b.config).describe().into(),
     );
     note(
         Field::Lowercase,
@@ -661,16 +661,6 @@ pub fn changes_between(a: &Build, b: &Build) -> Vec<Change> {
         chars(&b.charset_b),
     );
     out
-}
-
-fn printer_of(cfg: &MachineConfig) -> Printer {
-    match cfg.ei {
-        Some(ei) if ei.printer_port => match cfg.printer {
-            PrinterConfig::Capture => Printer::Capturing,
-            PrinterConfig::Off => Printer::Fitted,
-        },
-        _ => Printer::None,
-    }
 }
 
 fn fitted(on: bool) -> String {

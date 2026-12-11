@@ -1311,10 +1311,6 @@ impl App {
         }
     }
 
-    /// Write the settings file, reporting rather than failing if it cannot be written.
-    ///
-    /// Quitting is the wrong moment to raise anything, and a settings file that could not
-    /// be saved has cost the user nothing they had before.
     /// Take what the command line asked to keep when the session ends. Save starts from the
     /// `--record` path, so the cassette panel's field names the file the take will go to.
     pub(crate) fn keep(&mut self, keep: Keep) {

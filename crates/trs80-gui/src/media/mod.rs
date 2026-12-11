@@ -343,13 +343,7 @@ impl App {
         if path.is_absolute() {
             return None;
         }
-        let dir = self.media_dir.trim();
-        let library = if dir.is_empty() {
-            self.media.clone()
-        } else {
-            self.media.clone().with_dir(dir)
-        };
-        library.resolve(&path.to_string_lossy())
+        self.library().resolve(&path.to_string_lossy())
     }
 
     /// Put a disk in a drive and say so, taking out whatever was there first.

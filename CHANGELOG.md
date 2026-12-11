@@ -84,6 +84,51 @@ This entry grows as each phase lands.
     (moved here from the General tab, with the rest of its About group), Report a Problem, and
     Licences, which shows LICENSE and NOTICE.md.
 
+### L3 — the inspector
+
+- **A sidebar beside the screen,** on the right of the main window, holding one pane at a time:
+  Media, Storage, Program and Debugger. A row of icons at its top picks the pane; each icon's
+  tooltip names it and says what it holds.
+  - Its width is dragged from 300 to 560 points.
+  - Whether it shows, its pane, its width and which of its sections are folded are kept in
+    `window.toml` in your own folder, never in `trs80.toml`.
+  - Showing it widens the window by its width, so the picture keeps its scale, and hiding it
+    gives that back. It does not widen a maximised or full-screen window, or one that would no
+    longer fit its monitor.
+  - On a first launch it starts hidden where the picture would be smaller beside it.
+- **The floating windows and two Settings tabs become panes:**
+  - the Media library window becomes the Media pane, on ⌘1 and F8;
+  - Settings' Storage tab becomes the Storage pane, on ⌘2;
+  - Settings' Program tab becomes the Program pane, on ⌘3;
+  - the Debugger window becomes the Debugger pane, on ⌘4 and F9.
+
+  Each pane's key shows that pane, or hides the sidebar if it is already showing, as F8 and F9
+  toggled their windows. Settings now holds only what rebuilds the machine.
+- **On the toolbar, a Sidebar toggle, last, replaces the Media and Debug buttons.** The View
+  menu has Show Sidebar / Hide Sidebar (⌃⌘S, Ctrl+Shift+I elsewhere) and the four panes, each
+  ticked while it shows.
+- **The lamps for the floppy, the cassette, the sound, the printer and the RS-232 card open the
+  Storage pane.** The clock and the lowercase mod still open Settings' Machine tab.
+- **Each pane is built of sections that fold to one line saying what they hold,** such as
+  "Drive 0 — LDOS.dsk, modified", kept folded from one launch to the next. A section stays open
+  while something in it needs looking at: a disk with unwritten changes, a Discard waiting for
+  its answer, an armed recording.
+  - Media: the Folder and RetroStore parts, and in the Folder part "In the machine" and the
+    library, each file on two lines with its button.
+  - Storage: Write back and Speaker as tiles, then Drives, Cassette, Printer and RS-232. Write
+    back was "Write all disks back", and Speaker the speaker checkbox.
+  - Program: loading a program, running from an address, and the saved states, with Save State
+    and Load State as tiles beside the slot.
+  - Debugger: registers, the listing, breakpoints and memory, in rows of 16 bytes where the pane
+    is wide enough and 8 where it is not.
+  - Media and Storage end with a link to the Settings tab that changes what they work with.
+- **The keyboard stays with the machine.** Every control in the sidebar but a text field is
+  clicked and never focused, and in the main window Tab no longer moves the keyboard at all
+  until a field has been clicked into. One press parked it on the sidebar's first button, and
+  the Space bar then pressed that button instead of reaching BASIC.
+- **On a Mac the main window has a unified title bar:** the toolbar's colour runs under the
+  traffic lights and the title. Dragging there moves the window and a double-click zooms it.
+
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 
 A sweep of the whole repository as it stood at `bc72d53`: dead code, documentation, messages,

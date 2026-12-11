@@ -18,8 +18,10 @@
 //! pane is first shown, when Rescan is pressed, and when the folder changes — never
 //! in a paint.
 
+use crate::widgets::click;
+use crate::window_state::Pane;
 use crate::App;
-use trs80_host::{Media, MediaLibrary, Scan};
+use trs80_host::{CassetteView, DiskView, Media, MediaLibrary, Scan};
 
 /// What the Media pane keeps: the folder it lists first, the filter, the last crawl and the one
 /// under way, and which part it shows.
@@ -197,32 +199,26 @@ impl App {
         }
     }
 
-    /// The Media pane: a part for the folder and a part for the RetroStore. It was the floating
-    /// Media library window.
+    /// The Media pane: a part for the folder and a part for the RetroStore, picked with a
+    /// segmented control, and a link at its foot to where the media folder is set. It was the
+    /// floating Media library window.
     pub(crate) fn media_pane(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            for tab in MediaTab::ALL {
-                let lit = self.library_window.media_tab == tab;
-                if crate::tab(ui, lit, tab.title(), crate::Focus::Takes).clicked() {
-                    self.library_window.media_tab = tab;
-                }
-            }
-        });
-        ui.separator();
+        let parts = MediaTab::ALL.map(|tab| (tab, tab.title()));
+        let part = &mut self.library_window.media_tab;
+        crate::form::segmented(ui, part, &parts, crate::Focus::Never);
+        ui.add_space(8.0);
         match self.library_window.media_tab {
             MediaTab::Folder => self.media_folder(ui),
             MediaTab::RetroStore => self.store_tab(ui),
         }
+        let general = crate::settings::setup::Tab::General;
+        self.pane_foot(ui, "The media folder, in Settings…", general);
     }
 
-    /// The folder, a filter, and every file with its own button.
     /// What is in the machine: each drive and deck holding something, with Eject, and Rewind for
     /// a tape. The library put media in and never showed what was there or took it out: Eject
     /// was only on Settings' Storage tab, now the Storage pane.
-    fn media_mounted(&mut self, ui: &mut egui::Ui) {
-        let disk = self.session.with(|c| trs80_host::disk_view(c));
-        let cas = self.session.with(|c| trs80_host::cassette_view(c));
-        crate::widgets::group(ui, "In the machine");
+    fn media_mounted(&mut self, ui: &mut egui::Ui, disk: &DiskView, cas: &CassetteView) {
         let (mut eject_disk, mut eject_tape, mut rewind) = (None, None, None);
         let mut any = false;
         for (n, slot) in disk.drives.iter().enumerate() {
@@ -234,7 +230,7 @@ impl App {
                     ui.colored_label(crate::theme::warn(ui.visuals()), "unsaved changes");
                 }
                 if ui
-                    .small_button("Eject")
+                    .add(click("Eject").small())
                     .on_hover_text("writes changes back to the file it came from")
                     .clicked()
                 {
@@ -247,10 +243,10 @@ impl App {
             any = true;
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Deck {n}: {label}"));
-                if ui.small_button("Eject").clicked() {
+                if ui.add(click("Eject").small()).clicked() {
                     eject_tape = Some(n);
                 }
-                if ui.small_button("Rewind").clicked() {
+                if ui.add(click("Rewind").small()).clicked() {
                     rewind = Some(n);
                 }
             });
@@ -308,26 +304,55 @@ impl App {
         places
     }
 
+    /// The Folder part: what is in the machine, then the library, each a section that folds
+    /// to a line saying what it holds.
     fn media_folder(&mut self, ui: &mut egui::Ui) {
-        self.media_mounted(ui);
-        ui.separator();
+        let disk = self.session.with(|c| trs80_host::disk_view(c));
+        let cas = self.session.with(|c| trs80_host::cassette_view(c));
+        let (held, attention) = mounted_summary(&disk, &cas);
+        self.section(
+            ui,
+            Pane::Media,
+            "In the machine",
+            &held,
+            attention,
+            |app, ui| app.media_mounted(ui, &disk, &cas),
+        );
+        let found = match self
+            .library_window
+            .media_scan
+            .as_ref()
+            .map(|s| s.items.len())
+        {
+            None => String::from("looking…"),
+            Some(1) => String::from("1 file"),
+            Some(n) => format!("{n} files"),
+        };
+        self.section(ui, Pane::Media, "Library", &found, false, |app, ui| {
+            app.media_library(ui)
+        });
+    }
+
+    /// The folder, a filter, and every file with its own button.
+    fn media_library(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let label = ui.label("Folder");
             let folder = crate::Pick::Folder {
                 title: "Media library",
             };
-            let (field, browsed) = crate::widgets::path_field(
+            let (field, browsed) = crate::widgets::path_field_with(
                 ui,
                 &mut self.library_window.media_dir,
                 MEDIA_FOLDERS,
                 300.0,
                 folder,
+                crate::Focus::Never,
             );
             let edited = field.labelled_by(label.id).lost_focus();
             if browsed {
                 self.media_rescan();
             }
-            if ui.small_button("Rescan").clicked() || edited {
+            if ui.add(click("Rescan").small()).clicked() || edited {
                 self.media_rescan();
             }
             if self.library_window.media_scanning.is_some() {
@@ -341,7 +366,7 @@ impl App {
                 crate::commands::Command::Open,
                 "open one file from anywhere: a disk, tape or program, or a source",
             );
-            if ui.small_button("Open…").on_hover_text(open).clicked() {
+            if ui.add(click("Open…").small()).on_hover_text(open).clicked() {
                 self.open_any();
             }
         });
@@ -353,7 +378,8 @@ impl App {
                     .desired_width(200.0)
                     .hint_text("part of a name"),
             );
-            if !self.library_window.media_filter.is_empty() && ui.small_button("Clear").clicked() {
+            let filtered = !self.library_window.media_filter.is_empty();
+            if filtered && ui.add(click("Clear").small()).clicked() {
                 self.library_window.media_filter.clear();
             }
         });
@@ -425,18 +451,13 @@ impl App {
                         group = media.tag();
                         crate::widgets::group(ui, media.heading(true));
                     }
+                    // Two lines: the name, left-aligned and cut to the pane's width, then what
+                    // to do with it, its size and where it is in the machine.
+                    ui.add(egui::Label::new(label.as_str()).truncate());
                     ui.horizontal_wrapped(|ui| {
-                        // 300 points where there is room, and what the row leaves beside the
-                        // size where there is not.
-                        let name = (ui.available_width() - 80.0).clamp(120.0, 300.0);
-                        ui.add_sized([name, 18.0], egui::Label::new(label.as_str()).truncate());
-                        ui.add_sized([70.0, 18.0], egui::Label::new(trs80_host::media::human_size(*bytes)));
-                        if let Some(place) = places.get(label) {
-                            ui.weak(place);
-                        }
                         match media.why_not() {
                             Some(why) => {
-                                ui.add_enabled(false, egui::Button::new("Load").small())
+                                ui.add_enabled(false, click("Load").small())
                                     .on_disabled_hover_text(why);
                             }
                             None => {
@@ -448,7 +469,7 @@ impl App {
                                 // and asks the machine which drive is free.
                                 let path = std::path::PathBuf::from(label);
                                 if ui
-                                    .add_enabled(ready, egui::Button::new(text))
+                                    .add_enabled(ready, click(text))
                                     .on_hover_ui(|ui| {
                                         ui.label(self.media_hint(media, &path));
                                     })
@@ -461,9 +482,35 @@ impl App {
                                 }
                             }
                         }
+                        ui.weak(trs80_host::media::human_size(*bytes));
+                        if let Some(place) = places.get(label) {
+                            ui.weak(place);
+                        }
                     });
+                    ui.add_space(4.0);
                 }
             });
+    }
+}
+
+/// What the In the machine section says while folded, and whether it should stay open: each
+/// drive and deck holding something, as "Drive 0 — game.dsk, modified", or that nothing is in;
+/// open while a disk holds changes not yet written back.
+fn mounted_summary(disk: &DiskView, cas: &CassetteView) -> (String, bool) {
+    let drives = disk.drives.iter().enumerate().filter_map(|(n, slot)| {
+        let slot = slot.as_ref()?;
+        let modified = if slot.dirty { ", modified" } else { "" };
+        Some(format!("Drive {n} — {}{modified}", slot.label))
+    });
+    let decks = (cas.decks.iter().enumerate()).filter_map(|(n, deck)| {
+        deck.as_ref()
+            .map(|(label, _)| format!("Deck {n} — {label}"))
+    });
+    let held: Vec<String> = drives.chain(decks).collect();
+    let attention = disk.drives.iter().flatten().any(|slot| slot.dirty);
+    match held.is_empty() {
+        true => (String::from("nothing in"), attention),
+        false => (held.join(" · "), attention),
     }
 }
 

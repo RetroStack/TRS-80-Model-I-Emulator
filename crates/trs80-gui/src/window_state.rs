@@ -9,16 +9,6 @@
 //! A key it does not know is passed over, so a later build's file still reads here. A file it
 //! cannot read at all is said once on stderr and the window starts as it would with none.
 
-// The folded sections are kept from the step where the panes' sections fold. `expect` rather
-// than `allow`, so the build fails once they are used and this line is due to go.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the panes' foldable sections read and write the folded list"
-    )
-)]
-
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

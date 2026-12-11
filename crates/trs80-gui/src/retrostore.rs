@@ -15,6 +15,7 @@
 
 use crate::courier::Courier;
 use crate::settings::model::Edit;
+use crate::widgets::click;
 use crate::{App, Request};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -148,7 +149,7 @@ impl App {
             }
             Status::Failed(why) => {
                 ui.colored_label(crate::theme::warn(ui.visuals()), why);
-                if ui.button("Try again").clicked() {
+                if ui.add(click("Try again")).clicked() {
                     self.store.store.retry();
                 }
                 return;
@@ -159,7 +160,7 @@ impl App {
         let all = self.store.store.titles().count();
         ui.horizontal_wrapped(|ui| {
             ui.small(trs80_retrostore::titles_line(all));
-            if self.store.store.failed() && ui.small_button("Try again").clicked() {
+            if self.store.store.failed() && ui.add(click("Try again").small()).clicked() {
                 self.store.store.retry();
             }
         });
@@ -172,7 +173,7 @@ impl App {
                     .hint_text("part of a name or an author"),
             )
             .labelled_by(label.id);
-            if !self.store.filter.is_empty() && ui.small_button("Clear").clicked() {
+            if !self.store.filter.is_empty() && ui.add(click("Clear").small()).clicked() {
                 self.store.filter.clear();
             }
         });
@@ -350,14 +351,14 @@ fn row(
 fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> {
     let greyed = |ui: &mut egui::Ui, why: &str| {
         ui.horizontal_wrapped(|ui| {
-            ui.add_enabled(false, egui::Button::new("Load"))
+            ui.add_enabled(false, click("Load"))
                 .on_disabled_hover_text(why);
             ui.weak(why);
         });
     };
     match loading {
         Loading::Waiting => {
-            ui.add_enabled(false, egui::Button::new("Fetching…"))
+            ui.add_enabled(false, click("Fetching…"))
                 .on_disabled_hover_text("asking the store what this title needs");
         }
         Loading::Failed(why) => greyed(ui, why),
@@ -365,13 +366,13 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
         Loading::Judged(Verdict::Blocked { why, switch }) => {
             let mut switched = false;
             ui.horizontal_wrapped(|ui| {
-                ui.add_enabled(false, egui::Button::new("Load"))
+                ui.add_enabled(false, click("Load"))
                     .on_disabled_hover_text(why);
                 ui.weak(why);
             });
             if waiting {
                 ui.weak(crate::text::SETUP_WAITING);
-            } else if ui.button(switch.label()).clicked() {
+            } else if ui.add(click(switch.label())).clicked() {
                 switched = true;
             }
             if switched {
@@ -390,7 +391,7 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
                      boot it"
                 }
             };
-            if ui.button(action.label()).on_hover_text(hint).clicked() {
+            if ui.add(click(action.label())).on_hover_text(hint).clicked() {
                 return Some(Press::Load(*action));
             }
         }

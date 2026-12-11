@@ -91,6 +91,13 @@ impl Focus {
     }
 }
 
+/// A button for the main window's panes: clicked, never focused, as the toolbar's are, so Tab
+/// cannot park the keyboard on it and leave the machine deaf, and the Space bar BASIC needs
+/// never presses it.
+pub(crate) fn click<'a>(text: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
+    egui::Button::new(text).sense(egui::Sense::CLICK)
+}
+
 /// A text button, enabled or not, with [`tip`] said over it either way: whether it was clicked.
 pub(crate) fn button(
     ui: &mut egui::Ui,
@@ -265,6 +272,19 @@ pub(crate) fn path_field(
     width: f32,
     pick: Pick,
 ) -> (egui::Response, bool) {
+    path_field_with(ui, value, hint, width, pick, Focus::Takes)
+}
+
+/// [`path_field`], with its Browse… button taking the focus or not: never in the main window's
+/// panes.
+pub(crate) fn path_field_with(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    pick: Pick,
+    focus: Focus,
+) -> (egui::Response, bool) {
     // No wider than the room left on the row, so a narrow sidebar wraps the row rather than
     // running it past its edge; never so narrow that a path cannot be read.
     let width = width.min(ui.available_width().max(120.0));
@@ -274,7 +294,8 @@ pub(crate) fn path_field(
             .hint_text(hint),
     );
     let mut browsed = false;
-    if ui.small_button("Browse…").clicked() {
+    let browse = egui::Button::new("Browse…").small().sense(focus.sense());
+    if ui.add(browse).clicked() {
         let picked = match pick {
             Pick::File { title, kind, exts } => open_file(title, kind, exts, None),
             Pick::Folder { title } => pick_folder(title),

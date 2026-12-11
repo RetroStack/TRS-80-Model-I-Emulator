@@ -1,8 +1,9 @@
 == Media ==
   Button Folder
   Button RetroStore
-  Label In the machine
+  Button In the machine
   Label Nothing is in a drive or a deck.
+  Button Library
   Label Folder
   TextInput Folder
   Button Browse…
@@ -10,6 +11,7 @@
   Button Open…
   Label Filter
   Label No folder to look in. Choose one with Browse….
+  Button The media folder, in Settings…
 == Storage ==
   Label Disk
   Label no disk in any drive

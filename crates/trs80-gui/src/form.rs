@@ -311,23 +311,22 @@ pub(crate) fn chevron(ui: &Ui, openness: f32, rect: Rect, hovered: bool) {
 /// A foldable section of a pane: a chevron and `title` in bold on one line, `summary` beside the
 /// title in the secondary colour while it is folded ("Drive 0 — LDOS.dsk, modified"), and what
 /// `add` draws when it is open. Held open while `attention` says something in it needs looking
-/// at. egui remembers whether it is open, by `title`, within `ui`. What `add` returned, when it
-/// was open.
+/// at. Whether it is open is the caller's, in `open`, which a click flips: the inspector keeps
+/// it in `window.toml`. egui keeps only the animation. What `add` returned, when it was open.
 pub(crate) fn fold<R>(
     ui: &mut Ui,
     title: &str,
     summary: &str,
     attention: bool,
+    open: &mut bool,
     focus: Focus,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     use egui::collapsing_header::CollapsingState;
     let id = ui.make_persistent_id(("fold", title));
-    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
-    if attention {
-        state.set_open(true);
-    }
-    let open = state.is_open();
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, *open);
+    state.set_open(*open || attention);
+    let shown = state.is_open();
     let height = ui.spacing().interact_size.y;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), focus.sense());
@@ -335,13 +334,14 @@ pub(crate) fn fold<R>(
     // sees it beside it.
     response.widget_info(|| {
         let mut info =
-            WidgetInfo::selected(WidgetType::CollapsingHeader, ui.is_enabled(), open, title);
-        if !open && !summary.is_empty() {
+            WidgetInfo::selected(WidgetType::CollapsingHeader, ui.is_enabled(), shown, title);
+        if !shown && !summary.is_empty() {
             info.current_text_value = Some(summary.to_owned());
         }
         info
     });
     if response.clicked() && !attention {
+        *open = !*open;
         state.toggle(ui);
     }
     if ui.is_rect_visible(rect) {
@@ -535,6 +535,7 @@ mod tests {
     /// The pane's pieces, in a harness of their own.
     struct Pane {
         warn: bool,
+        open: bool,
         speaker: bool,
         presses: usize,
         opened: usize,
@@ -552,6 +553,7 @@ mod tests {
                             "Drive 0",
                             "LDOS.dsk, modified",
                             s.warn,
+                            &mut s.open,
                             Focus::Never,
                             |ui| ui.label("Track 17"),
                         );
@@ -573,6 +575,7 @@ mod tests {
                 },
                 Pane {
                     warn: false,
+                    open: true,
                     speaker: false,
                     presses: 0,
                     opened: 0,
@@ -605,9 +608,11 @@ mod tests {
             Some("LDOS.dsk, modified"),
             "folded, it says what it holds"
         );
+        assert!(!h.state().open, "the caller is told it folded");
         h.get_by_label("Drive 0").click();
         h.run();
         h.get_by_label("Track 17");
+        assert!(h.state().open);
     }
 
     /// While something in it needs attention a fold stays open, and a click does not close it.

@@ -14,6 +14,7 @@
 //! Tab cannot park the keyboard here and leave the machine deaf.
 
 use crate::icons::{self, Icon};
+use crate::settings::setup::Tab;
 use crate::window_state::{Pane, SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::App;
 use trs80_host::MachineView;
@@ -169,6 +170,43 @@ impl App {
         }
     }
 
+    /// A foldable section of `pane`: [`crate::form::fold`], with whether it is open kept in
+    /// `window.toml` as "pane/title", so a section folded shut stays shut from one launch to the
+    /// next. What `add` returned, when it was open.
+    pub(crate) fn section<R>(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane: Pane,
+        title: &str,
+        summary: &str,
+        attention: bool,
+        add: impl FnOnce(&mut App, &mut egui::Ui) -> R,
+    ) -> Option<R> {
+        let key = format!("{}/{title}", pane.name().to_lowercase());
+        let mut open = !self.window.folded.contains(&key);
+        let focus = crate::Focus::Never;
+        let drawn = crate::form::fold(ui, title, summary, attention, &mut open, focus, |ui| {
+            add(self, ui)
+        });
+        if open {
+            self.window.folded.remove(&key);
+        } else {
+            self.window.folded.insert(key);
+        }
+        drawn
+    }
+
+    /// The link at the foot of a pane to the Settings tab that changes what the pane works with.
+    pub(crate) fn pane_foot(&mut self, ui: &mut egui::Ui, caption: &str, tab: Tab) {
+        ui.add_space(crate::form::SECTION_GAP);
+        let ink = crate::theme::accent(ui.visuals());
+        let link = crate::widgets::click(egui::RichText::new(caption).color(ink)).frame(false);
+        if ui.add(link).clicked() {
+            self.tab = tab;
+            self.show_setup = true;
+        }
+    }
+
     /// Show `pane`, and the sidebar with it.
     pub(crate) fn show_pane(&mut self, ctx: &egui::Context, pane: Pane) {
         self.window.pane = pane;
@@ -229,7 +267,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
 
     /// Showing the sidebar widens the window by its width and hiding it narrows it again, unless
     /// the window fills the screen, or wider would not fit the monitor.
@@ -375,55 +413,61 @@ mod tests {
         );
     }
 
-    /// Every control in every pane stays inside the sidebar at its narrowest. Rows laid out for
-    /// the wider Settings window ran past its edge, where the window cut them off, and pushed
-    /// the text after them out with them, unwrapped.
-    #[test]
-    fn every_pane_fits_the_narrowest_sidebar() {
-        use egui_kittest::kittest::NodeT as _;
-        const WIDE: f32 = 900.0;
-        // Every card fitted, so the printer's and the RS-232 card's rows show too.
+    /// Every card fitted, so the printer's and the RS-232 card's rows show too.
+    fn fitted() -> trs80_core::MachineConfig {
         let mut fitted = trs80_core::MachineConfig::ei_48k_disk();
         let ei = fitted.ei.as_mut().expect("an Expansion Interface");
         ei.printer_port = true;
         ei.rs232 = true;
         fitted.printer = trs80_core::PrinterConfig::Capture;
-        // A library holding a file with a long name, and a store with a title in it.
-        let dir = crate::testkit::Scratch::new("narrow-panes");
+        fitted
+    }
+
+    /// A window with something in every pane: a library holding a file with a long name, a disk
+    /// in drive 0 where there is a drive, and a store with a title in it, answered in-process.
+    /// The scratch folder the library is in, which has to outlive it.
+    fn stocked(config: trs80_core::MachineConfig) -> (App, crate::testkit::Scratch) {
+        let dir = crate::testkit::Scratch::new("stocked-panes");
         dir.tape("a tape whose name goes on for longer than any sidebar is wide.cas");
         let disk = dir.disk("game.dsk");
-        let parts = [
-            crate::library::MediaTab::Folder,
-            crate::library::MediaTab::RetroStore,
-        ];
+        let disks = config.drives_present() > 0;
+        let mut app =
+            crate::testkit::app_with(config, trs80_host::Speed::Paused, vec![dir.0.clone()], None);
+        app.store =
+            crate::retrostore::StoreTab::new(crate::retrostore::tests::store_of(None), true);
+        if disks {
+            assert!(app.insert_disk(0, disk));
+        }
+        app.media_scan_now();
+        (app, dir)
+    }
+
+    /// Each pane and part to draw: the Media pane once for each of its parts.
+    fn every_part() -> Vec<(Pane, crate::library::MediaTab)> {
+        use crate::library::MediaTab;
+        Pane::ALL
+            .into_iter()
+            .flat_map(|pane| match pane {
+                Pane::Media => vec![(pane, MediaTab::Folder), (pane, MediaTab::RetroStore)],
+                _ => vec![(pane, MediaTab::Folder)],
+            })
+            .collect()
+    }
+
+    /// Every control in every pane stays inside the sidebar at its narrowest. Rows laid out for
+    /// the wider Settings window ran past its edge, where the window cut them off, and pushed
+    /// the text after them out with them, unwrapped.
+    #[test]
+    fn every_pane_fits_the_narrowest_sidebar() {
+        const WIDE: f32 = 900.0;
         for config in [
             trs80_core::MachineConfig::base_16k(),
             trs80_core::MachineConfig::ei_48k_disk(),
-            fitted,
+            fitted(),
         ] {
-            let disks = config.drives_present() > 0;
-            let mut app = crate::testkit::app_with(
-                config,
-                trs80_host::Speed::Paused,
-                vec![dir.0.clone()],
-                None,
-            );
-            app.store =
-                crate::retrostore::StoreTab::new(crate::retrostore::tests::store_of(None), true);
-            if disks {
-                assert!(app.insert_disk(0, disk.clone()));
-            }
-            app.media_scan_now();
+            let (mut app, _dir) = stocked(config);
             app.window.width = SIDEBAR_MIN;
-            let each = Pane::ALL.into_iter().flat_map(|pane| {
-                let parts = if pane == Pane::Media {
-                    &parts[..]
-                } else {
-                    &parts[..1]
-                };
-                parts.iter().map(move |part| (pane, *part))
-            });
-            for (pane, part) in each {
+            for (pane, part) in every_part() {
                 app.window.pane = pane;
                 app.library_window.media_tab = part;
                 let view = (**app.session.view()).clone();
@@ -448,6 +492,78 @@ mod tests {
             }
             app.session.shutdown();
         }
+    }
+
+    /// What Tab lands on in `pane`'s `part`, with every card fitted and something in every list,
+    /// pressed as egui has it, with no [`crate::input::hold_tab`] in the way: each control it
+    /// focuses, by its role and name.
+    fn tab_stops(pane: Pane, part: crate::library::MediaTab) -> Vec<String> {
+        let (mut app, _dir) = stocked(fitted());
+        app.window.pane = pane;
+        app.library_window.media_tab = part;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 2400.0))
+            .build_state(
+                |ctx, app: &mut App| {
+                    let view = (**app.session.view()).clone();
+                    app.inspector(ctx, &view);
+                },
+                app,
+            );
+        h.run();
+        let mut stops = Vec::new();
+        for _ in 0..24 {
+            h.key_press(egui::Key::Tab);
+            h.run();
+            if let Some(node) = h.root().children_recursive().find(|n| n.is_focused()) {
+                let node = node.accesskit_node();
+                let name = node.label().or(node.value()).unwrap_or_default();
+                stops.push(format!("{:?} {name}", node.role()));
+            }
+        }
+        h.state().session.shutdown();
+        stops
+    }
+
+    /// In a restyled pane Tab reaches nothing but its text fields: every other control there is
+    /// clicked and never focused, as the toolbar's are, so even without the main window's hold
+    /// on Tab nothing but a field could take the keys from the machine.
+    fn tab_reaches_only_fields(pane: Pane, part: crate::library::MediaTab) {
+        let stops = tab_stops(pane, part);
+        let others: Vec<&String> = stops
+            .iter()
+            .filter(|s| !s.starts_with("TextInput"))
+            .collect();
+        assert!(
+            others.is_empty(),
+            "{} ({part:?}): Tab reached {others:?}",
+            pane.name()
+        );
+    }
+
+    /// The Media pane's parts, folds, buttons and rows are clicked, never focused.
+    #[test]
+    fn tab_reaches_only_the_media_panes_fields() {
+        use crate::library::MediaTab;
+        tab_reaches_only_fields(Pane::Media, MediaTab::Folder);
+        tab_reaches_only_fields(Pane::Media, MediaTab::RetroStore);
+    }
+
+    /// A pane's section folds to a line saying what it holds, and stays folded: the fold is kept
+    /// in `window.toml`'s folded list as "pane/section", and opened again it is taken out.
+    #[test]
+    fn a_section_folds_and_the_window_remembers_it() {
+        let mut h = sidebar();
+        h.run();
+        h.get_by_label("In the machine").click();
+        h.run();
+        assert!(h.state().window.folded.contains("media/In the machine"));
+        let summary = h.get_by_label("In the machine").accesskit_node().value();
+        assert_eq!(summary.as_deref(), Some("nothing in"));
+        h.get_by_label("In the machine").click();
+        h.run();
+        assert!(h.state().window.folded.is_empty());
+        h.state().session.shutdown();
     }
 
     /// A pane's command shows its pane, or hides the sidebar when that pane is already showing:

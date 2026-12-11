@@ -101,3 +101,58 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{self, said, Scratch};
+
+    /// A source loaded from a file is mapped as the program it just put in the machine: the
+    /// map is live, and a mark set on a line arms a breakpoint there at once. Both waited for
+    /// the editor's own Load.
+    #[test]
+    fn a_loaded_source_is_mapped_as_loaded() {
+        let mut app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        let s = crate::testkit::Scratch::new("asm-map");
+        let src = s.0.join("prog.asm");
+        std::fs::write(
+            &src,
+            "        ORG 7D00H\nSTART:  LD A,1\nAGAIN:  INC A\n        JR AGAIN\n        END START\n",
+        )
+        .unwrap();
+        app.accept_file(src, false);
+        assert_eq!(
+            app.editor.breaks.state(),
+            trs80_agent::asm::MapState::Live,
+            "{}",
+            crate::testkit::said(&app)
+        );
+        app.editor.breaks.toggle(3, &app.session);
+        let armed = app.session.with(|ctx| ctx.machine.breakpoints.list());
+        assert!(!armed.is_empty(), "the mark armed nothing");
+        app.session.shutdown();
+    }
+
+    /// "Load and start" keeps what the load said and adds that it started: the start's line
+    /// replaced the load's, and with it any warning the load had.
+    #[test]
+    fn load_and_start_keeps_what_the_load_said() {
+        let dir = Scratch::new("load-and-keep");
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let src = dir.0.join("prog.asm");
+        std::fs::write(&src, "\tORG\t7D00h\nstart:\tJR\tstart\n\tEND\tstart\n").unwrap();
+        app.load_program(&src);
+        let loaded = said(&app);
+        app.accept_file(src, true);
+        // Added to the first line, the one the status bar shows: a load's reply runs to a
+        // second, and what came after it was never seen.
+        let now = said(&app);
+        let first = now.lines().next().unwrap_or("");
+        assert!(first.ends_with(" — started at 0x7D00"), "{now}");
+        assert_eq!(now.replacen(" — started at 0x7D00", "", 1), loaded);
+        app.session.shutdown();
+    }
+}

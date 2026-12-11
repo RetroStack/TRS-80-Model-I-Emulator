@@ -253,6 +253,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit;
 
     fn disk(name: &str) -> DriveState {
         DriveState {
@@ -322,5 +323,142 @@ mod tests {
         let said = now.differences(&then);
         assert_eq!(said.len(), 1);
         assert!(said[0].starts_with("deck 0"), "{said:?}");
+    }
+    /// F6 and F7 with no slot named say what to fill in. They did nothing, silently.
+    #[test]
+    fn f6_with_no_slot_named_says_what_to_fill_in() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.slot_name.clear();
+        let view = (**app.session.view()).clone();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::F6,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = egui::Context::default().run(input, |ctx| app.hotkeys(ctx, &view));
+        assert!(
+            testkit::said(&app).contains("state slot"),
+            "{}",
+            testkit::said(&app)
+        );
+        app.session.shutdown();
+    }
+
+    /// A slot that is not there is said in the window's words: it said "no checkpoint", the
+    /// agent's name for what the window calls a saved state.
+    /// What a slot says when it is saved and when it is put back: its name, as the toolbar and
+    /// F6 and F7 show it.
+    #[test]
+    fn a_slot_is_said_by_name_when_saved_and_restored() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.save_slot("before");
+        assert_eq!(testkit::said(&app), "saved state \"before\"");
+        app.load_slot("before");
+        assert_eq!(testkit::said(&app), "restored state \"before\"");
+        app.session.shutdown();
+    }
+
+    /// A restore after a disk swap says what moved. A saved state carries a drive's writes but not
+    /// its image, so putting it back over another disk loses those writes: it restores, and warns,
+    /// naming both disks.
+    #[test]
+    fn a_restore_after_a_disk_swap_names_the_disk_that_moved() {
+        let dir = testkit::Scratch::new("slot-swap");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        assert!(app.insert_disk(0, dir.disk("game.dsk")));
+        app.save_slot("before");
+        assert!(app.insert_disk(0, dir.disk("other.dsk")));
+        app.load_slot("before");
+        let status = app.status.as_ref().expect("said");
+        assert_eq!(status.level, Severity::Warn, "{}", status.text);
+        assert_eq!(
+            status.text,
+            "restored state \"before\", but drive 0 held game.dsk, now other.dsk"
+        );
+        app.session.shutdown();
+    }
+
+    #[test]
+    fn a_missing_slot_is_said_as_a_saved_state() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.load_slot("nope");
+        let said = testkit::said(&app);
+        assert!(
+            said.contains("nope") && !said.contains("checkpoint"),
+            "{said}"
+        );
+        app.session.shutdown();
+    }
+
+    /// Power and a quick load can be undone for a few seconds. Both throw away what is in memory,
+    /// Power sits first on the toolbar beside Reset, and neither asked, so one slip lost a
+    /// program typed in. Power and Reset also say what they did, as F5 always has.
+    #[test]
+    fn a_power_cycle_and_a_quick_load_can_be_undone() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        let ctx = egui::Context::default();
+        app.session.with(|c| c.machine.poke(0x7000, 0xA5));
+        app.toolbar_action(toolbar::Action::Power, &view, &ctx);
+        assert!(
+            testkit::said(&app).contains("power cycled"),
+            "{}",
+            testkit::said(&app)
+        );
+        assert_ne!(
+            app.session.with(|c| c.machine.peek(0x7000)),
+            0xA5,
+            "memory was cleared"
+        );
+        assert!(app.undo_live());
+        app.undo_last();
+        assert_eq!(
+            app.session.with(|c| c.machine.peek(0x7000)),
+            0xA5,
+            "and is back"
+        );
+        assert!(testkit::said(&app).contains("undid the power cycle"));
+        assert!(!app.undo_live(), "once");
+
+        app.save_slot("quick");
+        app.session.with(|c| c.machine.poke(0x7000, 0x5A));
+        app.slot_name = "quick".into();
+        app.toolbar_action(toolbar::Action::LoadSlot, &view, &ctx);
+        assert_eq!(app.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+        app.undo_last();
+        assert_eq!(
+            app.session.with(|c| c.machine.peek(0x7000)),
+            0x5A,
+            "the load undone"
+        );
+
+        app.toolbar_action(toolbar::Action::Reset, &view, &ctx);
+        assert!(
+            testkit::said(&app).contains("RESET"),
+            "{}",
+            testkit::said(&app)
+        );
+        app.session.shutdown();
+    }
+
+    /// A restore that worked, with something to point out, is a warning, not a failure. It
+    /// went through `fail`, so it was drawn as an error, and a library "Load and start" that
+    /// read the status to decide whether to start would have taken it for one. A restore that
+    /// did not happen is still a failure.
+    #[test]
+    fn a_restore_with_a_caveat_is_a_warning_not_a_failure() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.after_restore("restored state \"a\"".into(), "a", true);
+        let status = app.status.as_ref().expect("said");
+        assert_eq!(status.level, Severity::Warn, "{}", status.text);
+        assert!(!status.failed());
+        app.load_slot("never-saved");
+        assert!(app.status.as_ref().expect("said").failed());
+        app.session.shutdown();
     }
 }

@@ -1869,31 +1869,6 @@ mod tests {
         assert_eq!(deck_name(1), "deck 1 (#-2)");
     }
 
-    /// F6 and F7 with no slot named say what to fill in. They did nothing, silently.
-    #[test]
-    fn f6_with_no_slot_named_says_what_to_fill_in() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.slot_name.clear();
-        let view = (**app.session.view()).clone();
-        let input = egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: egui::Key::F6,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        };
-        let _ = egui::Context::default().run(input, |ctx| app.hotkeys(ctx, &view));
-        assert!(
-            testkit::said(&app).contains("state slot"),
-            "{}",
-            testkit::said(&app)
-        );
-        app.session.shutdown();
-    }
-
     /// A name cut to fit says so with an ellipsis, and the whole name goes in its tip. Names
     /// were cut at 16 characters with nothing to say they had been.
     #[test]
@@ -1958,35 +1933,6 @@ mod tests {
         assert!(!toolbar::slider_in_use(Speed::Unthrottled, false));
         assert!(!toolbar::slider_in_use(Speed::AUTHENTIC, true));
         assert!(toolbar::slider_in_use(Speed::AUTHENTIC, false));
-        app.session.shutdown();
-    }
-
-    /// A source loaded from a file is mapped as the program it just put in the machine: the
-    /// map is live, and a mark set on a line arms a breakpoint there at once. Both waited for
-    /// the editor's own Load.
-    #[test]
-    fn a_loaded_source_is_mapped_as_loaded() {
-        let mut app = crate::testkit::app(
-            trs80_core::MachineConfig::base_16k(),
-            trs80_host::Speed::Paused,
-        );
-        let s = crate::testkit::Scratch::new("asm-map");
-        let src = s.0.join("prog.asm");
-        std::fs::write(
-            &src,
-            "        ORG 7D00H\nSTART:  LD A,1\nAGAIN:  INC A\n        JR AGAIN\n        END START\n",
-        )
-        .unwrap();
-        app.accept_file(src, false);
-        assert_eq!(
-            app.editor.breaks.state(),
-            trs80_agent::asm::MapState::Live,
-            "{}",
-            crate::testkit::said(&app)
-        );
-        app.editor.breaks.toggle(3, &app.session);
-        let armed = app.session.with(|ctx| ctx.machine.breakpoints.list());
-        assert!(!armed.is_empty(), "the mark armed nothing");
         app.session.shutdown();
     }
 
@@ -2313,52 +2259,6 @@ mod tests {
         app.session.shutdown();
     }
 
-    /// A slot that is not there is said in the window's words: it said "no checkpoint", the
-    /// agent's name for what the window calls a saved state.
-    /// What a slot says when it is saved and when it is put back: its name, as the toolbar and
-    /// F6 and F7 show it.
-    #[test]
-    fn a_slot_is_said_by_name_when_saved_and_restored() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.save_slot("before");
-        assert_eq!(testkit::said(&app), "saved state \"before\"");
-        app.load_slot("before");
-        assert_eq!(testkit::said(&app), "restored state \"before\"");
-        app.session.shutdown();
-    }
-
-    /// A restore after a disk swap says what moved. A saved state carries a drive's writes but not
-    /// its image, so putting it back over another disk loses those writes: it restores, and warns,
-    /// naming both disks.
-    #[test]
-    fn a_restore_after_a_disk_swap_names_the_disk_that_moved() {
-        let dir = testkit::Scratch::new("slot-swap");
-        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
-        assert!(app.insert_disk(0, dir.disk("game.dsk")));
-        app.save_slot("before");
-        assert!(app.insert_disk(0, dir.disk("other.dsk")));
-        app.load_slot("before");
-        let status = app.status.as_ref().expect("said");
-        assert_eq!(status.level, Severity::Warn, "{}", status.text);
-        assert_eq!(
-            status.text,
-            "restored state \"before\", but drive 0 held game.dsk, now other.dsk"
-        );
-        app.session.shutdown();
-    }
-
-    #[test]
-    fn a_missing_slot_is_said_as_a_saved_state() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.load_slot("nope");
-        let said = testkit::said(&app);
-        assert!(
-            said.contains("nope") && !said.contains("checkpoint"),
-            "{said}"
-        );
-        app.session.shutdown();
-    }
-
     /// A character generator can come from a file, and a file that is not one says so.
     ///
     /// `CharSource::File` was drawn, compared and saved, but nothing could choose it, and
@@ -2445,73 +2345,6 @@ mod tests {
         assert!(kept.recording && kept.serial_log, "{kept:?}");
         trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
         assert!(log.exists(), "and the transcript is there");
-        app.session.shutdown();
-    }
-
-    /// Power and a quick load can be undone for a few seconds. Both throw away what is in memory,
-    /// Power sits first on the toolbar beside Reset, and neither asked, so one slip lost a
-    /// program typed in. Power and Reset also say what they did, as F5 always has.
-    #[test]
-    fn a_power_cycle_and_a_quick_load_can_be_undone() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        let view = (**app.session.view()).clone();
-        let ctx = egui::Context::default();
-        app.session.with(|c| c.machine.poke(0x7000, 0xA5));
-        app.toolbar_action(toolbar::Action::Power, &view, &ctx);
-        assert!(
-            testkit::said(&app).contains("power cycled"),
-            "{}",
-            testkit::said(&app)
-        );
-        assert_ne!(
-            app.session.with(|c| c.machine.peek(0x7000)),
-            0xA5,
-            "memory was cleared"
-        );
-        assert!(app.undo_live());
-        app.undo_last();
-        assert_eq!(
-            app.session.with(|c| c.machine.peek(0x7000)),
-            0xA5,
-            "and is back"
-        );
-        assert!(testkit::said(&app).contains("undid the power cycle"));
-        assert!(!app.undo_live(), "once");
-
-        app.save_slot("quick");
-        app.session.with(|c| c.machine.poke(0x7000, 0x5A));
-        app.slot_name = "quick".into();
-        app.toolbar_action(toolbar::Action::LoadSlot, &view, &ctx);
-        assert_eq!(app.session.with(|c| c.machine.peek(0x7000)), 0xA5);
-        app.undo_last();
-        assert_eq!(
-            app.session.with(|c| c.machine.peek(0x7000)),
-            0x5A,
-            "the load undone"
-        );
-
-        app.toolbar_action(toolbar::Action::Reset, &view, &ctx);
-        assert!(
-            testkit::said(&app).contains("RESET"),
-            "{}",
-            testkit::said(&app)
-        );
-        app.session.shutdown();
-    }
-
-    /// A restore that worked, with something to point out, is a warning, not a failure. It
-    /// went through `fail`, so it was drawn as an error, and a library "Load and start" that
-    /// read the status to decide whether to start would have taken it for one. A restore that
-    /// did not happen is still a failure.
-    #[test]
-    fn a_restore_with_a_caveat_is_a_warning_not_a_failure() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.after_restore("restored state \"a\"".into(), "a", true);
-        let status = app.status.as_ref().expect("said");
-        assert_eq!(status.level, Severity::Warn, "{}", status.text);
-        assert!(!status.failed());
-        app.load_slot("never-saved");
-        assert!(app.status.as_ref().expect("said").failed());
         app.session.shutdown();
     }
 
@@ -2952,26 +2785,6 @@ mod tests {
         app.session.set_speed(Speed::Ratio(4.0));
         app.session.pause();
         assert_eq!(app.snapshot().speed, Speed::Ratio(4.0));
-        app.session.shutdown();
-    }
-
-    /// "Load and start" keeps what the load said and adds that it started: the start's line
-    /// replaced the load's, and with it any warning the load had.
-    #[test]
-    fn load_and_start_keeps_what_the_load_said() {
-        let dir = Scratch::new("load-and-keep");
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
-        let src = dir.0.join("prog.asm");
-        std::fs::write(&src, "\tORG\t7D00h\nstart:\tJR\tstart\n\tEND\tstart\n").unwrap();
-        app.load_program(&src);
-        let loaded = said(&app);
-        app.accept_file(src, true);
-        // Added to the first line, the one the status bar shows: a load's reply runs to a
-        // second, and what came after it was never seen.
-        let now = said(&app);
-        let first = now.lines().next().unwrap_or("");
-        assert!(first.ends_with(" — started at 0x7D00"), "{now}");
-        assert_eq!(now.replacen(" — started at 0x7D00", "", 1), loaded);
         app.session.shutdown();
     }
 

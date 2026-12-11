@@ -115,27 +115,142 @@ final class HardwareKeyboard {
     }
 }
 
-/// What a key does beyond the machine's own keys, from the desktop's table: its function keys,
-/// and the one ⌘ shortcut the main screen has. Kept to the desktop's keys so that no key means one
-/// thing here and another there.
-enum Shortcut: Equatable {
-    case quarterSpeed, authenticSpeed, fourTimes, maxSpeed, reset, quickSave, quickLoad, pauseResume
+/// Where a command sits, as the desktop's menus group them.
+enum MenuGroup: CaseIterable {
+    case file, machine, view, help
+
+    var title: String {
+        switch self {
+        case .file: String(localized: "File")
+        case .machine: String(localized: "Machine")
+        case .view: String(localized: "View")
+        case .help: String(localized: "Help")
+        }
+    }
+}
+
+/// A command's key: a key by its HID usage, with ⌘ (or Control), Option and Shift as it needs.
+struct ShortcutKey: Equatable {
+    let usage: UIKeyboardHIDUsage
+    var command = false
+    var option = false
+    var shift = false
+}
+
+/// Every command the More menu, the menu bar, a hardware keyboard and the Keyboard Reference share:
+/// its name in the desktop's words, where it sits, and its key by the desktop's macOS binding, or
+/// none. One table, so that no key means one thing here and another there, and none is listed
+/// that does nothing.
+enum Shortcut: CaseIterable {
+    case quickSave, quickLoad, writeDisks, screenshot, settings
+    case pauseResume, reset, powerCycle, quarterSpeed, authenticSpeed, fourTimes, maxSpeed
+    case keyboard, pad, media, storage, debugger, assembler
+    case shortcuts, copyDiagnostics, report, about
+
+    var label: String {
+        switch self {
+        case .quickSave: String(localized: "Save State")
+        case .quickLoad: String(localized: "Load State")
+        case .writeDisks: String(localized: "Write Disks Back")
+        case .screenshot: String(localized: "Share Screenshot…")
+        case .settings: String(localized: "Settings…")
+        case .pauseResume: String(localized: "Pause")
+        case .reset: String(localized: "Reset")
+        case .powerCycle: String(localized: "Power Cycle")
+        case .quarterSpeed: String(localized: "Quarter Speed")
+        case .authenticSpeed: String(localized: "Authentic Speed")
+        case .fourTimes: String(localized: "Four Times")
+        case .maxSpeed: String(localized: "Unthrottled")
+        case .keyboard: String(localized: "Drawn Keyboard")
+        case .pad: String(localized: "Game Pad")
+        case .media: String(localized: "Media")
+        case .storage: String(localized: "Storage")
+        case .debugger: String(localized: "Debugger")
+        case .assembler: String(localized: "Assembler")
+        case .shortcuts: String(localized: "Keyboard Reference")
+        case .copyDiagnostics: String(localized: "Copy Diagnostics")
+        case .report: String(localized: "Report a Problem")
+        case .about: String(localized: "About TRS-80")
+        }
+    }
+
+    var group: MenuGroup {
+        switch self {
+        case .quickSave, .quickLoad, .writeDisks, .screenshot, .settings: .file
+        case .pauseResume, .reset, .powerCycle, .quarterSpeed, .authenticSpeed, .fourTimes, .maxSpeed: .machine
+        case .keyboard, .pad, .media, .storage, .debugger, .assembler: .view
+        case .shortcuts, .copyDiagnostics, .report, .about: .help
+        }
+    }
+
+    var key: ShortcutKey? {
+        switch self {
+        case .quickSave: ShortcutKey(usage: .keyboardF6)
+        case .quickLoad: ShortcutKey(usage: .keyboardF7)
+        case .writeDisks: ShortcutKey(usage: .keyboardS, command: true, option: true)
+        case .screenshot: ShortcutKey(usage: .keyboardE, command: true)
+        case .settings: ShortcutKey(usage: .keyboardComma, command: true)
+        case .pauseResume: ShortcutKey(usage: .keyboardP, command: true)
+        case .reset: ShortcutKey(usage: .keyboardF5)
+        case .quarterSpeed: ShortcutKey(usage: .keyboardF1)
+        case .authenticSpeed: ShortcutKey(usage: .keyboardF2)
+        case .fourTimes: ShortcutKey(usage: .keyboardF3)
+        case .maxSpeed: ShortcutKey(usage: .keyboardF4)
+        case .media: ShortcutKey(usage: .keyboard1, command: true)
+        case .storage: ShortcutKey(usage: .keyboard2, command: true)
+        case .debugger: ShortcutKey(usage: .keyboard4, command: true)
+        case .assembler: ShortcutKey(usage: .keyboardF12)
+        case .shortcuts: ShortcutKey(usage: .keyboardSlash, command: true)
+        case .powerCycle, .keyboard, .pad, .copyDiagnostics, .report, .about: nil
+        }
+    }
 }
 
 /// The shortcut `usage` is with these modifiers, or nil. `command` is ⌘ or Control: a keyboard
 /// made for another computer has the one where a Mac's has the other.
-func shortcutOf(_ usage: UIKeyboardHIDUsage, command: Bool, shift: Bool) -> Shortcut? {
-    if command { return usage == .keyboardP && !shift ? .pauseResume : nil }
+func shortcutOf(_ usage: UIKeyboardHIDUsage, command: Bool, option: Bool = false, shift: Bool) -> Shortcut? {
+    let pressed = ShortcutKey(usage: usage, command: command, option: option, shift: shift)
+    return Shortcut.allCases.first { $0.key == pressed }
+}
+
+/// The function key a usage is, 1 to 12, or nil.
+func functionKey(_ usage: UIKeyboardHIDUsage) -> Int? {
+    let keys: [UIKeyboardHIDUsage] = [
+        .keyboardF1, .keyboardF2, .keyboardF3, .keyboardF4, .keyboardF5, .keyboardF6,
+        .keyboardF7, .keyboardF8, .keyboardF9, .keyboardF10, .keyboardF11, .keyboardF12,
+    ]
+    return keys.firstIndex(of: usage).map { $0 + 1 }
+}
+
+/// The character a command's key types, for the menu bar's shortcut: nil for a function key, which
+/// SwiftUI cannot name and `KeyCatcher` offers instead.
+func keyCharacter(_ usage: UIKeyboardHIDUsage) -> Character? {
     switch usage {
-    case .keyboardF1: return .quarterSpeed
-    case .keyboardF2: return .authenticSpeed
-    case .keyboardF3: return .fourTimes
-    case .keyboardF4: return .maxSpeed
-    case .keyboardF5: return .reset
-    case .keyboardF6: return .quickSave
-    case .keyboardF7: return .quickLoad
-    default: return nil
+    case .keyboardComma: ","
+    case .keyboardSlash: "/"
+    case .keyboard1: "1"
+    case .keyboard2: "2"
+    case .keyboard4: "4"
+    case .keyboardE: "e"
+    case .keyboardP: "p"
+    case .keyboardS: "s"
+    default: nil
     }
+}
+
+/// A command's key as the desktop's macOS menus write it, "Option+Cmd+S" or "F6"; nil for none.
+func keyText(_ s: Shortcut) -> String? {
+    guard let key = s.key else { return nil }
+    let name: String
+    if let f = functionKey(key.usage) {
+        name = "F\(f)"
+    } else if let c = keyCharacter(key.usage) {
+        name = String(c).uppercased()
+    } else {
+        return nil
+    }
+    return ([key.shift ? "Shift" : nil, key.option ? "Option" : nil, key.command ? "Cmd" : nil, name]
+        .compactMap { $0 }).joined(separator: "+")
 }
 
 /// How far a stick must lean before it counts: a resting stick is never quite centred.
@@ -209,7 +324,7 @@ final class HardwareInput {
     private var keys: HostKeys?
     private var watching: [NSObjectProtocol] = []
 
-    /// A function key or ⌘P, done by the screen as its toolbar button does it.
+    /// A command's key, done by the screen as its menu item does it.
     var onShortcut: (Shortcut) -> Void = { _ in }
 
     /// Whether the screen has the keyboard and the controllers. Everything held is let go when it
@@ -239,7 +354,8 @@ final class HardwareInput {
         guard active, let key = press.key else { return false }
         let mods = key.modifierFlags
         let command = mods.contains(.command) || mods.contains(.control)
-        if let s = shortcutOf(key.keyCode, command: command, shift: mods.contains(.shift)) {
+        let option = mods.contains(.alternate)
+        if let s = shortcutOf(key.keyCode, command: command, option: option, shift: mods.contains(.shift)) {
             onShortcut(s)
             return true
         }

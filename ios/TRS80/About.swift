@@ -83,7 +83,7 @@ struct AboutPage: View {
             }
             Section {
                 NavigationLink("Licences") { Licences() }
-                Button("Copy Diagnostics") { said = copyDiagnostics() }
+                Button("Copy Diagnostics") { said = copyDiagnostics(machine: machine) }
                 Button("Report a Problem") {
                     if let url = URL(string: about.report) { openURL(url) }
                 }
@@ -97,13 +97,14 @@ struct AboutPage: View {
         .formStyle(.grouped)
     }
 
-    /// The app's lines and the engine's on the clipboard, and what to say of it.
-    private func copyDiagnostics() -> String {
-        let text = diagnosticsText(app: app, engine: machine.diagnostics())
-        UIPasteboard.general.string = text
-        return "copied \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines: "
-            + "the app, the engine and this machine"
-    }
+}
+
+/// Copy Diagnostics: the app's lines and the engine's on the clipboard, and what to say of it.
+func copyDiagnostics(machine: Machine) -> String {
+    let text = diagnosticsText(app: thisApp(), engine: machine.diagnostics())
+    UIPasteboard.general.string = text
+    return "copied \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines: "
+        + "the app, the engine and this machine"
 }
 
 /// The project's licence and `NOTICE.md`, as they are compiled in.

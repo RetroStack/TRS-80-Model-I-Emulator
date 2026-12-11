@@ -99,7 +99,8 @@ private let alwaysShown = 4
 
 /// The width `plan` needs, in points.
 func toolbarWidth(_ plan: ToolbarPlan) -> Double {
-    let buttons = alwaysShown + Tool.allCases.count - plan.more.count + (plan.more.isEmpty ? 0 : 1)
+    // More is always there: it holds every command, as the desktop's menus do.
+    let buttons = alwaysShown + Tool.allCases.count - plan.more.count + 1
     // Every button, the speed and the spacer, with a gap between each two.
     let items = buttons + 2
     return barEdges + barSpacer + Double(buttons) * barButton
@@ -142,6 +143,8 @@ struct ToolbarView: View {
     var onEditor: () -> Void
     var onDebug: () -> Void
     var onSettings: () -> Void
+    /// Every command, for More: the menu bar's, grouped as the desktop's menus.
+    var commands: CommandCenter?
 
     /// The width the bar was given, measured; the plan follows it.
     @State private var width = 1000.0
@@ -201,16 +204,20 @@ struct ToolbarView: View {
             Spacer(minLength: 8)
 
             ForEach([Tool.keys, .pad, .code, .debug], id: \.self) { shown($0, plan) }
-            if !plan.more.isEmpty {
-                Menu {
-                    ForEach(plan.more.reversed(), id: \.self) { tool in
-                        Button(tool.label, action: action(tool)).disabled(!enabled(tool))
+            // Every command, grouped as the desktop's menus, each with its key: what does not fit
+            // on the bar is here too.
+            Menu {
+                ForEach(MenuGroup.allCases, id: \.self) { group in
+                    Section(group.title) {
+                        ForEach(Shortcut.allCases.filter { $0.group == group }, id: \.self) { s in
+                            CommandItem(command: s, center: commands, showsKey: true)
+                        }
                     }
-                } label: {
-                    IconLabel(icon: .more, caption: "More")
                 }
-                .accessibilityLabel("More")
+            } label: {
+                IconLabel(icon: .more, caption: "More")
             }
+            .accessibilityLabel("More")
             IconButton(icon: .gear, caption: "Settings", action: onSettings)
         }
         .padding(.horizontal, 8)

@@ -37,6 +37,8 @@ struct TRS80App: App {
                     .task { start() }
             }
         }
+        // The menu bar, where the system shows one: the desktop's menus and their ⌘ keys.
+        .commands { MachineCommands() }
     }
 
     private func start() {

@@ -61,6 +61,7 @@ struct ContentView: View {
     /// The inspector's pane, nil while it is closed.
     @State private var inspector: InspectorPane?
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.openURL) private var openURL
     /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
     @State private var hardware: HardwareInput
 
@@ -86,7 +87,7 @@ struct ContentView: View {
     }
 
     private enum Sheet: String, Identifiable {
-        case settings
+        case settings, keys
         var id: String { rawValue }
     }
 
@@ -141,6 +142,8 @@ struct ContentView: View {
             }
         }
         .animation(.smooth(duration: 0.3), value: editorOpen)
+        // The menu bar's commands act on this screen.
+        .focusedSceneValue(\.commandCenter, commandCenter)
         // The chat's gear, and a question to an Ollama not yet confirmed, open Settings' Chat page
         // over the editor; closing it goes back to the editor.
         .onAppear { chat.showSettings = { openSettings(.chat) } }
@@ -220,6 +223,9 @@ struct ContentView: View {
                 .presentationBackground(
                     fromPad ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.systemGroupedBackground)))
                 .presentationBackgroundInteraction(fromPad ? .enabled(upThrough: .medium) : .automatic)
+
+            case .keys:
+                KeyboardReference()
             }
             }
         }
@@ -243,7 +249,7 @@ struct ContentView: View {
             files = library(in: machine.root)
             refreshPanels()
             if soundWanted { audio.start() }
-            hardware.onShortcut = { shortcut($0) }
+            hardware.onShortcut = { run($0) }
         }
     }
 
@@ -277,7 +283,8 @@ struct ContentView: View {
                 onPad: { openSettings(.controls) },
                 onEditor: { editorOpen = true },
                 onDebug: { inspect(.debugger, toggle: true) },
-                onSettings: { openSettings(nil) }
+                onSettings: { openSettings(nil) },
+                commands: commandCenter
             )
             BarRule()
 
@@ -446,15 +453,46 @@ struct ContentView: View {
         if on && audio.on { machine.say(Audio.onNote) }
     }
 
-    /// A function key or ⌘P from a hardware keyboard, doing what the toolbar's button does, by the
-    /// desktop's keys.
-    private func shortcut(_ key: Shortcut) {
-        switch key {
+    /// What the menus act on: the menu bar, the More menu and a hardware keyboard's keys.
+    private var commandCenter: CommandCenter {
+        let speed = machine.status.speed
+        return CommandCenter(
+            paused: machine.status.paused,
+            enabled: { s in
+                switch s {
+                case .writeDisks: disksDirty
+                case .quickLoad: hasQuickSave
+                default: true
+                }
+            },
+            ticked: { s in
+                switch s {
+                case .quarterSpeed: speed == 0.25
+                case .authenticSpeed: speed == 1
+                case .fourTimes: speed == 4
+                case .maxSpeed: speed <= 0
+                case .keyboard: keyboardShown
+                case .pad: pad.on
+                case .media: inspector == .media
+                case .storage: inspector == .storage
+                case .debugger: inspector == .debugger
+                case .assembler: editorOpen
+                default: false
+                }
+            },
+            run: { run($0) }
+        )
+    }
+
+    /// One command, from a menu or a key, doing what the toolbar's button does.
+    private func run(_ command: Shortcut) {
+        switch command {
         case .quarterSpeed: machine.setSpeed(0.25)
         case .authenticSpeed: machine.setSpeed(1)
         case .fourTimes: machine.setSpeed(4)
         case .maxSpeed: machine.setSpeed(0)
         case .reset: machine.reset(hard: false)
+        case .powerCycle: machine.reset(hard: true)
         case .quickSave: if machine.saveState(Machine.quickSlot) { quickSaved = true }
         // The toolbar's Load waits for a save; the key says why it did nothing.
         case .quickLoad:
@@ -464,6 +502,31 @@ struct ContentView: View {
                 machine.fail(String(localized: "nothing has been saved to load yet: F6 saves"))
             }
         case .pauseResume: machine.status.paused ? machine.resume() : machine.pause()
+        case .writeDisks:
+            machine.flushDisks()
+            refreshPanels()
+        case .screenshot: shot = machine.screenshot().map(SharedFile.init)
+        case .settings: openSettings(nil)
+        case .keyboard: keyboardChoice = keyboardShown ? 2 : 1
+        case .pad:
+            var next = pad
+            next.on.toggle()
+            machine.setPad(next.json())
+            let stored = machine.padJSON()
+            pad = Pad.of(stored)
+            UserDefaults.standard.set(stored, forKey: Stored.pad)
+        case .media, .storage, .debugger:
+            // One sheet at a time: Settings goes where the inspector is a sheet too.
+            if inspectorOver { sheet = nil }
+            inspect(command == .media ? .media : command == .storage ? .storage : .debugger, toggle: true)
+        case .assembler: editorOpen.toggle()
+        case .shortcuts:
+            if inspectorOver { inspector = nil }
+            sheet = .keys
+        case .copyDiagnostics: machine.say(copyDiagnostics(machine: machine))
+        case .report:
+            if let url = URL(string: Machine.about().report) { openURL(url) }
+        case .about: openSettings(.about)
         }
     }
 

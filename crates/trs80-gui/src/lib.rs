@@ -2005,7 +2005,7 @@ mod tests {
         own!("chat.rs"),
         own!("courier.rs"),
         own!("debugger.rs"),
-        own!("editor.rs"),
+        own!("editor/mod.rs"),
         own!("icons.rs"),
         own!("input.rs"),
         own!("keymap.rs"),

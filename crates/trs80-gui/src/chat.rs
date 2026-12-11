@@ -1280,7 +1280,7 @@ mod tests {
         let linux_like = cfg!(not(any(target_os = "macos", windows)));
         assert_eq!(said.contains("secret-tool"), linux_like, "{said}");
     }
-    use crate::browser::Pane;
+    use crate::editor::Pane;
     use crate::testkit::{self, Scratch};
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};

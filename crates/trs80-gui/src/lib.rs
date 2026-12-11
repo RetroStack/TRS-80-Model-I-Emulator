@@ -1829,7 +1829,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(press(egui::Modifiers::SHIFT), |ctx| app.hotkeys(ctx, &view));
         assert!(app.show_editor);
-        assert_eq!(app.editor.pane, browser::Pane::Chat);
+        assert_eq!(app.editor.pane, editor::Pane::Chat);
         assert!(app.editor.panel_open);
         let _ = ctx.run(press(egui::Modifiers::NONE), |ctx| app.hotkeys(ctx, &view));
         assert!(!app.show_editor, "F12 alone closes it");
@@ -2009,6 +2009,7 @@ mod tests {
         own!("editor/caret.rs"),
         own!("editor/gutter.rs"),
         own!("editor/highlight.rs"),
+        own!("editor/panel.rs"),
         own!("editor/tip.rs"),
         own!("icons.rs"),
         own!("input.rs"),

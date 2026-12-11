@@ -50,6 +50,8 @@ mod caret;
 use caret::{follow, go_to, locate_in, show_line, Spot};
 mod gutter;
 use gutter::{gutter_band, paint_gutter, Marks, GUTTER};
+mod panel;
+pub(crate) use panel::Pane;
 
 /// The editor's own state.
 pub(crate) struct Editor {
@@ -91,7 +93,7 @@ pub(crate) struct Editor {
     /// way to look anywhere else while it is stopped.
     seen: Option<Rest>,
     /// Which of the bottom panel's tabs is showing.
-    pub(crate) pane: crate::browser::Pane,
+    pub(crate) pane: Pane,
     /// Whether the bottom panel is open, or folded down to its tabs.
     pub(crate) panel_open: bool,
     /// What the editor last did, for its status bar: kept until the next thing it does.
@@ -130,7 +132,7 @@ impl Default for Editor {
             breaks: trs80_agent::asm::SourceBreaks::default(),
             show: None,
             seen: None,
-            pane: crate::browser::Pane::default(),
+            pane: Pane::default(),
             panel_open: true,
             said: None,
             memory: crate::browser::Memory::default(),
@@ -351,7 +353,7 @@ impl App {
         // The chat has a panel of its own, which remembers its own height and opens at half the
         // window: its transcript, or its settings with Save at their foot, had what a 190-point
         // panel left after the tabs and the prompt, about 100 points.
-        let open = if self.editor.pane == crate::browser::Pane::Chat {
+        let open = if self.editor.pane == Pane::Chat {
             egui::TopBottomPanel::bottom("editor-panel-chat")
                 .default_height((ui.available_height() * CHAT_SHARE).max(PANEL_HEIGHT))
         } else {
@@ -801,7 +803,7 @@ impl App {
         if !report.ok {
             // To the list of them, whatever tab was showing and even if the panel was folded away:
             // a failed build is what the reader needs to see next. Warnings alone leave it be.
-            self.editor.pane = crate::browser::Pane::Errors;
+            self.editor.pane = Pane::Errors;
             self.editor.panel_open = true;
             let said = trs80_agent::asm::said(report, Went::Compiled);
             self.editor_tell(said);
@@ -1046,7 +1048,6 @@ impl App {
     /// The bottom panel: the registers, the errors, the report, the memory browser, the watch
     /// list, or the chat.
     fn editor_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        use crate::browser::Pane;
         // Outside the scroll area: the chat scrolls its transcript and holds its prompt at the
         // foot of the panel.
         if self.editor.pane == Pane::Chat {
@@ -1376,7 +1377,6 @@ mod tests {
     /// until the Errors tab is shown. Nothing cued that Errors or Chat had anything new.
     #[test]
     fn a_tab_with_something_unseen_says_so() {
-        use crate::browser::Pane;
         let mut app = testkit::app(
             trs80_core::MachineConfig::base_16k(),
             trs80_host::Speed::Paused,
@@ -2086,7 +2086,7 @@ mod tests {
     #[test]
     fn the_panel_opens_on_the_registers_with_its_tabs_in_order() {
         let mut app = app();
-        assert_eq!(app.editor.pane, crate::browser::Pane::Registers);
+        assert_eq!(app.editor.pane, Pane::Registers);
         let view = (**app.session.view()).clone();
 
         let buttons = {
@@ -2168,7 +2168,7 @@ mod tests {
             assert!(!harness.ctx.wants_keyboard_input());
         }
         assert!(app.editor.panel_open);
-        assert_eq!(app.editor.pane, crate::browser::Pane::Report);
+        assert_eq!(app.editor.pane, Pane::Report);
     }
 
     /// A build that fails opens a folded panel on its errors: folding it away is no reason not to
@@ -2180,7 +2180,7 @@ mod tests {
         app.editor.text = "\tLD\tA,MISSA\n".into();
         app.editor_compile(None);
         assert!(app.editor.panel_open);
-        assert_eq!(app.editor.pane, crate::browser::Pane::Errors);
+        assert_eq!(app.editor.pane, Pane::Errors);
     }
 
     /// The status bar is the lowest thing in the window, under the panel whether it is open or
@@ -2277,7 +2277,7 @@ mod tests {
         );
         app.editor_compile(None);
         assert_eq!(app.editor.problems(), 1);
-        app.editor.pane = crate::browser::Pane::Errors;
+        app.editor.pane = Pane::Errors;
         app.editor.panel_open = true;
         let view = (**app.session.view()).clone();
         let mut harness = egui_kittest::Harness::builder()
@@ -2379,7 +2379,6 @@ mod tests {
     /// the reader chose alone.
     #[test]
     fn only_a_failed_build_moves_the_panel_to_errors() {
-        use crate::browser::Pane;
         let mut app = app();
         let cases = [
             ("\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n", None, "a clean build"),
@@ -2949,7 +2948,7 @@ mod tests {
         app.editor_compile(None);
         assert_eq!(
             app.editor.pane,
-            crate::browser::Pane::Errors,
+            Pane::Errors,
             "a failed build shows its errors"
         );
 

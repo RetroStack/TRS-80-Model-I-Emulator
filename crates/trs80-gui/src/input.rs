@@ -5,7 +5,7 @@
 //! given sit together.
 
 use crate::keymap::{self, KeyMode};
-use crate::{browser, shortcuts, speed_said, App};
+use crate::{editor, shortcuts, speed_said, App};
 use trs80_core::{InputKind, InputSource, Key, TypingTiming};
 use trs80_host::{MachineView, Speed};
 
@@ -143,7 +143,7 @@ impl App {
         if pressed(egui::Key::F12) {
             if ctx.input(|i| i.modifiers.shift) {
                 self.show_editor = true;
-                self.editor.pane = browser::Pane::Chat;
+                self.editor.pane = editor::Pane::Chat;
                 self.editor.panel_open = true;
             } else {
                 self.show_editor = !self.show_editor;

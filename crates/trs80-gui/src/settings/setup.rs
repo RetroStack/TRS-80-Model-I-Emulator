@@ -15,6 +15,7 @@
 
 use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer};
+use crate::widgets::{section, RowLabel};
 use crate::{App, Pick, Request};
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
@@ -86,61 +87,6 @@ use trs80_core::DRIVE_TRACKS as TRACK_CHOICES;
 
 /// The smallest the Setup window may be made.
 pub(crate) const MIN_SETUP: egui::Vec2 = egui::vec2(480.0, 360.0);
-
-/// A row's label: its words, and whether the row differs from the running machine.
-pub(crate) struct RowLabel {
-    text: String,
-    changed: bool,
-}
-
-/// The rows of a [`section`], in the label column every section shares.
-pub(crate) struct Rows<'u> {
-    ui: &'u mut egui::Ui,
-}
-
-impl Rows<'_> {
-    /// One row: `label` in the label column, the control `control` draws beside it, and `info`,
-    /// what the row is for, as that control's hover text. Empty `info` adds none.
-    ///
-    /// A `•` comes before a label that differs from the running machine. `•` and not `●`: the
-    /// filled circle is in Hack, which is the *monospace* family, and this is proportional text
-    /// — so it rendered as `◻`, epaint's replacement box. See the glyph test in `lib.rs`.
-    pub(crate) fn row(
-        &mut self,
-        label: RowLabel,
-        info: &str,
-        control: impl FnOnce(&mut egui::Ui) -> egui::Response,
-    ) {
-        self.ui.horizontal(|ui| {
-            if label.changed {
-                ui.colored_label(crate::theme::warn(ui.visuals()), "•")
-                    .on_hover_text("changed — the machine has to restart");
-            }
-            ui.label(label.text);
-        });
-        let response = control(self.ui);
-        if !info.is_empty() {
-            response.on_hover_text(info);
-        }
-        self.ui.end_row();
-    }
-}
-
-/// One part of a tab: a heading and a rule, so one piece of hardware stops where the next
-/// begins; its rows, in the label column every section shares; and `footer` under them, when
-/// there is one.
-pub(crate) fn section(
-    ui: &mut egui::Ui,
-    header: &str,
-    footer: Option<&str>,
-    rows: impl FnOnce(&mut Rows),
-) {
-    App::group(ui, header);
-    App::grid(header).show(ui, |ui| rows(&mut Rows { ui }));
-    if let Some(footer) = footer {
-        ui.small(footer);
-    }
-}
 
 /// A combo box over `options`, each shown by `name`, with `now` selected, and what was picked when
 /// it differs. `label` is what a screen reader calls it. RAM, Doubler, Tracks and the jumper each
@@ -283,7 +229,7 @@ impl App {
     /// in and out between groups — losing the alignment the split is there to create.
     const LABEL_COL: f32 = 150.0;
 
-    fn grid(id: &str) -> egui::Grid {
+    pub(crate) fn grid(id: &str) -> egui::Grid {
         egui::Grid::new(id)
             .num_columns(2)
             .min_col_width(Self::LABEL_COL)

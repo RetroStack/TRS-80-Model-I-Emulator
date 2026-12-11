@@ -2579,6 +2579,38 @@ mod tests {
 
     /// A slot that is not there is said in the window's words: it said "no checkpoint", the
     /// agent's name for what the window calls a saved state.
+    /// What a slot says when it is saved and when it is put back: its name, as the toolbar and
+    /// F6 and F7 show it.
+    #[test]
+    fn a_slot_is_said_by_name_when_saved_and_restored() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.save_slot("before");
+        assert_eq!(testkit::said(&app), "saved state \"before\"");
+        app.load_slot("before");
+        assert_eq!(testkit::said(&app), "restored state \"before\"");
+        app.session.shutdown();
+    }
+
+    /// A restore after a disk swap says what moved. A saved state carries a drive's writes but not
+    /// its image, so putting it back over another disk loses those writes: it restores, and warns,
+    /// naming both disks.
+    #[test]
+    fn a_restore_after_a_disk_swap_names_the_disk_that_moved() {
+        let dir = testkit::Scratch::new("slot-swap");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        assert!(app.insert_disk(0, dir.disk("game.dsk")));
+        app.save_slot("before");
+        assert!(app.insert_disk(0, dir.disk("other.dsk")));
+        app.load_slot("before");
+        let status = app.status.as_ref().expect("said");
+        assert_eq!(status.level, Severity::Warn, "{}", status.text);
+        assert_eq!(
+            status.text,
+            "restored state \"before\", but drive 0 held game.dsk, now other.dsk"
+        );
+        app.session.shutdown();
+    }
+
     #[test]
     fn a_missing_slot_is_said_as_a_saved_state() {
         let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);

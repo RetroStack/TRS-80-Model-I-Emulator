@@ -15,6 +15,8 @@ mod debugger;
 mod edit;
 mod editor;
 mod form;
+#[cfg(test)]
+mod homes;
 mod icons;
 mod input;
 mod inspector;
@@ -1857,6 +1859,7 @@ mod tests {
         own!("editor/tip.rs"),
         own!("editor/tests.rs"),
         own!("form.rs"),
+        own!("homes.rs"),
         own!("icons.rs"),
         own!("inspector.rs"),
         own!("input.rs"),

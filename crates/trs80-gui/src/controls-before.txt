@@ -1,0 +1,138 @@
+# Every control the window had before the Lectern rework (main at dffda5c, 10 Dec 2026),
+# as its snapshots recorded them: the toolbar, then each Setup tab. `homes::every_old_control_has_a_home`
+# finds each one a home in the snapshots of today's tabs, panes and menus, or in the toolbar.
+
+== Toolbar ==
+  Button Power
+  Button Reset
+  Button Pause
+  Button Media
+  Button Save
+  Button Load
+  Button Write
+  Button Shot
+  Button Full
+  Button Code
+  Button Debug
+  Button Settings
+
+== General ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  CheckBox Save these settings
+  CheckBox Write disks with unsaved changes back to their files
+  Button Browse…
+  Button Save settings now
+  Button Copy diagnostics
+
+== Display ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  CheckBox Scanline gaps
+  CheckBox Green phosphor
+  CheckBox Crisp scaling
+  Button Full screen
+  Button Save screenshot…
+
+== Input ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  RadioButton Symbolic (comfortable)
+  RadioButton Positional (for games)
+
+== Machine ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  ComboBox Start from: ei-48k-disk
+  ComboBox RAM: 48K
+  CheckBox Lowercase modification fitted
+  RadioButton zeroed
+  RadioButton one byte throughout
+  RadioButton random
+  CheckBox Expansion Interface fitted
+  CheckBox Real-time clock 40 Hz interrupt
+  RadioButton no printer card
+  RadioButton card fitted, nothing listening (LPRINT waits for ever)
+  RadioButton card fitted, bytes captured
+  CheckBox RS-232 card fitted
+  CheckBox Floppy controller fitted
+  ComboBox Doubler: none
+  CheckBox Drive 0 on the cable
+  ComboBox Drive 0 tracks: 40 tracks — most Model I drives
+  CheckBox Drive 1 on the cable
+  ComboBox Drive 1 tracks: 40 tracks — most Model I drives
+  CheckBox Drive 2 on the cable
+  CheckBox Drive 3 on the cable
+
+== Video ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  ComboBox Character generator: as started
+  ComboBox Second generator: as started
+  ComboBox Jumper JP4/JP5: generator A only (JP5)
+  CheckBox Wide mode: honour port FF bit 3
+  SpinButton 0
+
+== Storage ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  ComboBox Operating system: ldos
+  Button Mount in 0
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Button Write all disks back
+  Button Record
+  TextInput recording.cas
+  Button Save
+  Button Save as…
+  CheckBox Speaker (games use the tape port for sound)
+
+== Program ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Browse…
+  Button Load
+  TextInput Run from
+  Button Go
+  TextInput Slot
+  Button Save State
+  Button Load State
+  Button Save to file
+  Button Save as…
+  Button Load file

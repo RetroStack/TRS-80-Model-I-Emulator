@@ -46,4 +46,3 @@ pub use trs80_host::setup as model;
 pub mod apply;
 pub mod saved;
 pub mod setup;
-pub mod state;

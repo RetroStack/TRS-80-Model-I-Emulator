@@ -188,7 +188,7 @@ pub(crate) struct App {
     pub(crate) program_path: String,
     pub(crate) run_from: String,
     /// What was mounted when each slot was saved, so a restore can say if it moved.
-    slot_media: std::collections::BTreeMap<String, settings::state::Mounted>,
+    slot_media: std::collections::BTreeMap<String, slots::Mounted>,
     /// The name the state controls act on.
     pub(crate) slot_name: String,
     /// The main window's title as last sent, so it is sent again only when it changes.
@@ -3233,7 +3233,6 @@ mod tests {
         own!("settings/saved.rs"),
         own!("settings/setup.rs"),
         own!("shortcuts.rs"),
-        own!("settings/state.rs"),
         // The Machine tab's change list and coercion notes are the setup model's words, which
         // live in the host so a phone can use them too.
         theirs!("trs80-host", "setup.rs"),

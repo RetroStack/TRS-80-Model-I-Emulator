@@ -410,14 +410,18 @@ impl Command {
                 keys(CMD, Key::L),
                 "in the assembler: load and stop at the entry",
             ),
-            MediaLibrary => same(
-                "Media",
-                Menu::View,
-                0,
-                Scope::Main,
-                f(Key::F8),
-                "show or hide the media library",
-            ),
+            // ⌘1 as the first pane, and F8 as it always was.
+            MediaLibrary => Spec {
+                alt: f(Key::F8),
+                ..same(
+                    "Media",
+                    Menu::View,
+                    0,
+                    Scope::Main,
+                    keys(CMD, Key::Num1),
+                    "show the Media pane, or hide the sidebar if it is showing",
+                )
+            },
             // The sidebar's panes, numbered in the switcher's order.
             StoragePane => same(
                 "Storage",
@@ -711,7 +715,7 @@ impl Command {
             Command::AuthenticSpeed => at(Speed::AUTHENTIC),
             Command::FourTimes => at(Speed::Ratio(4.0)),
             Command::Unthrottled => at(Speed::Unthrottled),
-            Command::MediaLibrary => Some(facts.bar.media_open),
+            Command::MediaLibrary => Some(facts.pane == Some(Pane::Media)),
             Command::Debugger => Some(facts.bar.debugger_open),
             Command::StoragePane => Some(facts.pane == Some(Pane::Storage)),
             Command::ProgramPane => Some(facts.pane == Some(Pane::Program)),
@@ -893,9 +897,7 @@ impl App {
                 self.debugger.disasm_at = view.pc;
                 self.debugger.disasm_text = format!("{:04X}", view.pc);
             }
-            Command::MediaLibrary => {
-                self.library_window.show_media = !self.library_window.show_media
-            }
+            Command::MediaLibrary => self.toggle_pane(ctx, Pane::Media),
             Command::Debugger => self.show_debugger = !self.show_debugger,
             Command::FullScreen => crate::set_fullscreen(ctx, !crate::is_fullscreen(ctx)),
             Command::Assembler => self.show_editor = !self.show_editor,

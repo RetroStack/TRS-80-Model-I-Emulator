@@ -1,4 +1,4 @@
-//! The media window's RetroStore tab: the store's Model I titles, each with its picture, and
+//! The Media pane's RetroStore part: the store's Model I titles, each with its picture, and
 //! one click to load one.
 //!
 //! What to fetch, what a title needs and what to call its file all come from
@@ -27,7 +27,7 @@ pub(crate) type Transport = Arc<dyn Fn(&StoreRequest) -> Result<Vec<u8>, String>
 
 type Answer = (u64, Result<Vec<u8>, String>);
 
-/// The tab's state, which outlives the window being closed.
+/// The part's state, which outlives the pane being hidden.
 pub(crate) struct StoreTab {
     pub(crate) store: Store,
     transport: Transport,
@@ -140,7 +140,7 @@ impl App {
         self.store.pump(ui.ctx());
         match self.store.store.status() {
             Status::Closed | Status::Fetching => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.spinner();
                     ui.label(trs80_retrostore::ASKING);
                 });
@@ -157,14 +157,14 @@ impl App {
         }
 
         let all = self.store.store.titles().count();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.small(trs80_retrostore::titles_line(all));
             if self.store.store.failed() && ui.small_button("Try again").clicked() {
                 self.store.store.retry();
             }
         });
         // Hundreds of titles, and nothing to find one by.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label("Filter");
             ui.add(
                 egui::TextEdit::singleline(&mut self.store.filter)
@@ -307,7 +307,7 @@ fn row(
     waiting: bool,
 ) -> Option<Press> {
     let mut pressed = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::hover());
         match picture {
             // Fitted, not stretched: some of the store's pictures are portrait.
@@ -399,7 +399,7 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testkit::{self, said, Scratch};
 
@@ -456,7 +456,7 @@ mod tests {
     const PROGRAM: [u8; 10] = [0x01, 0x04, 0x00, 0x52, 0x18, 0xFE, 0x02, 0x02, 0x00, 0x52];
 
     /// A store holding one Model I title: a program, "Game a", or given a disk, "Game d".
-    fn store_of(disk: Option<Vec<u8>>) -> Transport {
+    pub(crate) fn store_of(disk: Option<Vec<u8>>) -> Transport {
         let png = trs80_agent::encode::png_rgb(2, 3, &[0x80; 18]).unwrap();
         Arc::new(move |request: &StoreRequest| {
             let (id, kind, name, file) = match &disk {

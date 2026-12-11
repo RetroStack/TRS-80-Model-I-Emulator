@@ -309,7 +309,7 @@ pub(crate) struct App {
     /// had exactly this gap: the window rebuilt `DosLibrary::from_env()` and the flag
     /// was silently ignored.
     pub(crate) media: trs80_host::MediaLibrary,
-    /// What the media library window keeps: the folder it lists first, the filter, the last crawl and
+    /// What the Media pane keeps: the folder it lists first, the filter, the last crawl and
     /// the one under way, whether it is open, and which tab it shows.
     pub(crate) library_window: library::Library,
     /// The RetroStore tab's titles and pictures, kept while the window is closed.
@@ -789,9 +789,6 @@ impl eframe::App for App {
 
         if self.show_debugger {
             self.debugger_window(ctx, &view);
-        }
-        if self.library_window.show_media {
-            self.media_window(ctx);
         }
         if self.messages.open {
             self.messages_window(ctx);

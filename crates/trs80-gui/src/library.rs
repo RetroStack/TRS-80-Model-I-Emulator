@@ -1,9 +1,9 @@
 //! The media library: a folder of tapes, disks and programs, and one click to load one.
 //!
-//! One window, opened by the Media button on the toolbar or by F8: the folder, a filter,
-//! and a row per file with a button that does the right thing with it — insert a tape,
-//! mount a disk, load and start a program. A second tab lists the RetroStore's titles,
-//! which `retrostore.rs` draws.
+//! The sidebar's Media pane, shown by its icon, ⌘1 or F8: what is in the machine, the folder,
+//! a filter, and a row per file with a button that does the right thing with it — insert a
+//! tape, mount a disk, load and start a program. Its second part lists the RetroStore's
+//! titles, which `retrostore.rs` draws. It was a floating window over the screen (UI-38).
 //!
 //! There used to be a dropdown on the status bar as well, where picking a row *was* the
 //! load. It went when the actions moved to the toolbar: at 250 points it was the widest
@@ -15,17 +15,17 @@
 //! `update` asks for a repaint every 16 ms whether anything changed or not, and a crawl
 //! is a `read_dir` per directory plus a `canonicalize` per candidate. Doing that per
 //! frame would be seconds per frame on a network mount. So the scan happens when the
-//! window is first opened, when Rescan is pressed, and when the folder changes — never
+//! pane is first shown, when Rescan is pressed, and when the folder changes — never
 //! in a paint.
 
 use crate::App;
 use trs80_host::{Media, MediaLibrary, Scan};
 
-/// What the media library window keeps: the folder it lists first, the filter, the last crawl and
-/// the one under way, whether it is open, and which tab it shows.
+/// What the Media pane keeps: the folder it lists first, the filter, the last crawl and the one
+/// under way, and which part it shows.
 #[derive(Default)]
 pub(crate) struct Library {
-    /// A folder typed into the library window, searched before the rest.
+    /// A folder typed into the Media pane, searched before the rest.
     pub(crate) media_dir: String,
     pub(crate) media_filter: String,
     /// The last crawl. `None` until something asks, and never recomputed in a paint —
@@ -33,12 +33,11 @@ pub(crate) struct Library {
     pub(crate) media_scan: Option<trs80_host::Scan>,
     /// A crawl under way on a thread of its own, answered here.
     pub(crate) media_scanning: Option<std::sync::mpsc::Receiver<trs80_host::Scan>>,
-    pub(crate) show_media: bool,
-    /// Which of the library window's tabs is showing.
+    /// Which of the pane's parts is showing.
     pub(crate) media_tab: MediaTab,
 }
 
-/// The window's two tabs: the folder on this machine, and the RetroStore.
+/// The pane's two parts: the folder on this machine, and the RetroStore.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum MediaTab {
     #[default]
@@ -47,7 +46,7 @@ pub(crate) enum MediaTab {
 }
 
 impl MediaTab {
-    const ALL: [MediaTab; 2] = [MediaTab::Folder, MediaTab::RetroStore];
+    pub(crate) const ALL: [MediaTab; 2] = [MediaTab::Folder, MediaTab::RetroStore];
 
     fn title(self) -> &'static str {
         match self {
@@ -58,11 +57,11 @@ impl MediaTab {
 }
 
 /// Where the media library looks when its folder field is empty, in order. The General tab's
-/// folder field said one thing and this window's another.
+/// folder field said one thing and the library's another.
 pub(crate) const MEDIA_FOLDERS: &str = "--media-dir, then $TRS80_MEDIA_DIR, then ./media";
 
 impl App {
-    /// The library's own search path: the folder typed in the window, then whatever the
+    /// The library's own search path: the folder typed in the pane, then whatever the
     /// command line and the environment named.
     pub(crate) fn library(&self) -> MediaLibrary {
         let dir = self.library_window.media_dir.trim();
@@ -198,33 +197,27 @@ impl App {
         }
     }
 
-    /// The floating window: a tab for the folder and a tab for the RetroStore.
-    pub(crate) fn media_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.library_window.show_media;
-        egui::Window::new("Media library")
-            .open(&mut open)
-            .default_width(560.0)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for tab in MediaTab::ALL {
-                        let lit = self.library_window.media_tab == tab;
-                        if crate::tab(ui, lit, tab.title(), crate::Focus::Takes).clicked() {
-                            self.library_window.media_tab = tab;
-                        }
-                    }
-                });
-                ui.separator();
-                match self.library_window.media_tab {
-                    MediaTab::Folder => self.media_folder(ui),
-                    MediaTab::RetroStore => self.store_tab(ui),
+    /// The Media pane: a part for the folder and a part for the RetroStore. It was the floating
+    /// Media library window.
+    pub(crate) fn media_pane(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for tab in MediaTab::ALL {
+                let lit = self.library_window.media_tab == tab;
+                if crate::tab(ui, lit, tab.title(), crate::Focus::Takes).clicked() {
+                    self.library_window.media_tab = tab;
                 }
-            });
-        self.library_window.show_media = open;
+            }
+        });
+        ui.separator();
+        match self.library_window.media_tab {
+            MediaTab::Folder => self.media_folder(ui),
+            MediaTab::RetroStore => self.store_tab(ui),
+        }
     }
 
     /// The folder, a filter, and every file with its own button.
     /// What is in the machine: each drive and deck holding something, with Eject, and Rewind for
-    /// a tape. The window put media in and never showed what was there or took it out: Eject
+    /// a tape. The library put media in and never showed what was there or took it out: Eject
     /// was only on Settings' Storage tab, now the Storage pane.
     fn media_mounted(&mut self, ui: &mut egui::Ui) {
         let disk = self.session.with(|c| trs80_host::disk_view(c));
@@ -235,7 +228,7 @@ impl App {
         for (n, slot) in disk.drives.iter().enumerate() {
             let Some(slot) = slot else { continue };
             any = true;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Drive {n}: {}", slot.label));
                 if slot.dirty {
                     ui.colored_label(crate::theme::warn(ui.visuals()), "unsaved changes");
@@ -252,7 +245,7 @@ impl App {
         for (n, deck) in cas.decks.iter().enumerate() {
             let Some((label, _)) = deck else { continue };
             any = true;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Deck {n}: {label}"));
                 if ui.small_button("Eject").clicked() {
                     eject_tape = Some(n);
@@ -318,7 +311,7 @@ impl App {
     fn media_folder(&mut self, ui: &mut egui::Ui) {
         self.media_mounted(ui);
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label("Folder");
             let folder = crate::Pick::Folder {
                 title: "Media library",
@@ -353,7 +346,7 @@ impl App {
             }
         });
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Filter");
             ui.add(
                 egui::TextEdit::singleline(&mut self.library_window.media_filter)
@@ -432,8 +425,11 @@ impl App {
                         group = media.tag();
                         crate::widgets::group(ui, media.heading(true));
                     }
-                    ui.horizontal(|ui| {
-                        ui.add_sized([300.0, 18.0], egui::Label::new(label.as_str()).truncate());
+                    ui.horizontal_wrapped(|ui| {
+                        // 300 points where there is room, and what the row leaves beside the
+                        // size where there is not.
+                        let name = (ui.available_width() - 80.0).clamp(120.0, 300.0);
+                        ui.add_sized([name, 18.0], egui::Label::new(label.as_str()).truncate());
                         ui.add_sized([70.0, 18.0], egui::Label::new(trs80_host::media::human_size(*bytes)));
                         if let Some(place) = places.get(label) {
                             ui.weak(place);
@@ -568,10 +564,10 @@ mod tests {
         app.session.shutdown();
     }
 
-    /// The media window shows what is in a drive, with Eject, and marks the listed file that is
+    /// The Media pane shows what is in a drive, with Eject, and marks the listed file that is
     /// there. It could put a disk in and never showed it or took it out.
     #[test]
-    fn the_media_window_shows_and_ejects_what_is_mounted() {
+    fn the_media_pane_shows_and_ejects_what_is_mounted() {
         use egui_kittest::kittest::Queryable;
         let dir = crate::testkit::Scratch::new("mounted");
         let disk = dir.disk("game.dsk");

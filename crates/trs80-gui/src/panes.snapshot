@@ -1,5 +1,15 @@
 == Media ==
-  Label Media
+  Button Folder
+  Button RetroStore
+  Label In the machine
+  Label Nothing is in a drive or a deck.
+  Label Folder
+  TextInput Folder
+  Button Browse…
+  Button Rescan
+  Button Open…
+  Label Filter
+  Label No folder to look in. Choose one with Browse….
 == Storage ==
   Label Disk
   Label no disk in any drive

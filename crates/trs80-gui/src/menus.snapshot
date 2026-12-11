@@ -43,7 +43,7 @@
   Load  [Cmd+L]  (greyed: the assembler is not in front)
 == View ==
   Show Sidebar  [Ctrl+Cmd+S]
-  Media  [F8]  (not ticked)
+  Media  [Cmd+1]  (not ticked)
   Storage  [Cmd+2]  (not ticked)
   Program  [Cmd+3]  (not ticked)
   Debugger  [F9]  (not ticked)
@@ -103,7 +103,7 @@
   Load  [Ctrl+L]  (greyed: the assembler is not in front)
 == View ==
   Show Sidebar  [Ctrl+Shift+I]
-  Media  [F8]  (not ticked)
+  Media  [Ctrl+1]  (not ticked)
   Storage  [Ctrl+2]  (not ticked)
   Program  [Ctrl+3]  (not ticked)
   Debugger  [F9]  (not ticked)

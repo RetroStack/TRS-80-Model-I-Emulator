@@ -265,6 +265,9 @@ pub(crate) fn path_field(
     width: f32,
     pick: Pick,
 ) -> (egui::Response, bool) {
+    // No wider than the room left on the row, so a narrow sidebar wraps the row rather than
+    // running it past its edge; never so narrow that a path cannot be read.
+    let width = width.min(ui.available_width().max(120.0));
     let field = ui.add(
         egui::TextEdit::singleline(value)
             .desired_width(width)

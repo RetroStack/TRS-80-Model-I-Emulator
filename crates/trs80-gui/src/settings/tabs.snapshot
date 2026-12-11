@@ -60,7 +60,7 @@
   Label F6 / F7
   Label save and restore the state slot named on the Program pane
   Label F8
-  Label media library
+  Label the Media pane, or hide the sidebar if it is showing
   Label F9
   Label debugger
   Label F10
@@ -117,6 +117,8 @@
   Label select everything in the field
   Label Cmd+/ / Ctrl+/
   Label the keys and what they do, on Settings' Input tab
+  Label Cmd+1 / Ctrl+1
+  Label show the Media pane, or hide the sidebar if it is showing
   Label Cmd+2 / Ctrl+2
   Label show the Storage pane, or hide the sidebar if it is showing
   Label Cmd+3 / Ctrl+3

@@ -114,7 +114,7 @@ impl App {
             "Media",
             &mut self.library_window.media_dir,
             crate::library::MEDIA_FOLDERS,
-            "the tapes, disks and programs the Media library (F8) lists — --media-dir",
+            "the tapes, disks and programs the Media pane (F8) lists — --media-dir",
         );
 
         crate::widgets::group(ui, "Saved settings");
@@ -200,7 +200,7 @@ impl App {
                         "F6 / F7",
                         "save and restore the state slot named on the Program pane",
                     ),
-                    ("F8", "media library"),
+                    ("F8", "the Media pane, or hide the sidebar if it is showing"),
                     ("F9", "debugger"),
                     ("F10", "this window"),
                     ("F12", "assembler"),

@@ -206,7 +206,6 @@ pub(crate) struct Bar {
     pub(crate) setup_open: bool,
     pub(crate) debugger_open: bool,
     pub(crate) editor_open: bool,
-    pub(crate) media_open: bool,
     /// Whether the inspector shows beside the screen.
     pub(crate) sidebar_open: bool,
     /// Changes waiting on a restart, shown as a badge on Setup.
@@ -445,7 +444,6 @@ impl App {
             setup_open: self.show_setup,
             debugger_open: self.show_debugger,
             editor_open: self.show_editor,
-            media_open: self.library_window.show_media,
             sidebar_open: self.window.sidebar,
             pending: self.model.changes().len(),
             // F6 and F7 do nothing without a name, so the buttons that share their job

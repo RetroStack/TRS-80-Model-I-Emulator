@@ -162,6 +162,7 @@ impl App {
     /// The pane the switcher picks. Each fills in as its window or Settings tab moves here.
     fn pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         match self.window.pane {
+            Pane::Media => self.media_pane(ui),
             Pane::Storage => self.storage_pane(ui, view),
             Pane::Program => self.program_pane(ui, view),
             pane => {
@@ -304,14 +305,6 @@ mod tests {
         h.state().session.shutdown();
     }
 
-    /// Tab lands on nothing in the sidebar, as on nothing in the rest of the main window.
-    #[test]
-    fn tab_lands_on_nothing_in_the_sidebar() {
-        let mut h = sidebar();
-        crate::testkit::tab_focuses_nothing(&mut h);
-        h.state().session.shutdown();
-    }
-
     /// Hidden, the sidebar draws nothing at all.
     #[test]
     fn a_hidden_sidebar_draws_nothing() {
@@ -354,6 +347,8 @@ mod tests {
             Vec::new(),
             Some(std::path::PathBuf::from("/tmp/trs80-snapshot/trs80.toml")),
         );
+        // The crawl settled, so the Media pane says what it found rather than that it is looking.
+        app.media_scan_now();
         let view = (**app.session.view()).clone();
         let mut out = String::new();
         for pane in Pane::ALL {
@@ -395,15 +390,44 @@ mod tests {
         ei.printer_port = true;
         ei.rs232 = true;
         fitted.printer = trs80_core::PrinterConfig::Capture;
+        // A library holding a file with a long name, and a store with a title in it.
+        let dir = crate::testkit::Scratch::new("narrow-panes");
+        dir.tape("a tape whose name goes on for longer than any sidebar is wide.cas");
+        let disk = dir.disk("game.dsk");
+        let parts = [
+            crate::library::MediaTab::Folder,
+            crate::library::MediaTab::RetroStore,
+        ];
         for config in [
             trs80_core::MachineConfig::base_16k(),
             trs80_core::MachineConfig::ei_48k_disk(),
             fitted,
         ] {
-            let mut app = crate::testkit::app(config, trs80_host::Speed::Paused);
+            let disks = config.drives_present() > 0;
+            let mut app = crate::testkit::app_with(
+                config,
+                trs80_host::Speed::Paused,
+                vec![dir.0.clone()],
+                None,
+            );
+            app.store =
+                crate::retrostore::StoreTab::new(crate::retrostore::tests::store_of(None), true);
+            if disks {
+                assert!(app.insert_disk(0, disk.clone()));
+            }
+            app.media_scan_now();
             app.window.width = SIDEBAR_MIN;
-            for pane in Pane::ALL {
+            let each = Pane::ALL.into_iter().flat_map(|pane| {
+                let parts = if pane == Pane::Media {
+                    &parts[..]
+                } else {
+                    &parts[..1]
+                };
+                parts.iter().map(move |part| (pane, *part))
+            });
+            for (pane, part) in each {
                 app.window.pane = pane;
+                app.library_window.media_tab = part;
                 let view = (**app.session.view()).clone();
                 let mut harness = egui_kittest::Harness::builder()
                     .with_size(egui::vec2(WIDE, 2400.0))
@@ -420,7 +444,7 @@ mod tests {
                     .collect();
                 assert!(
                     past.is_empty(),
-                    "{} runs past the sidebar: {past:?}",
+                    "{} ({part:?}) runs past the sidebar: {past:?}",
                     pane.name()
                 );
             }

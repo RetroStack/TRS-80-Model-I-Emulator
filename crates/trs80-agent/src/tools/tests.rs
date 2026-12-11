@@ -354,6 +354,18 @@ fn booted() -> Agent {
     a
 }
 
+/// `what:["basic"]`'s `CURLIN` is the line being run, which Level II keeps at 40A2 and sets to
+/// FFFF at the prompt. It was read from 40A7, the input buffer's address, so it said 41E8.
+#[test]
+fn the_basic_readout_says_which_line_is_running() {
+    let mut a = booted();
+    let r = a
+        .dispatch_json(r#"{"tool":"trs80_state","what":["basic"]}"#)
+        .unwrap();
+    assert!(r.to_text().contains("CURLIN=FFFF"), "{}", r.to_text());
+    a.session.shutdown();
+}
+
 #[test]
 fn an_agent_boots_the_machine_in_two_calls() {
     let mut a = agent();

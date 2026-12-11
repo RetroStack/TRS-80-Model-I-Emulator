@@ -76,7 +76,9 @@ impl Agent {
                     m.read_u16(trs80_basic::STREND),
                     m.read_u16(0x40D6),
                     m.read_u16(trs80_basic::MEMSIZ),
-                    m.read_u16(0x40A7)
+                    // The line being run, FFFF at the prompt. 40A7 beside it is the input
+                    // buffer's address, which this read by mistake.
+                    m.read_u16(0x40A2)
                 )
             });
             out.push_str(&s);

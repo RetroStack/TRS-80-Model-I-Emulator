@@ -65,6 +65,11 @@ pub(crate) enum Command {
     Copy,
     Paste,
     SelectAll,
+    About,
+    KeyboardReference,
+    CopyDiagnostics,
+    ReportProblem,
+    Licences,
 }
 
 /// The menu a command sits in.
@@ -79,6 +84,7 @@ pub(crate) enum Menu {
     Build,
     View,
     Window,
+    Help,
 }
 
 /// The window a command works in.
@@ -148,7 +154,7 @@ impl Command {
     /// whether or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first, and
     /// F12 would take Shift+F12. The ones with Cmd or Ctrl come first, in the order the Input
     /// tab lists them.
-    pub(crate) const ALL: [Command; 34] = [
+    pub(crate) const ALL: [Command; 39] = [
         Command::PauseResume,
         Command::StepOver,
         Command::Step,
@@ -170,6 +176,7 @@ impl Command {
         Command::Copy,
         Command::Paste,
         Command::SelectAll,
+        Command::KeyboardReference,
         Command::QuarterSpeed,
         Command::AuthenticSpeed,
         Command::FourTimes,
@@ -183,6 +190,10 @@ impl Command {
         Command::Assembler,
         Command::PowerCycle,
         Command::ShowPc,
+        Command::About,
+        Command::CopyDiagnostics,
+        Command::ReportProblem,
+        Command::Licences,
     ];
 
     /// The command's entry in the table.
@@ -338,7 +349,7 @@ impl Command {
                 ..same(
                     "Settings…",
                     Menu::App,
-                    0,
+                    1,
                     Scope::Main,
                     keys(CMD, Key::Comma),
                     "open or close Settings",
@@ -457,6 +468,48 @@ impl Command {
                 Scope::Both,
                 keys(CMD, Key::A),
                 "select everything in the field",
+            ),
+            // The application menu's on macOS, which is the system's own panel there; Help's
+            // elsewhere.
+            About => same(
+                "About TRS-80",
+                Menu::App,
+                0,
+                Scope::Both,
+                None,
+                "which build this is, whose, and where to report a problem",
+            ),
+            KeyboardReference => same(
+                "Keyboard Reference",
+                Menu::Help,
+                0,
+                Scope::Both,
+                keys(CMD, Key::Slash),
+                "the keys and what they do, on Settings' Input tab",
+            ),
+            CopyDiagnostics => same(
+                "Copy Diagnostics",
+                Menu::Help,
+                1,
+                Scope::Both,
+                None,
+                "the build, this computer, the machine and its state, to paste into a report",
+            ),
+            ReportProblem => same(
+                "Report a Problem",
+                Menu::Help,
+                1,
+                Scope::Both,
+                None,
+                "the project's issues page, in the browser",
+            ),
+            Licences => same(
+                "Licences",
+                Menu::Help,
+                2,
+                Scope::Both,
+                None,
+                "the project's licence, and what it carries that is not its own",
             ),
             FullScreen => spec(
                 "Enter Full Screen",
@@ -820,6 +873,14 @@ impl App {
             | Command::Copy
             | Command::Paste
             | Command::SelectAll => self.edit(command, ctx),
+            Command::About => self.show_about = true,
+            Command::KeyboardReference => {
+                self.tab = crate::settings::setup::Tab::Input;
+                self.show_setup = true;
+            }
+            Command::CopyDiagnostics => self.copy_diagnostics(ctx),
+            Command::ReportProblem => ctx.open_url(egui::OpenUrl::new_tab(crate::about::REPORT_AT)),
+            Command::Licences => self.show_licences = true,
         }
     }
 

@@ -194,6 +194,9 @@ pub(crate) struct App {
     /// The machine being built, and the rules that keep it buildable.
     pub(crate) model: settings::model::Model,
     pub(crate) show_setup: bool,
+    /// The About window, where the system has no About panel, and the Licences window.
+    pub(crate) show_about: bool,
+    pub(crate) show_licences: bool,
     pub(crate) tab: settings::setup::Tab,
     /// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
     /// the system picked to boot, and the two questions that wait for an answer.
@@ -408,6 +411,8 @@ impl App {
             key_mode,
             model: settings::model::Model::new(running),
             show_setup: false,
+            show_about: false,
+            show_licences: false,
             tab: settings::setup::Tab::default(),
             storage: storage::Storage::default(),
             disk_dir,
@@ -754,6 +759,8 @@ impl eframe::App for App {
         }
         self.editor_window(ctx, &view);
         self.setup_window(ctx, &view);
+        self.about_window(ctx);
+        self.licences_window(ctx);
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and
         // three closures deep. A panel only ever sets the request.
@@ -822,7 +829,7 @@ pub fn run(
             app.version = version;
             #[cfg(target_os = "macos")]
             {
-                app.menubar = menubar::MenuBar::install(&cc.egui_ctx);
+                app.menubar = menubar::MenuBar::install(&cc.egui_ctx, version);
             }
             app.not_saving = not_saving;
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));

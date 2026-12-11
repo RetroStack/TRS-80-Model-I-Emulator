@@ -47,6 +47,43 @@ This entry grows as each phase lands.
   it does not know is passed over, a broken file is said once and read as the defaults, and it
   is written whole or not at all. `trs80.toml` is not touched.
 
+### L2 — commands, menus and About
+
+- **One table of the window's commands.** Every command has one name, one menu, one place and
+  one shortcut per system. The toolbar, the keys, the tooltips, the Input tab's list and the
+  menus all read it. Tests hold its rules:
+  - titles in Title Case, and "…" only on a command that asks something first;
+  - no key used twice in a window, and no Ctrl+Alt, which is AltGr on many keyboards;
+  - the text-editing keys belong to the Edit menu alone;
+  - every function key the window keeps is a command's, and no command's key reaches the
+    machine.
+- **Settings also opens with ⌘, (Ctrl+, elsewhere),** beside F10. A function key held with Cmd
+  or Ctrl no longer runs its command, as a shortcut never did.
+- **Menus.** On a Mac they are in the system's own menu bar:
+  - TRS-80, with About, Settings…, Services, Hide and Quit;
+  - File, Edit, Machine (the speeds in a Speed submenu), Debug, Build, View, Window and Help.
+
+  Quit asks about unsaved source, as closing the window does. On Windows and Linux the same
+  menus are a band above the toolbar. A greyed item says why in its tooltip there; a ticked one
+  shows the speed and the windows that are open.
+- **Esc that closes a menu no longer also sends BREAK** to the machine.
+- **The Edit menu works in every text field, and on the machine.** Undo, Redo, Cut, Copy, Paste
+  and Select All reach the field that has the keyboard, in any window. With the machine in
+  front, Paste types into it, and Copy, which reads Copy Screen Text then, copies the screen's
+  text. Ctrl+C does that too where there is no menu bar.
+- **The menus act for the window in front.**
+  - There is one Open… ⌘O, the Assembler's included, which sends a source to the Assembler and
+    anything else to the machine.
+  - Save Source, Save Source As… and the Build menu act while the Assembler is in front.
+  - Close Window ⌘W closes the Assembler or Settings.
+- **About and Help.**
+  - About TRS-80 shows the build (version, commit, features, system and processor), the
+    copyright and licence lines, the ROM notice and where to report a problem. It is the
+    system's own panel on a Mac and a small window elsewhere.
+  - Help holds Keyboard Reference ⌘/, which opens Settings on the Input tab, Copy Diagnostics
+    (moved here from the General tab, with the rest of its About group), Report a Problem, and
+    Licences, which shows LICENSE and NOTICE.md.
+
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 
 A sweep of the whole repository as it stood at `bc72d53`: dead code, documentation, messages,

@@ -18,12 +18,6 @@
   Button Save settings now
   Label Written to /tmp/trs80-snapshot/trs80.toml
   Label A command-line flag always beats what is saved here.
-  Label About
-  Label TRS-80 Model I emulator
-  Label 0.2.0
-  Label Report a problem at
-  Label https://github.com/RetroStack/TRS-80-Model-I-Emulator/issues
-  Button Copy diagnostics
 == Display ==
   Button General
   Button Display
@@ -125,6 +119,8 @@
   Label paste into the field that has the keyboard, or type it into the machine
   Label Cmd+A / Ctrl+A
   Label select everything in the field
+  Label Cmd+/ / Ctrl+/
+  Label the keys and what they do, on Settings' Input tab
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
 == Machine ==
   Button General

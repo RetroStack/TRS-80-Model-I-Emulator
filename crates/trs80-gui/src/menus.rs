@@ -13,7 +13,8 @@ use trs80_host::MachineView;
 
 /// The order the commands sit in their menus: the table's own order is the one that keeps a key
 /// before any key that contains it, which is not the order a person reads.
-const ORDER: [Command; 34] = [
+const ORDER: [Command; 39] = [
+    Command::About,
     Command::Settings,
     Command::NewSource,
     Command::Open,
@@ -48,10 +49,14 @@ const ORDER: [Command; 34] = [
     Command::FullScreen,
     Command::Assembler,
     Command::AssemblerChat,
+    Command::KeyboardReference,
+    Command::CopyDiagnostics,
+    Command::ReportProblem,
+    Command::Licences,
 ];
 
 /// The menus, left to right.
-const MENUS: [(Menu, &str); 8] = [
+const MENUS: [(Menu, &str); 9] = [
     (Menu::App, "TRS-80"),
     (Menu::File, "File"),
     (Menu::Edit, "Edit"),
@@ -60,6 +65,7 @@ const MENUS: [(Menu, &str); 8] = [
     (Menu::Build, "Build"),
     (Menu::View, "View"),
     (Menu::Window, "Window"),
+    (Menu::Help, "Help"),
 ];
 
 /// One item, as the facts make it now.
@@ -102,8 +108,18 @@ fn submenu(command: Command) -> Option<&'static str> {
     }
 }
 
+/// The menu a command sits in on macOS when `mac`, or on Windows and Linux, which have no
+/// application menu: there Settings… closes the File menu and About closes Help.
+fn menu_of(command: Command, mac: bool) -> Menu {
+    match command.spec().menu {
+        Menu::App if !mac && command == Command::About => Menu::Help,
+        Menu::App if !mac => Menu::File,
+        menu => menu,
+    }
+}
+
 /// The menus as `facts` make them, as macOS shows them when `mac` and as Windows and Linux do
-/// otherwise: there, with no application menu, its items close the File menu.
+/// otherwise.
 pub(crate) fn model(facts: &Facts, mac: bool) -> Vec<MenuModel> {
     let item = |command: Command| {
         Entry::Item(Item {
@@ -121,18 +137,17 @@ pub(crate) fn model(facts: &Facts, mac: bool) -> Vec<MenuModel> {
         }
         let mut commands: Vec<Command> = ORDER
             .into_iter()
-            .filter(|c| c.spec().menu == menu)
+            .filter(|&c| menu_of(c, mac) == menu)
             .collect();
-        if menu == Menu::File && !mac {
-            commands.extend(ORDER.into_iter().filter(|c| c.spec().menu == Menu::App));
-        }
+        // The application menu's items close the menu that takes them in.
+        commands.sort_by_key(|c| c.spec().menu != menu);
         let mut entries = Vec::new();
         let mut group = None;
         let mut open: Option<(&'static str, Vec<Entry>)> = None;
         for command in commands {
-            // The App menu's items keep a group of their own when they close File.
+            // The application menu's items keep a group of their own where they close another.
             let g = match command.spec().menu {
-                Menu::App if menu == Menu::File => u8::MAX,
+                Menu::App if menu != Menu::App => u8::MAX,
                 _ => command.spec().group,
             };
             if group.is_some_and(|was| was != g) {

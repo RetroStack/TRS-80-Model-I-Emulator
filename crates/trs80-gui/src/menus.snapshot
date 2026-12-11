@@ -1,5 +1,7 @@
 # macOS
 == TRS-80 ==
+  About TRS-80
+  ---
   Settings…  [Cmd+,]
 == File ==
   New Source  [Cmd+N]  (greyed: this is a new source already)
@@ -47,6 +49,13 @@
 == Window ==
   Assembler  [F12]  (not ticked)
   Assembler Chat  [Shift+F12]
+== Help ==
+  Keyboard Reference  [Cmd+/]
+  ---
+  Copy Diagnostics
+  Report a Problem
+  ---
+  Licences
 
 # Windows and Linux
 == File ==
@@ -97,3 +106,12 @@
 == Window ==
   Assembler  [F12]  (not ticked)
   Assembler Chat  [Shift+F12]
+== Help ==
+  Keyboard Reference  [Ctrl+/]
+  ---
+  Copy Diagnostics
+  Report a Problem
+  ---
+  Licences
+  ---
+  About TRS-80

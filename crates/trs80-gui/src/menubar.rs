@@ -82,6 +82,7 @@ fn code(key: Key) -> Option<Code> {
         Key::Y => Code::KeyY,
         Key::Z => Code::KeyZ,
         Key::Comma => Code::Comma,
+        Key::Slash => Code::Slash,
         Key::F1 => Code::F1,
         Key::F2 => Code::F2,
         Key::F3 => Code::F3,
@@ -148,6 +149,8 @@ enum Chosen {
 
 /// The bar's items, which keys it holds, and what was chosen since the last frame.
 pub(crate) struct MenuBar {
+    /// What the system's About panel shows.
+    about: AboutMetadata,
     /// The application menu, titled again on the first frame: eframe titles it with the
     /// window's title once the creator has run, before that frame's update.
     app: Option<Submenu>,
@@ -163,12 +166,32 @@ impl MenuBar {
     /// The bar put up in place of winit's, which is in place by the time the window's creator
     /// runs. `ctx` is asked to repaint when an item is chosen, so a window that is not drawing
     /// still answers.
-    pub(crate) fn install(ctx: &egui::Context) -> Option<MenuBar> {
+    pub(crate) fn install(ctx: &egui::Context, version: &str) -> Option<MenuBar> {
         name_process();
         quiet_appkit();
         let model = menus::model(&Facts::default(), true);
         let keys = menu_keys(&model);
+        let about = crate::about::about_text(version);
+        // The build and where to report go in the credits, which size to what they hold: the
+        // copyright block under them is cut off after six lines or so.
+        let credits = about
+            .build
+            .iter()
+            .cloned()
+            .chain([format!("Report a problem at {}", about.report)])
+            .collect::<Vec<_>>()
+            .join("\n");
+        // The window's own icon: a bare binary has no bundle icon, and the panel showed a folder.
+        let icon = crate::icons::app_icon();
         let mut bar = MenuBar {
+            about: AboutMetadata {
+                name: Some(about.name.into()),
+                version: Some(about.version),
+                copyright: Some(about.copyright.join("\n")),
+                credits: Some(credits),
+                icon: muda::Icon::from_rgba(icon.rgba, icon.width, icon.height).ok(),
+                ..Default::default()
+            },
             app: None,
             titled: std::cell::Cell::new(false),
             items: Vec::new(),
@@ -198,6 +221,10 @@ impl MenuBar {
                         .ok()?;
                     submenu.set_as_windows_menu_for_nsapp();
                 }
+                Menu::Help => {
+                    bar.fill(&submenu, &m.entries, &keys)?;
+                    submenu.set_as_help_menu_for_nsapp();
+                }
                 _ => bar.fill(&submenu, &m.entries, &keys)?,
             }
             menu.append(&submenu).ok()?;
@@ -219,26 +246,14 @@ impl MenuBar {
         Some(bar)
     }
 
-    /// The application menu: About, the model's own items (Settings…), the system's items, and
-    /// Quit.
+    /// The application menu: the model's own items (About and Settings…), the system's items,
+    /// and Quit.
     fn fill_app(
         &mut self,
         submenu: &Submenu,
         entries: &[Entry],
         keys: &[(Command, KeyboardShortcut)],
     ) -> Option<()> {
-        let about = AboutMetadata {
-            name: Some("TRS-80 Model I".into()),
-            version: Some(trs80_host::diag::version()),
-            ..Default::default()
-        };
-        submenu
-            .append(&PredefinedMenuItem::about(
-                Some("About TRS-80"),
-                Some(about),
-            ))
-            .ok()?;
-        submenu.append(&PredefinedMenuItem::separator()).ok()?;
         self.fill(submenu, entries, keys)?;
         let system: [&dyn IsMenuItem; 6] = [
             &PredefinedMenuItem::separator(),
@@ -275,6 +290,12 @@ impl MenuBar {
                     let inner = Submenu::new(*title, true);
                     self.fill(&inner, items, keys)?;
                     submenu.append(&inner).ok()?;
+                }
+                // The system's own About panel, with the window's About lines.
+                Entry::Item(item) if item.command == Command::About => {
+                    let about =
+                        PredefinedMenuItem::about(Some(item.title), Some(self.about.clone()));
+                    submenu.append(&about).ok()?;
                 }
                 Entry::Item(item) if item.command == Command::FullScreen => {
                     let full = PredefinedMenuItem::fullscreen(Some(item.title));

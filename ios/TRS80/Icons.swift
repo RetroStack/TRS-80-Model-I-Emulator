@@ -19,6 +19,7 @@ enum Icon: CaseIterable {
     case power, reset, pause, play, media, saveState, loadState, writeDisks
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
     case step, over, atPC, record, gamepad, listing, chevronDown, chevronUp, close, more
+    case compile, loadProgram, compileRun, fileMenu, saveFile, newFile
 }
 
 /// An icon as a SwiftUI view.
@@ -205,6 +206,52 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
         line(0.32, 0.42, 0.58, 0.42)
         line(0.32, 0.58, 0.66, 0.58)
         box(0.32, 0.70, 0.08, 0.14, filled: true)
+
+    // A page with a tick on it: assemble, and say whether it went.
+    case .compile:
+        box(0.22, 0.06, 0.56, 0.88)
+        line(0.32, 0.22, 0.68, 0.22)
+        line(0.34, 0.56, 0.46, 0.70)
+        line(0.46, 0.70, 0.68, 0.40)
+
+    // An arrow down into a chip: put the program in the machine.
+    case .loadProgram:
+        box(0.30, 0.46, 0.40, 0.40)
+        for f in [CGFloat(0.58), 0.74] {
+            line(0.18, f, 0.30, f)
+            line(0.70, f, 0.82, f)
+        }
+        line(0.5, 0.06, 0.5, 0.36)
+        head(p(0.5, 0.36), 90, s * 0.16)
+
+    // A page with a run arrow over its corner: assemble, load and start. Not the bare triangle of
+    // Resume, which sits beside it in the same row.
+    case .compileRun:
+        box(0.12, 0.08, 0.46, 0.76)
+        line(0.22, 0.24, 0.48, 0.24)
+        line(0.22, 0.40, 0.42, 0.40)
+        polygon([(0.56, 0.46), (0.90, 0.68), (0.56, 0.90)])
+
+    // A folder: the editor's files, and a new one.
+    case .fileMenu:
+        box(0.10, 0.30, 0.80, 0.52)
+        line(0.10, 0.30, 0.10, 0.20)
+        line(0.10, 0.20, 0.38, 0.20)
+        line(0.38, 0.20, 0.46, 0.30)
+
+    // A 3½-inch disk, the sign for saving everywhere: save the source. Not the 5¼-inch drive lamp,
+    // nor Write Disks's arrow.
+    case .saveFile:
+        box(0.16, 0.14, 0.68, 0.72)
+        box(0.30, 0.14, 0.34, 0.22)
+        box(0.52, 0.18, 0.08, 0.14, filled: true)
+        box(0.28, 0.52, 0.44, 0.34)
+
+    // A page with a plus on it: a new buffer.
+    case .newFile:
+        box(0.22, 0.06, 0.56, 0.88)
+        line(0.50, 0.32, 0.50, 0.68)
+        line(0.32, 0.50, 0.68, 0.50)
 
     // A game pad: a stick on the left, two buttons on the right.
     case .gamepad:

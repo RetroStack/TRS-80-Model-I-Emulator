@@ -29,6 +29,7 @@ enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
     STEP, OVER, AT_PC, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE, MORE,
+    COMPILE, LOAD_PROGRAM, COMPILE_RUN, FILE_MENU, SAVE_FILE, NEW_FILE,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -216,6 +217,64 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             line(0.32f, 0.42f, 0.58f, 0.42f)
             line(0.32f, 0.58f, 0.66f, 0.58f)
             box(0.32f, 0.70f, 0.08f, 0.14f, fill = true)
+        }
+
+        // A page with a tick on it: assemble, and say whether it went.
+        Icon.COMPILE -> {
+            box(0.22f, 0.06f, 0.56f, 0.88f)
+            line(0.32f, 0.22f, 0.68f, 0.22f)
+            line(0.34f, 0.56f, 0.46f, 0.70f)
+            line(0.46f, 0.70f, 0.68f, 0.40f)
+        }
+
+        // An arrow down into a chip: put the program in the machine.
+        Icon.LOAD_PROGRAM -> {
+            box(0.30f, 0.46f, 0.40f, 0.40f)
+            for (f in listOf(0.58f, 0.74f)) {
+                line(0.18f, f, 0.30f, f)
+                line(0.70f, f, 0.82f, f)
+            }
+            line(0.5f, 0.06f, 0.5f, 0.36f)
+            head(p(0.5f, 0.36f), 90f, s * 0.16f)
+        }
+
+        // A page with a run arrow over its corner: assemble, load and start. Not the bare triangle
+        // of Resume, which sits beside it in the same row.
+        Icon.COMPILE_RUN -> {
+            box(0.12f, 0.08f, 0.46f, 0.76f)
+            line(0.22f, 0.24f, 0.48f, 0.24f)
+            line(0.22f, 0.40f, 0.42f, 0.40f)
+            val path = Path().apply {
+                moveTo(p(0.56f, 0.46f).x, p(0.56f, 0.46f).y)
+                lineTo(p(0.90f, 0.68f).x, p(0.90f, 0.68f).y)
+                lineTo(p(0.56f, 0.90f).x, p(0.56f, 0.90f).y)
+                close()
+            }
+            drawPath(path, color)
+        }
+
+        // A folder: the editor's files, and a new one.
+        Icon.FILE_MENU -> {
+            box(0.10f, 0.30f, 0.80f, 0.52f)
+            line(0.10f, 0.30f, 0.10f, 0.20f)
+            line(0.10f, 0.20f, 0.38f, 0.20f)
+            line(0.38f, 0.20f, 0.46f, 0.30f)
+        }
+
+        // A 3½-inch disk, the sign for saving everywhere: save the source. Not the 5¼-inch drive
+        // lamp, nor Write Disks's arrow.
+        Icon.SAVE_FILE -> {
+            box(0.16f, 0.14f, 0.68f, 0.72f)
+            box(0.30f, 0.14f, 0.34f, 0.22f)
+            box(0.52f, 0.18f, 0.08f, 0.14f, fill = true)
+            box(0.28f, 0.52f, 0.44f, 0.34f)
+        }
+
+        // A page with a plus on it: a new buffer.
+        Icon.NEW_FILE -> {
+            box(0.22f, 0.06f, 0.56f, 0.88f)
+            line(0.50f, 0.32f, 0.50f, 0.68f)
+            line(0.32f, 0.50f, 0.68f, 0.50f)
         }
 
         // A game pad: a stick on the left, two buttons on the right.

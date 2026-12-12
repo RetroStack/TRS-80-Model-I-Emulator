@@ -48,12 +48,28 @@ impl Emu {
         self.change(before, self.pad_lit());
     }
 
-    /// Everything the pad is holding, released. For a thumb that left the screen, and for the
-    /// app going to the background.
+    /// A game controller's control pressed or let go, by its number (`abi::PAD_CONTROL_*`):
+    /// what it posts is decided by how it is bound, in [`pad::ControllerState`].
+    pub fn pad_control(&mut self, control: usize, down: bool) {
+        let before = self.pad_lit();
+        self.controller.control(&self.pad, control, down);
+        self.change(before, self.pad_lit());
+    }
+
+    /// A game controller's axes, as [`pad::ControllerState::axes`] takes them.
+    pub fn pad_axes(&mut self, axes: [f32; pad::AXES]) {
+        let before = self.pad_lit();
+        self.controller.axes(&self.pad, axes);
+        self.change(before, self.pad_lit());
+    }
+
+    /// Everything the pad is holding, released, the controller's too. For a thumb that left the
+    /// screen, a controller that went, and the app going to the background.
     pub fn pad_release(&mut self) {
         self.change(self.pad_lit(), 0);
         self.stick_held = 0;
         self.buttons_down = 0;
+        self.controller.release();
     }
 
     /// What the pad is holding, for the app to draw pressed.
@@ -69,7 +85,7 @@ impl Emu {
             .enumerate()
             .filter(|&(n, _)| n < 64 && self.buttons_down & (1 << n) != 0)
             .fold(0, |keys, (_, b)| keys | 1u64 << (b.code & 63));
-        self.stick_held | buttons
+        self.stick_held | buttons | self.controller.keys
     }
 
     /// Post the difference between two masks, and nothing else.
@@ -116,5 +132,6 @@ impl Emu {
         // again changed nothing, so it posted nothing.
         self.stick_held = 0;
         self.buttons_down = 0;
+        self.controller.release();
     }
 }

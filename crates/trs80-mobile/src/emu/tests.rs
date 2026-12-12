@@ -2555,3 +2555,28 @@ fn a_button_moved_to_another_key_takes_that_keys_name() {
     e.set_pad(&p.to_json());
     assert_eq!(e.pad().buttons[0].label, "ENTER");
 }
+
+/// A controller is a third hand on the same keys: a key it and the drawn pad both hold stays down
+/// until both let go, and letting the pad go lets the controller go too.
+#[test]
+fn a_controller_and_the_drawn_pad_hold_a_key_together() {
+    let mut e = Emu::new(
+        MachineConfig::base_16k(),
+        temp_root("controller"),
+        Look::default(),
+    )
+    .unwrap();
+    let space = 1u64 << (trs80_core::Key::Space as u8);
+    e.pad_button(0, true);
+    e.pad_control(crate::abi::PAD_CONTROL_A as usize, true);
+    e.pad_button(0, false);
+    assert_eq!(e.pad_lit() & space, space, "the controller still holds it");
+    e.pad_control(crate::abi::PAD_CONTROL_A as usize, false);
+    assert_eq!(e.pad_lit() & space, 0);
+
+    e.pad_axes([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    e.pad_control(crate::abi::PAD_CONTROL_DPAD_UP as usize, true);
+    assert_ne!(e.pad_lit(), 0);
+    e.pad_release();
+    assert_eq!(e.pad_lit(), 0, "released with the pad");
+}

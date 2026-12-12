@@ -567,6 +567,36 @@ pub unsafe extern "C" fn trs80_pad_lit(handle: *mut c_void) -> u64 {
     guarded(0, || emu!(handle, 0).pad_lit())
 }
 
+/// A game controller's control pressed or let go, by its number (`TRS80_PAD_CONTROL_*`).
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_pad_control(handle: *mut c_void, control: c_int, down: bool) {
+    guarded((), || abi::pad_control(emu!(handle), control, down))
+}
+
+/// A game controller's axes: each stick's across and down, the hat's, and both triggers, `count`
+/// of them at most `TRS80_PAD_AXES`.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time, and
+/// `axes` null or readable for `count` floats.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_pad_axes(handle: *mut c_void, axes: *const c_float, count: c_int) {
+    guarded((), || {
+        if axes.is_null() {
+            return;
+        }
+        let n = (count.max(0) as usize).min(abi::PAD_AXES as usize);
+        // SAFETY: the caller promises `count` readable floats, and no more than that are read.
+        let given = unsafe { std::slice::from_raw_parts(axes, n) };
+        abi::pad_axes(emu!(handle), given)
+    })
+}
+
 /// Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into
 /// video RAM. The drawn keyboard lifts that row above itself when it covers it.
 ///
@@ -1500,6 +1530,8 @@ mod tests {
             assert_eq!(trs80_find(null, needle.as_ptr(), 0), -1);
             assert_eq!(trs80_toggle_break(null, 3), 0);
             assert_eq!(trs80_cursor(null), -1);
+            trs80_pad_control(null, 4, true);
+            trs80_pad_axes(null, [0f32; 8].as_ptr(), 8);
             let source = CString::new("LD A,(HL)").unwrap();
             assert!(trs80_inspect(null, source.as_ptr(), 6).is_null());
             let id = CString::new("g").unwrap();

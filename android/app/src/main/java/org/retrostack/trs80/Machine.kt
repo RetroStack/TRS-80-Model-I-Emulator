@@ -367,6 +367,12 @@ class Machine private constructor(
     /** What the pad is holding, as a mask of matrix positions, for drawing. */
     fun padLit(): Long = guardValue(0L) { Native.nativePadLit(handle) }
 
+    /** A game controller's control, by its number in [Native.PadControl], pressed or let go. */
+    fun padControl(control: Int, down: Boolean) = guard { Native.nativePadControl(handle, control, down) }
+
+    /** A game controller's axes, as [Native.nativePadAxes] takes them. */
+    fun padAxes(axes: FloatArray) = guard { Native.nativePadAxes(handle, axes) }
+
     /** The row the ROM's cursor is on, or null when it points nowhere on the screen. */
     fun cursorRow(): Int? = guardValue(-1) { Native.nativeCursor(handle) }.takeIf { it >= 0 }?.shr(8)
     /** Type [text] into the machine at the ROM's pace, for a paste, and say what was typed. */

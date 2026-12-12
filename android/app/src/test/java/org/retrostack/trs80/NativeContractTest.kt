@@ -104,6 +104,37 @@ class NativeContractTest {
         assertEquals(rust, app)
     }
 
+    /** A game controller's controls are numbered as the library numbers them, all of them. */
+    @Test
+    fun `controller controls have the same numbers on both sides`() {
+        assertEquals(rustConst("PAD_CONTROL_DPAD_UP"), Native.PadControl.DPAD_UP)
+        assertEquals(rustConst("PAD_CONTROL_DPAD_DOWN"), Native.PadControl.DPAD_DOWN)
+        assertEquals(rustConst("PAD_CONTROL_DPAD_LEFT"), Native.PadControl.DPAD_LEFT)
+        assertEquals(rustConst("PAD_CONTROL_DPAD_RIGHT"), Native.PadControl.DPAD_RIGHT)
+        assertEquals(rustConst("PAD_CONTROL_A"), Native.PadControl.A)
+        assertEquals(rustConst("PAD_CONTROL_B"), Native.PadControl.B)
+        assertEquals(rustConst("PAD_CONTROL_X"), Native.PadControl.X)
+        assertEquals(rustConst("PAD_CONTROL_Y"), Native.PadControl.Y)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_SHOULDER"), Native.PadControl.LEFT_SHOULDER)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_SHOULDER"), Native.PadControl.RIGHT_SHOULDER)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_TRIGGER"), Native.PadControl.LEFT_TRIGGER)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_TRIGGER"), Native.PadControl.RIGHT_TRIGGER)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_STICK_PRESS"), Native.PadControl.LEFT_STICK_PRESS)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_PRESS"), Native.PadControl.RIGHT_STICK_PRESS)
+        assertEquals(rustConst("PAD_CONTROL_MENU"), Native.PadControl.MENU)
+        assertEquals(rustConst("PAD_CONTROL_OPTIONS"), Native.PadControl.OPTIONS)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_STICK_UP"), Native.PadControl.LEFT_STICK_UP)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_STICK_DOWN"), Native.PadControl.LEFT_STICK_DOWN)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_STICK_LEFT"), Native.PadControl.LEFT_STICK_LEFT)
+        assertEquals(rustConst("PAD_CONTROL_LEFT_STICK_RIGHT"), Native.PadControl.LEFT_STICK_RIGHT)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_UP"), Native.PadControl.RIGHT_STICK_UP)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_DOWN"), Native.PadControl.RIGHT_STICK_DOWN)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_LEFT"), Native.PadControl.RIGHT_STICK_LEFT)
+        assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_RIGHT"), Native.PadControl.RIGHT_STICK_RIGHT)
+        assertEquals(rustConst("PAD_CONTROLS"), Native.PadControl.COUNT)
+        assertEquals(rustConst("PAD_AXES"), Native.PadControl.AXES)
+    }
+
     @Test
     fun `text readouts have the same numbers on both sides`() {
         assertEquals(rustConst("TEXT_DETAILS"), Native.Text.DETAILS)

@@ -557,6 +557,43 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadLit(
     guarded(&mut env, |_env| emu!(handle, 0).pad_lit() as jlong)
 }
 
+/// A game controller's control pressed or let go, by its number (`abi::PAD_CONTROL_*`).
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadControl(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    control: jint,
+    down: jboolean,
+) {
+    guarded(&mut env, |_env| {
+        abi::pad_control(emu!(handle), control, down == JNI_TRUE);
+    })
+}
+
+/// A game controller's axes: each stick's across and down, the hat's, and both triggers.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadAxes(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    axes: JFloatArray,
+) {
+    guarded(&mut env, |env| {
+        let mut given = [0f32; abi::PAD_AXES as usize];
+        let n = env
+            .get_array_length(&axes)
+            .unwrap_or(0)
+            .clamp(0, abi::PAD_AXES) as usize;
+        if env
+            .get_float_array_region(&axes, 0, &mut given[..n])
+            .is_ok()
+        {
+            abi::pad_axes(emu!(handle), &given[..n]);
+        }
+    })
+}
+
 /// Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into
 /// video RAM. The drawn keyboard lifts that row above itself when it covers it.
 #[no_mangle]

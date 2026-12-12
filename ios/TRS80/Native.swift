@@ -16,6 +16,39 @@ enum KeySource: Int32 {
     case pad = 1
 }
 
+/// Each control of a game controller, as `trs80_pad_control` takes it and the pad's `controller`
+/// list holds it: `TRS80_PAD_CONTROL_*`, which `NativeContractTests` holds these to. The sticks'
+/// directions come from `trs80_pad_axes`.
+enum PadControl: Int32, CaseIterable {
+    case dpadUp = 0
+    case dpadDown = 1
+    case dpadLeft = 2
+    case dpadRight = 3
+    case a = 4
+    case b = 5
+    case x = 6
+    case y = 7
+    case leftShoulder = 8
+    case rightShoulder = 9
+    case leftTrigger = 10
+    case rightTrigger = 11
+    case leftStickPress = 12
+    case rightStickPress = 13
+    case menu = 14
+    case options = 15
+    case leftStickUp = 16
+    case leftStickDown = 17
+    case leftStickLeft = 18
+    case leftStickRight = 19
+    case rightStickUp = 20
+    case rightStickDown = 21
+    case rightStickLeft = 22
+    case rightStickRight = 23
+
+    /// How many axes `trs80_pad_axes` takes.
+    static let axes = 8
+}
+
 /// What every call into the emulator's C ABI relies on. `Machine` makes the calls; the helpers
 /// here keep three rules for it, so no call site has to think about memory:
 ///

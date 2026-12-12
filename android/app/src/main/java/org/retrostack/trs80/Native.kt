@@ -194,6 +194,49 @@ object Native {
      */
     external fun nativePadLit(handle: Long): Long
 
+    /** A game controller's control pressed or let go, by its number in [PadControl]. */
+    external fun nativePadControl(handle: Long, control: Int, down: Boolean)
+
+    /**
+     * A game controller's axes, at most [PadControl.AXES] of them: the left stick's across and
+     * down, the right's, the hat's, each from -1 to 1 and negative upwards, then each trigger.
+     */
+    external fun nativePadAxes(handle: Long, axes: FloatArray)
+
+    /**
+     * Each control of a game controller, as [nativePadControl] takes it and the pad's `controller`
+     * list holds it: `abi::PAD_CONTROL_*`, which the contract test holds these to. The sticks'
+     * directions come from [nativePadAxes].
+     */
+    object PadControl {
+        const val DPAD_UP = 0
+        const val DPAD_DOWN = 1
+        const val DPAD_LEFT = 2
+        const val DPAD_RIGHT = 3
+        const val A = 4
+        const val B = 5
+        const val X = 6
+        const val Y = 7
+        const val LEFT_SHOULDER = 8
+        const val RIGHT_SHOULDER = 9
+        const val LEFT_TRIGGER = 10
+        const val RIGHT_TRIGGER = 11
+        const val LEFT_STICK_PRESS = 12
+        const val RIGHT_STICK_PRESS = 13
+        const val MENU = 14
+        const val OPTIONS = 15
+        const val LEFT_STICK_UP = 16
+        const val LEFT_STICK_DOWN = 17
+        const val LEFT_STICK_LEFT = 18
+        const val LEFT_STICK_RIGHT = 19
+        const val RIGHT_STICK_UP = 20
+        const val RIGHT_STICK_DOWN = 21
+        const val RIGHT_STICK_LEFT = 22
+        const val RIGHT_STICK_RIGHT = 23
+        const val COUNT = 24
+        const val AXES = 8
+    }
+
     /**
      * Where the ROM's cursor is, as `row shl 8 or column`, or -1 when `4020` does not point into
      * video RAM. The drawn keyboard lifts that row above itself when it covers it.

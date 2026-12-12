@@ -268,6 +268,52 @@ uint64_t trs80_pad_lit(trs80_t *handle);
 int32_t trs80_cursor(trs80_t *handle);
 
 /**
+ * A game controller's control pressed or let go, by its number. What it posts is decided by how
+ * the pad binds it: the drawn pad's matching control, nothing, or a key.
+ */
+void trs80_pad_control(trs80_t *handle, int control, bool down);
+
+/**
+ * A game controller's axes, `count` of them at most TRS80_PAD_AXES: the left stick's across and
+ * down, the right's, the hat's, each from -1 to 1 and negative upwards, then each trigger from 0
+ * to 1. The sticks' directions and the triggers are pressed from these.
+ */
+void trs80_pad_axes(trs80_t *handle, const float *axes, int count);
+
+/**
+ * Each control of a game controller, in `trs80_pad_control` and in the pad's `controller` list.
+ * The sticks' directions come from `trs80_pad_axes`. Pinned against abi.rs by NativeContractTests.
+ */
+enum {
+    TRS80_PAD_CONTROL_DPAD_UP = 0,
+    TRS80_PAD_CONTROL_DPAD_DOWN = 1,
+    TRS80_PAD_CONTROL_DPAD_LEFT = 2,
+    TRS80_PAD_CONTROL_DPAD_RIGHT = 3,
+    TRS80_PAD_CONTROL_A = 4,
+    TRS80_PAD_CONTROL_B = 5,
+    TRS80_PAD_CONTROL_X = 6,
+    TRS80_PAD_CONTROL_Y = 7,
+    TRS80_PAD_CONTROL_LEFT_SHOULDER = 8,
+    TRS80_PAD_CONTROL_RIGHT_SHOULDER = 9,
+    TRS80_PAD_CONTROL_LEFT_TRIGGER = 10,
+    TRS80_PAD_CONTROL_RIGHT_TRIGGER = 11,
+    TRS80_PAD_CONTROL_LEFT_STICK_PRESS = 12,
+    TRS80_PAD_CONTROL_RIGHT_STICK_PRESS = 13,
+    TRS80_PAD_CONTROL_MENU = 14,
+    TRS80_PAD_CONTROL_OPTIONS = 15,
+    TRS80_PAD_CONTROL_LEFT_STICK_UP = 16,
+    TRS80_PAD_CONTROL_LEFT_STICK_DOWN = 17,
+    TRS80_PAD_CONTROL_LEFT_STICK_LEFT = 18,
+    TRS80_PAD_CONTROL_LEFT_STICK_RIGHT = 19,
+    TRS80_PAD_CONTROL_RIGHT_STICK_UP = 20,
+    TRS80_PAD_CONTROL_RIGHT_STICK_DOWN = 21,
+    TRS80_PAD_CONTROL_RIGHT_STICK_LEFT = 22,
+    TRS80_PAD_CONTROL_RIGHT_STICK_RIGHT = 23,
+    TRS80_PAD_CONTROLS = 24,
+    TRS80_PAD_AXES = 8,
+};
+
+/**
  * Release everything held, on every source. Call when the app loses focus, or a key sticks
  * down for ever.
  *

@@ -392,6 +392,17 @@ final class Machine {
         value(0) { h in trs80_pad_lit(h) }
     }
 
+    /// A game controller's control pressed or let go.
+    func padControl(_ control: PadControl, down: Bool) {
+        call { trs80_pad_control($0, control.rawValue, down) }
+    }
+
+    /// A game controller's axes: the left stick's across and down, the right's, the hat's, each
+    /// from -1 to 1 and negative upwards, then each trigger.
+    func padAxes(_ axes: [Float]) {
+        axes.withUnsafeBufferPointer { b in call { trs80_pad_axes($0, b.baseAddress, Int32(b.count)) } }
+    }
+
     /// The row the ROM's cursor is on, or nil when it points nowhere on the screen.
     func cursorRow() -> Int? {
         let packed = value(-1) { h in trs80_cursor(h) }

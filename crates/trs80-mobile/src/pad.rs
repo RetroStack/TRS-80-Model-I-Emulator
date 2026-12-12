@@ -87,6 +87,8 @@ pub struct Pad {
     pub stick: Stick,
     /// `buttons[0]` is the one where the thumb rests.
     pub buttons: Vec<Button>,
+    /// What each control of a game controller does.
+    pub controller: Controller,
 }
 
 /// How opaque the pad is drawn, in percent. The apps' sliders and clamps are held to these by
@@ -110,6 +112,7 @@ impl Default for Pad {
             // Bottom first: SPACE is fire on nearly every TRS-80 game, and it belongs under
             // the thumb rather than above it.
             buttons: vec![Button::new(Key::Space), Button::new(Key::Clear)],
+            controller: Controller::default(),
         }
     }
 }
@@ -270,6 +273,18 @@ impl Pad {
             self.buttons = d.buttons.clone();
         }
 
+        for (control, binding) in self.controller.bindings.iter_mut().enumerate() {
+            if let Binding::Key(code) = *binding {
+                if keys::from_code(code).is_none() {
+                    fixed.push(format!(
+                        "the controller's {} was set to {code}, which is not a key",
+                        CONTROL_NAMES[control]
+                    ));
+                    *binding = Binding::Same;
+                }
+            }
+        }
+
         for (value, range, what) in [
             (&mut self.opacity, OPACITY, "opacity"),
             (&mut self.scale, SCALE, "size"),
@@ -302,6 +317,7 @@ impl Pad {
                 .iter()
                 .map(|b| serde_json::json!({"code": b.code, "label": b.label}))
                 .collect::<Vec<_>>(),
+            "controller": self.controller.bindings.iter().map(|b| b.number()).collect::<Vec<_>>(),
             // What the sheet may offer, so neither app writes the limits down again. Read only:
             // a stored pad's are ignored.
             "maxButtons": MAX_BUTTONS,
@@ -379,6 +395,15 @@ impl Pad {
             .filter(|v: &Vec<Button>| !v.is_empty())
             .unwrap_or_else(|| d.buttons.clone());
 
+        // A control missing from the end of a stored list, as every pad from before the controller
+        // could be bound has, is "same as the pad", which is what such a pad did.
+        let mut controller = Controller::default();
+        if let Some(list) = v.get("controller").and_then(|x| x.as_array()) {
+            for (binding, item) in controller.bindings.iter_mut().zip(list) {
+                *binding = item.as_i64().map_or(Binding::Same, Binding::of_number);
+            }
+        }
+
         let mut pad = Pad {
             on: b("on", d.on),
             left_handed: b("leftHanded", d.left_handed),
@@ -393,9 +418,249 @@ impl Pad {
                 right: s("right", d.stick.right),
             },
             buttons,
+            controller,
         };
         let fixed = pad.repair();
         (pad, fixed)
+    }
+}
+
+// ---- a game controller ------------------------------------------------------------------
+
+/// How many controls a game controller has here: the D-pad's four directions, the face buttons,
+/// the shoulders and triggers, both sticks pressed, Menu and Options, and each stick's four
+/// directions. Both apps send them by the numbers `abi::PAD_CONTROL_*` names, in this order.
+pub const CONTROL_COUNT: usize = 24;
+
+/// The first control that is a stick's direction, worked out from its axes rather than pressed.
+pub const FIRST_STICK_CONTROL: usize = 16;
+
+/// Each control as a repair note names it.
+pub const CONTROL_NAMES: [&str; CONTROL_COUNT] = [
+    "D-pad up",
+    "D-pad down",
+    "D-pad left",
+    "D-pad right",
+    "A",
+    "B",
+    "X",
+    "Y",
+    "left shoulder",
+    "right shoulder",
+    "left trigger",
+    "right trigger",
+    "left stick press",
+    "right stick press",
+    "Menu",
+    "Options",
+    "left stick up",
+    "left stick down",
+    "left stick left",
+    "left stick right",
+    "right stick up",
+    "right stick down",
+    "right stick left",
+    "right stick right",
+];
+
+/// What one control of a game controller does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Binding {
+    /// What the drawn pad's matching control does: see [`same_as`]. A controller then follows
+    /// the drawn pad as it is changed, which is what it always did.
+    Same,
+    /// Nothing at all.
+    Nothing,
+    /// One key of the matrix.
+    Key(u8),
+}
+
+impl Binding {
+    /// As stored and sent: -2 for the drawn pad's, -1 for nothing, else the key's position.
+    pub fn number(self) -> i64 {
+        match self {
+            Binding::Same => -2,
+            Binding::Nothing => -1,
+            Binding::Key(code) => i64::from(code),
+        }
+    }
+
+    /// Back from [`Binding::number`]. A number that is none of those is the drawn pad's; one that
+    /// is no key is caught by the repair, as the stick's and the buttons' are.
+    pub fn of_number(n: i64) -> Binding {
+        match n {
+            -1 => Binding::Nothing,
+            0..=255 => Binding::Key(n as u8),
+            _ => Binding::Same,
+        }
+    }
+}
+
+/// What every control of a game controller does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Controller {
+    pub bindings: [Binding; CONTROL_COUNT],
+}
+
+impl Default for Controller {
+    fn default() -> Controller {
+        Controller {
+            bindings: [Binding::Same; CONTROL_COUNT],
+        }
+    }
+}
+
+/// One of the drawn stick's four directions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// What a control does while it is [`Binding::Same`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Follows {
+    /// A direction of the drawn stick.
+    Stick(Dir),
+    /// One of the drawn buttons, by number from the one under the thumb.
+    Button(usize),
+    Nothing,
+}
+
+/// The drawn pad's control a controller's control stands for: the D-pad and the left stick are
+/// its stick; A, B, X, Y and the shoulders are its buttons, A under the thumb; the rest is nothing.
+/// It was exactly this before any of it could be changed, with A to Y the only buttons.
+pub fn same_as(control: usize) -> Follows {
+    const DIRS: [Dir; 4] = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
+    match control {
+        0..=3 => Follows::Stick(DIRS[control]),
+        4..=9 => Follows::Button(control - 4),
+        16..=19 => Follows::Stick(DIRS[control - 16]),
+        _ => Follows::Nothing,
+    }
+}
+
+/// How far a stick must lean before it counts: a resting stick is never quite centred.
+const STICK_DEAD_ZONE: f32 = 0.25;
+/// How far an axis must go to press what it stands for, and how far back to let it go: a trigger
+/// or a stick resting near the line would otherwise press and release forty times a second.
+const AXIS_PRESS: f32 = 0.5;
+const AXIS_RELEASE: f32 = 0.35;
+
+/// How many axes `pad_axes` takes: each stick's across and down, the hat's, and both triggers.
+pub const AXES: usize = 8;
+
+/// What a game controller is holding: the controls pressed, what its axes make of it, and the
+/// keys that comes to.
+#[derive(Clone, Debug, Default)]
+pub struct ControllerState {
+    /// Controls pressed, by number, from the controller's buttons.
+    pressed: u32,
+    /// Controls the axes press: the hat as the D-pad, the triggers, and the sticks' directions.
+    from_axes: u32,
+    /// The left stick, outside its dead zone, for the drawn stick to follow.
+    left: (f32, f32),
+    /// What the drawn stick's keys hold for the controls that follow it.
+    stick_held: u64,
+    /// Every key the controller holds.
+    pub keys: u64,
+}
+
+impl ControllerState {
+    /// A control pressed or let go. A stick's direction comes from its axes, never from here.
+    pub fn control(&mut self, pad: &Pad, control: usize, down: bool) {
+        if control >= FIRST_STICK_CONTROL {
+            return;
+        }
+        if down {
+            self.pressed |= 1 << control;
+        } else {
+            self.pressed &= !(1 << control);
+        }
+        self.recount(pad);
+    }
+
+    /// The axes as the controller gives them, each from -1 to 1 and the downward ones negative
+    /// upwards: the left stick's across and down, the right's, the hat's, then each trigger from 0.
+    pub fn axes(&mut self, pad: &Pad, a: [f32; AXES]) {
+        let was = self.from_axes;
+        let held = |c: usize| was & (1 << c) != 0;
+        let press = |v: f32, c: usize| {
+            if held(c) {
+                v > AXIS_RELEASE
+            } else {
+                v >= AXIS_PRESS
+            }
+        };
+        let mut now = 0u32;
+        let mut set = |c: usize, on: bool| {
+            if on {
+                now |= 1 << c;
+            }
+        };
+        // The hat is the D-pad; the left stick, its own four; the right stick, its own.
+        for (x, y, first) in [(a[4], a[5], 0), (a[0], a[1], 16), (a[2], a[3], 20)] {
+            set(first, press(-y, first));
+            set(first + 1, press(y, first + 1));
+            set(first + 2, press(-x, first + 2));
+            set(first + 3, press(x, first + 3));
+        }
+        set(10, press(a[6], 10));
+        set(11, press(a[7], 11));
+        self.from_axes = now;
+        let dead = |v: f32| if v.abs() < STICK_DEAD_ZONE { 0.0 } else { v };
+        self.left = (dead(a[0]), dead(a[1]));
+        self.recount(pad);
+    }
+
+    /// Everything let go: the controller went, or the app did.
+    pub fn release(&mut self) {
+        *self = ControllerState::default();
+    }
+
+    /// Work out the keys from what is pressed and how each control is bound.
+    ///
+    /// The controls that follow the drawn stick move it together, as one stick, through the same
+    /// geometry a thumb on it goes through, so its diagonals and its dead zone apply alike. While
+    /// none of the left stick's directions is bound to anything else, the left stick moves it as a
+    /// stick, by how far it leans; the D-pad, held, wins over it, as it always did.
+    pub fn recount(&mut self, pad: &Pad) {
+        let bits = self.pressed | self.from_axes;
+        let bindings = &pad.controller.bindings;
+        let left_as_stick = (16..20).all(|c| bindings[c] == Binding::Same);
+        let mut keys = 0u64;
+        let (mut dx, mut dy) = (0i32, 0i32);
+        for (control, binding) in bindings.iter().enumerate() {
+            if bits & (1 << control) == 0 || (left_as_stick && (16..20).contains(&control)) {
+                continue;
+            }
+            match (binding, same_as(control)) {
+                (Binding::Key(code), _) => keys |= bit(*code),
+                (Binding::Nothing, _) | (Binding::Same, Follows::Nothing) => {}
+                (Binding::Same, Follows::Button(i)) => {
+                    if let Some(b) = pad.buttons.get(i) {
+                        keys |= bit(b.code);
+                    }
+                }
+                (Binding::Same, Follows::Stick(dir)) => match dir {
+                    Dir::Up => dy -= 1,
+                    Dir::Down => dy += 1,
+                    Dir::Left => dx -= 1,
+                    Dir::Right => dx += 1,
+                },
+            }
+        }
+        let (vx, vy) = if (dx, dy) != (0, 0) {
+            (dx.signum() as f32, dy.signum() as f32)
+        } else if left_as_stick {
+            self.left
+        } else {
+            (0.0, 0.0)
+        };
+        self.stick_held = pad.stick_mask(vx, vy, self.stick_held);
+        self.keys = keys | self.stick_held;
     }
 }
 
@@ -660,6 +925,7 @@ mod tests {
                 right: Key::D as u8,
             },
             buttons: vec![Button::new(Key::Enter), Button::new(Key::Break)],
+            controller: Controller::default(),
         };
         assert!(p.validate().is_ok());
         assert_eq!(Pad::from_json(&p.to_json()), p);
@@ -721,6 +987,120 @@ mod tests {
         };
         typed.carry_labels(&before);
         assert_eq!(typed.buttons[0].label, "GO");
+    }
+
+    fn held(state: &ControllerState) -> Vec<u8> {
+        (0..64).filter(|c| state.keys & (1 << c) != 0).collect()
+    }
+
+    /// With nothing changed a controller does what it always did: the D-pad and the left stick
+    /// are the drawn stick, A and B the two buttons, and the rest nothing.
+    #[test]
+    fn a_controller_follows_the_drawn_pad_until_it_is_told_otherwise() {
+        let pad = Pad::default();
+        let mut c = ControllerState::default();
+        c.control(&pad, 4, true); // A
+        assert_eq!(held(&c), vec![Key::Space as u8]);
+        c.control(&pad, 4, false);
+        c.control(&pad, 5, true); // B
+        assert_eq!(held(&c), vec![Key::Clear as u8]);
+        c.control(&pad, 5, false);
+        c.control(&pad, 6, true); // X: the default pad has two buttons
+        assert!(held(&c).is_empty());
+        c.control(&pad, 6, false);
+        c.control(&pad, 0, true); // D-pad up
+        assert_eq!(held(&c), vec![Key::Up as u8]);
+        c.control(&pad, 0, false);
+        assert!(held(&c).is_empty());
+
+        // The left stick, by how far it leans; the D-pad wins while it is held.
+        c.axes(&pad, [0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(held(&c), vec![Key::Right as u8]);
+        c.control(&pad, 2, true); // D-pad left
+        assert_eq!(held(&c), vec![Key::Left as u8]);
+        c.control(&pad, 2, false);
+        c.axes(&pad, [0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!(held(&c).is_empty(), "inside the dead zone");
+    }
+
+    /// A control given a key posts that key, whatever the drawn pad does; one given nothing posts
+    /// nothing; and the triggers and the right stick, which follow nothing, can be given keys.
+    #[test]
+    fn any_control_can_be_given_any_key() {
+        let mut pad = Pad::default();
+        pad.controller.bindings[0] = Binding::Key(Key::W as u8); // D-pad up
+        pad.controller.bindings[4] = Binding::Nothing; // A
+        pad.controller.bindings[11] = Binding::Key(Key::Enter as u8); // right trigger
+        pad.controller.bindings[20] = Binding::Key(Key::Break as u8); // right stick up
+        let mut c = ControllerState::default();
+        c.control(&pad, 0, true);
+        assert_eq!(held(&c), vec![Key::W as u8]);
+        c.control(&pad, 0, false);
+        c.control(&pad, 4, true);
+        assert!(held(&c).is_empty());
+        c.control(&pad, 4, false);
+        c.axes(&pad, [0.0, 0.0, 0.0, -0.8, 0.0, 0.0, 0.0, 0.7]);
+        let mut want = vec![Key::Enter as u8, Key::Break as u8];
+        want.sort();
+        assert_eq!(held(&c), want);
+    }
+
+    /// A trigger or a stick resting near the line does not press and let go over and over: it is
+    /// pressed at half way and let go only when it comes back past a third.
+    #[test]
+    fn an_axis_near_the_line_does_not_chatter() {
+        let mut pad = Pad::default();
+        pad.controller.bindings[10] = Binding::Key(Key::Z as u8); // left trigger
+        let mut c = ControllerState::default();
+        let trigger = |c: &mut ControllerState, v: f32| {
+            c.axes(&pad, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, v, 0.0]);
+            !held(c).is_empty()
+        };
+        assert!(!trigger(&mut c, 0.45));
+        assert!(trigger(&mut c, 0.5));
+        assert!(
+            trigger(&mut c, 0.4),
+            "held until it comes back past the release"
+        );
+        assert!(!trigger(&mut c, 0.3));
+    }
+
+    /// Binding one of the left stick's directions makes the stick four buttons: the others still
+    /// follow the drawn stick, one direction at a time as it leans.
+    #[test]
+    fn a_left_stick_with_a_direction_of_its_own_is_four_buttons() {
+        let mut pad = Pad::default();
+        pad.controller.bindings[16] = Binding::Key(Key::Space as u8); // left stick up
+        let mut c = ControllerState::default();
+        c.axes(&pad, [0.0, -0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(held(&c), vec![Key::Space as u8]);
+        c.axes(&pad, [0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(held(&c), vec![Key::Right as u8]);
+    }
+
+    /// The hat is the D-pad, for controllers that send it as an axis.
+    #[test]
+    fn the_hat_is_the_d_pad() {
+        let pad = Pad::default();
+        let mut c = ControllerState::default();
+        c.axes(&pad, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(held(&c), vec![Key::Down as u8]);
+    }
+
+    /// A controller's bindings round-trip; one that is no key is put back to the drawn pad's, and
+    /// a pad stored before the controller could be bound follows the drawn pad throughout.
+    #[test]
+    fn a_controllers_bindings_are_stored_and_repaired() {
+        let mut p = Pad::default();
+        p.controller.bindings[3] = Binding::Key(Key::D as u8);
+        p.controller.bindings[7] = Binding::Nothing;
+        assert_eq!(Pad::from_json(&p.to_json()), p);
+
+        let (q, fixed) = Pad::from_json_noted(r#"{"controller":[-2,-1,200]}"#);
+        assert_eq!(q.controller.bindings[1], Binding::Nothing);
+        assert_eq!(q.controller.bindings[2], Binding::Same);
+        assert!(fixed.iter().any(|f| f.contains("D-pad left")), "{fixed:?}");
+        assert_eq!(Pad::from_json("{}").controller, Controller::default());
     }
 
     /// The limits travel with the pad, for the sheet to offer.

@@ -101,6 +101,59 @@ pub const CHAT_NO_KEY: i32 = 1;
 pub const CHAT_TYPED_KEY_GONE: i32 = 2;
 pub const CHAT_KEY_UNREADABLE: i32 = 3;
 
+// ---- a game controller ---------------------------------------------------------------------
+
+/// Each control of a game controller, as `trs80_pad_control` and `nativePadControl` take it. The
+/// sticks' directions, from `PAD_CONTROL_LEFT_STICK_UP` on, come from `trs80_pad_axes` and are
+/// numbered here only so a binding can name them.
+pub const PAD_CONTROL_DPAD_UP: i32 = 0;
+pub const PAD_CONTROL_DPAD_DOWN: i32 = 1;
+pub const PAD_CONTROL_DPAD_LEFT: i32 = 2;
+pub const PAD_CONTROL_DPAD_RIGHT: i32 = 3;
+pub const PAD_CONTROL_A: i32 = 4;
+pub const PAD_CONTROL_B: i32 = 5;
+pub const PAD_CONTROL_X: i32 = 6;
+pub const PAD_CONTROL_Y: i32 = 7;
+pub const PAD_CONTROL_LEFT_SHOULDER: i32 = 8;
+pub const PAD_CONTROL_RIGHT_SHOULDER: i32 = 9;
+pub const PAD_CONTROL_LEFT_TRIGGER: i32 = 10;
+pub const PAD_CONTROL_RIGHT_TRIGGER: i32 = 11;
+pub const PAD_CONTROL_LEFT_STICK_PRESS: i32 = 12;
+pub const PAD_CONTROL_RIGHT_STICK_PRESS: i32 = 13;
+pub const PAD_CONTROL_MENU: i32 = 14;
+pub const PAD_CONTROL_OPTIONS: i32 = 15;
+pub const PAD_CONTROL_LEFT_STICK_UP: i32 = 16;
+pub const PAD_CONTROL_LEFT_STICK_DOWN: i32 = 17;
+pub const PAD_CONTROL_LEFT_STICK_LEFT: i32 = 18;
+pub const PAD_CONTROL_LEFT_STICK_RIGHT: i32 = 19;
+pub const PAD_CONTROL_RIGHT_STICK_UP: i32 = 20;
+pub const PAD_CONTROL_RIGHT_STICK_DOWN: i32 = 21;
+pub const PAD_CONTROL_RIGHT_STICK_LEFT: i32 = 22;
+pub const PAD_CONTROL_RIGHT_STICK_RIGHT: i32 = 23;
+/// How many controls there are, and how many axes `trs80_pad_axes` takes.
+pub const PAD_CONTROLS: i32 = 24;
+pub const PAD_AXES: i32 = 8;
+
+/// A control's number as an app passes it: one that is no control does nothing.
+pub fn pad_control(emu: &mut Emu, control: i32, down: bool) {
+    if let Ok(c) = usize::try_from(control) {
+        emu.pad_control(c, down);
+    }
+}
+
+/// The axes as an app passes them: any it left out are at rest.
+pub fn pad_axes(emu: &mut Emu, given: &[f32]) {
+    let mut axes = [0f32; crate::pad::AXES];
+    for (to, from) in axes.iter_mut().zip(given) {
+        *to = if from.is_finite() {
+            from.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+    emu.pad_axes(axes);
+}
+
 /// A machine as an app hands one over: empty for the default, a whole machine as JSON (a machine
 /// is always an object, and no preset's name starts with a brace), or a preset's name. A machine
 /// the app `saved`, handed back at launch, is read as [`Emu::stored_config`] reads it, and may come
@@ -307,6 +360,18 @@ mod tests {
     fn emu(name: &str) -> Emu {
         let root = crate::testutil::scratch("abi", name);
         Emu::new(MachineConfig::base_16k(), root, Look::default()).expect("a machine starts")
+    }
+
+    /// The numbers the apps send are the pad's own count and order.
+    #[test]
+    fn the_controls_are_numbered_as_the_pad_counts_them() {
+        assert_eq!(PAD_CONTROLS as usize, crate::pad::CONTROL_COUNT);
+        assert_eq!(PAD_AXES as usize, crate::pad::AXES);
+        assert_eq!(
+            PAD_CONTROL_LEFT_STICK_UP as usize,
+            crate::pad::FIRST_STICK_CONTROL
+        );
+        assert_eq!(PAD_CONTROL_RIGHT_STICK_RIGHT, PAD_CONTROLS - 1);
     }
 
     /// The cursor packs row over column, and no cursor is -1, which no position can be.

@@ -251,7 +251,7 @@ struct NativeContractTests {
         let abi = try Self.shared("src/abi.rs")
         let header = try Self.source("include/trs80.h")
 
-        let pairs = try Regex(#"TRS80_((?:TEXT|OP|CHAT)_\w+)\s*=\s*(\d+)"#)
+        let pairs = try Regex(#"TRS80_((?:TEXT|OP|CHAT|PAD)_\w+)\s*=\s*(\d+)"#)
             .matchesAsPairs(in: header)
         #expect(pairs.count >= 25, "the header's readouts and operations were not found")
         for (name, value) in pairs {
@@ -281,6 +281,43 @@ struct NativeContractTests {
             .matchesAsStrings(in: header, group: 1)
         let orphans = Set(declared).subtracting(exported)
         #expect(orphans.isEmpty, "declared in trs80.h with nothing behind it: \(orphans)")
+    }
+
+    /// A game controller's controls are numbered as the library numbers them, all of them.
+    @Test("The controller's controls have the same numbers in Swift and the library")
+    func padControls() throws {
+        let abi = try Self.shared("src/abi.rs")
+        let named: [(String, PadControl)] = [
+            ("DPAD_UP", .dpadUp),
+            ("DPAD_DOWN", .dpadDown),
+            ("DPAD_LEFT", .dpadLeft),
+            ("DPAD_RIGHT", .dpadRight),
+            ("A", .a),
+            ("B", .b),
+            ("X", .x),
+            ("Y", .y),
+            ("LEFT_SHOULDER", .leftShoulder),
+            ("RIGHT_SHOULDER", .rightShoulder),
+            ("LEFT_TRIGGER", .leftTrigger),
+            ("RIGHT_TRIGGER", .rightTrigger),
+            ("LEFT_STICK_PRESS", .leftStickPress),
+            ("RIGHT_STICK_PRESS", .rightStickPress),
+            ("MENU", .menu),
+            ("OPTIONS", .options),
+            ("LEFT_STICK_UP", .leftStickUp),
+            ("LEFT_STICK_DOWN", .leftStickDown),
+            ("LEFT_STICK_LEFT", .leftStickLeft),
+            ("LEFT_STICK_RIGHT", .leftStickRight),
+            ("RIGHT_STICK_UP", .rightStickUp),
+            ("RIGHT_STICK_DOWN", .rightStickDown),
+            ("RIGHT_STICK_LEFT", .rightStickLeft),
+            ("RIGHT_STICK_RIGHT", .rightStickRight),
+        ]
+        #expect(named.count == PadControl.allCases.count)
+        for (name, control) in named {
+            #expect(try Self.constant("PAD_CONTROL_\(name)", in: abi) == Int(control.rawValue), "\(name)")
+        }
+        #expect(try Self.constant("PAD_AXES", in: abi) == PadControl.axes)
     }
 
     /// The pad's readout is static like the keyboard's, and numbered the same on both sides.

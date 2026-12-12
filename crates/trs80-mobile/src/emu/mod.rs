@@ -159,6 +159,9 @@ pub struct Emu {
     /// together: a key the stick and a button both hold is let go when neither does.
     stick_held: u64,
     buttons_down: u64,
+    /// What a game controller is holding, and the keys it comes to: a third hand on the same keys,
+    /// so a key it and the drawn pad both hold is let go when neither does.
+    controller: pad::ControllerState,
     /// The RetroStore, as far as it has been fetched.
     ///
     /// Held here so that what to fetch next, what each title needs and whether this machine
@@ -309,6 +312,7 @@ impl Emu {
             pad: pad::Pad::default(),
             stick_held: 0,
             buttons_down: 0,
+            controller: pad::ControllerState::default(),
             store: trs80_retrostore::Store::new(),
             store_hosts: Default::default(),
             flash: Default::default(),

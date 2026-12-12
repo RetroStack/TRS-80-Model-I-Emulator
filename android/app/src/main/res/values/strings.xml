@@ -76,7 +76,7 @@
     <string name="controller_note">What each control of a game controller presses. “Same as the pad” follows the drawn pad as it is changed.</string>
     <string name="same_as_the_pad">Same as the pad (%1$s)</string>
     <string name="nothing">Nothing</string>
-    <string name="done">Done</string>
+    <string name="ok">OK</string>
     <string name="control_dpad_up">D-Pad Up</string>
     <string name="control_dpad_down">D-Pad Down</string>
     <string name="control_dpad_left">D-Pad Left</string>

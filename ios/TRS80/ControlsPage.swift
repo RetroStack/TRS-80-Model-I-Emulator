@@ -124,7 +124,7 @@ struct ControlsPage: View {
             // A game's name is not a word to correct: "Frogger" became "Frogged".
             .autocorrectionDisabled()
             Button("Cancel", role: .cancel) { naming = nil }
-            Button("Done") { finishNaming() }
+            Button("OK") { finishNaming() }
         }
         .alert(
             deleting.map { String(localized: "Delete “\(pad.profiles.indices.contains($0) ? pad.profiles[$0] : "")”?") } ?? "",

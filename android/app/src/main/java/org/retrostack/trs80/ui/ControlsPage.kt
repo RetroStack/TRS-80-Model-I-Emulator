@@ -422,7 +422,7 @@ private fun NameDialog(title: String, start: String, longest: Int?, onClose: () 
         },
         confirmButton = {
             TextButton(onClick = { onDone(typed) }, enabled = typed.isNotBlank() || longest != null) {
-                Text(stringResource(R.string.done))
+                Text(stringResource(R.string.ok))
             }
         },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },

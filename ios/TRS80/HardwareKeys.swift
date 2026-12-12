@@ -253,60 +253,57 @@ func keyText(_ s: Shortcut) -> String? {
         .compactMap { $0 }).joined(separator: "+")
 }
 
-/// How far a stick must lean before it counts: a resting stick is never quite centred.
-let stickDeadZone: Float = 0.25
-
-/// A game controller as the drawn game pad: the D-pad, or failing that the left stick, moves the
-/// pad's stick, and A, B, X and Y are its buttons, A at the bottom where the thumb rests. Values
-/// come in as GameController gives them, up positive; the pad's stick is negative up. `stick` is
-/// sent only when it moves.
+/// A game controller, passed on to the machine as it is: each element as the control it is, and
+/// the sticks and triggers as axes. How a control is bound, the dead zone, which way a stick leans
+/// and when a trigger counts as pressed are all decided in Rust. GameController gives a stick up
+/// positive and the library takes it negative up, so that is turned round here; nothing else is.
+/// A press is sent once and the axes only when they change.
 final class PadController {
-    private let moveStick: (Float, Float) -> Void
-    private let pressButton: (Int, Bool) -> Void
-    private var dpadAt: (Float, Float) = (0, 0)
-    private var thumbAt: (Float, Float) = (0, 0)
-    private var sent: (Float, Float) = (0, 0)
-    private var held: Set<Int> = []
+    private let press: (PadControl, Bool) -> Void
+    private let move: ([Float]) -> Void
+    private var held: Set<PadControl> = []
+    private var axes = [Float](repeating: 0, count: PadControl.axes)
+    private var sent = [Float](repeating: 0, count: PadControl.axes)
 
-    init(stick: @escaping (Float, Float) -> Void, button: @escaping (Int, Bool) -> Void) {
-        moveStick = stick
-        pressButton = button
+    init(control: @escaping (PadControl, Bool) -> Void, axes: @escaping ([Float]) -> Void) {
+        press = control
+        move = axes
     }
 
-    func dpad(x: Float, y: Float) {
-        dpadAt = (x, y)
-        update()
+    /// A control pressed or let go.
+    func control(_ c: PadControl, down: Bool) {
+        guard down != held.contains(c) else { return }
+        if down { held.insert(c) } else { held.remove(c) }
+        press(c, down)
     }
 
-    func thumbstick(x: Float, y: Float) {
-        thumbAt = (dead(x), dead(y))
-        update()
+    func leftStick(x: Float, y: Float) { set(0, x, -y) }
+    func rightStick(x: Float, y: Float) { set(2, x, -y) }
+
+    /// A trigger, from 0 at rest to 1 pulled all the way.
+    func trigger(left: Bool, value: Float) {
+        axes[left ? 6 : 7] = value
+        send()
     }
 
-    /// A face button: 0 for A, 1 for B, 2 for X, 3 for Y.
-    func button(_ index: Int, down: Bool) {
-        if down { held.insert(index) } else { held.remove(index) }
-        pressButton(index, down)
-    }
-
-    /// Back to the middle with nothing pressed: the screen lost the controller.
+    /// Nothing held and everything at rest: the screen lost the controller.
     func release() {
-        for index in held.sorted() { button(index, down: false) }
-        dpadAt = (0, 0)
-        thumbAt = (0, 0)
-        update()
+        for c in held.sorted(by: { $0.rawValue < $1.rawValue }) { control(c, down: false) }
+        axes = [Float](repeating: 0, count: PadControl.axes)
+        send()
     }
 
-    private func update() {
-        let (x, y) = dpadAt != (0, 0) ? dpadAt : thumbAt
-        let now = (x, y == 0 ? 0 : -y)
-        if now != sent {
-            sent = now
-            moveStick(now.0, now.1)
-        }
+    private func set(_ at: Int, _ x: Float, _ y: Float) {
+        axes[at] = x
+        axes[at + 1] = y
+        send()
     }
 
-    private func dead(_ v: Float) -> Float { abs(v) < stickDeadZone ? 0 : v }
+    private func send() {
+        guard axes != sent else { return }
+        sent = axes
+        move(axes)
+    }
 }
 
 /// The hardware keyboard and any game controller, while the machine's screen has them: no sheet
@@ -318,8 +315,8 @@ final class HardwareInput {
         self?.machine.key(code, down: down)
     }
     private lazy var pad = PadController(
-        stick: { [weak self] dx, dy in self?.machine.padStick(dx: dx, dy: dy) },
-        button: { [weak self] index, down in self?.machine.padButton(index, down: down) }
+        control: { [weak self] c, down in self?.machine.padControl(c, down: down) },
+        axes: { [weak self] a in self?.machine.padAxes(a) }
     )
     private var keys: HostKeys?
     private var watching: [NSObjectProtocol] = []
@@ -379,24 +376,52 @@ final class HardwareInput {
         pad.release()
     }
 
+    /// Every element a controller has, so any of them can be bound. Home is left to the system;
+    /// Menu and Options are the game's, so their system gestures are turned off.
     private func attach(_ controller: GCController) {
         if let g = controller.extendedGamepad {
-            g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.ifActive { $0.dpad(x: x, y: y) } }
+            bind(g.dpad.up, .dpadUp)
+            bind(g.dpad.down, .dpadDown)
+            bind(g.dpad.left, .dpadLeft)
+            bind(g.dpad.right, .dpadRight)
+            bind(g.buttonA, .a)
+            bind(g.buttonB, .b)
+            bind(g.buttonX, .x)
+            bind(g.buttonY, .y)
+            bind(g.leftShoulder, .leftShoulder)
+            bind(g.rightShoulder, .rightShoulder)
+            bind(g.leftThumbstickButton, .leftStickPress)
+            bind(g.rightThumbstickButton, .rightStickPress)
+            bind(g.buttonMenu, .menu)
+            bind(g.buttonOptions, .options)
+            g.buttonMenu.preferredSystemGestureState = .disabled
+            g.buttonOptions?.preferredSystemGestureState = .disabled
             g.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in
-                self?.ifActive { $0.thumbstick(x: x, y: y) }
+                self?.ifActive { $0.leftStick(x: x, y: y) }
             }
-            for (index, b) in [g.buttonA, g.buttonB, g.buttonX, g.buttonY].enumerated() {
-                b.pressedChangedHandler = { [weak self] _, _, down in
-                    self?.ifActive { $0.button(index, down: down) }
-                }
+            g.rightThumbstick.valueChangedHandler = { [weak self] _, x, y in
+                self?.ifActive { $0.rightStick(x: x, y: y) }
+            }
+            g.leftTrigger.valueChangedHandler = { [weak self] _, value, _ in
+                self?.ifActive { $0.trigger(left: true, value: value) }
+            }
+            g.rightTrigger.valueChangedHandler = { [weak self] _, value, _ in
+                self?.ifActive { $0.trigger(left: false, value: value) }
             }
         } else if let g = controller.microGamepad {
-            g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.ifActive { $0.dpad(x: x, y: y) } }
-            for (index, b) in [g.buttonA, g.buttonX].enumerated() {
-                b.pressedChangedHandler = { [weak self] _, _, down in
-                    self?.ifActive { $0.button(index, down: down) }
-                }
-            }
+            // The remote's touch surface leans like a stick rather than clicking like a D-pad, so
+            // it is sent as the left stick. Its X is sent as B, which is the drawn pad's second
+            // button, as it always was.
+            g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.ifActive { $0.leftStick(x: x, y: y) } }
+            bind(g.buttonA, .a)
+            bind(g.buttonX, .b)
+            bind(g.buttonMenu, .menu)
+        }
+    }
+
+    private func bind(_ button: GCControllerButtonInput?, _ control: PadControl) {
+        button?.pressedChangedHandler = { [weak self] _, _, down in
+            self?.ifActive { $0.control(control, down: down) }
         }
     }
 

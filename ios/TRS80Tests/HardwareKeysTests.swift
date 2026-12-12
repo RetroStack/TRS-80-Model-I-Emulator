@@ -126,51 +126,57 @@ struct HardwareKeysTests {
         #expect(read?.chars["a"] == .init(code: 17, shifted: false))
     }
 
-    /// Every stick move and button the controller sent.
-    private final class Pad {
-        var sticks: [(Float, Float)] = []
-        var buttons: [(Int, Bool)] = []
+    /// Every control and every set of axes the controller sent.
+    private final class Sent {
+        var controls: [(PadControl, Bool)] = []
+        var axes: [[Float]] = []
     }
 
-    private func controller() -> (PadController, Pad) {
-        let pad = Pad()
+    private func controller() -> (PadController, Sent) {
+        let sent = Sent()
         return (PadController(
-            stick: { pad.sticks.append(($0, $1)) },
-            button: { pad.buttons.append(($0, $1)) }
-        ), pad)
+            control: { sent.controls.append(($0, $1)) },
+            axes: { sent.axes.append($0) }
+        ), sent)
     }
 
-    @Test func theDPadIsThePadsStickNegativeUp() {
-        let (c, pad) = controller()
-        c.dpad(x: 1, y: 0)
-        c.dpad(x: 1, y: 1)
-        c.dpad(x: 0, y: 1)
-        c.dpad(x: 0, y: 0)
-        let expected: [(Float, Float)] = [(1, 0), (1, -1), (0, -1), (0, 0)]
-        #expect(pad.sticks.count == expected.count)
-        #expect(zip(pad.sticks, expected).allSatisfy { $0 == $1 })
+    /// Each element goes as its own control, once however often it is reported held.
+    @Test func everyControlGoesAsItselfOnce() {
+        let (c, sent) = controller()
+        c.control(.dpadRight, down: true)
+        c.control(.dpadRight, down: true)
+        c.control(.menu, down: true)
+        c.control(.dpadRight, down: false)
+        let expected: [(PadControl, Bool)] = [(.dpadRight, true), (.menu, true), (.dpadRight, false)]
+        #expect(sent.controls.count == expected.count)
+        #expect(zip(sent.controls, expected).allSatisfy { $0 == $1 })
     }
 
-    @Test func theStickMovesOnlyPastItsDeadZoneAndTheDPadWins() {
-        let (c, pad) = controller()
-        c.thumbstick(x: 0.1, y: -0.1)
-        #expect(pad.sticks.isEmpty, "a resting stick sends nothing")
-        c.thumbstick(x: 0.8, y: 0)
-        c.dpad(x: 0, y: -1)
+    /// The sticks go as they lean, turned round to negative up, and the triggers in their places;
+    /// the same axes twice are sent once.
+    @Test func theSticksAndTriggersGoAsAxesNegativeUp() {
+        let (c, sent) = controller()
+        c.leftStick(x: 0.8, y: 0.5)
+        c.leftStick(x: 0.8, y: 0.5)
+        c.rightStick(x: 0, y: -1)
+        c.trigger(left: false, value: 0.6)
+        #expect(sent.axes == [
+            [0.8, -0.5, 0, 0, 0, 0, 0, 0],
+            [0.8, -0.5, 0, 1, 0, 0, 0, 0],
+            [0.8, -0.5, 0, 1, 0, 0, 0, 0.6],
+        ])
+    }
+
+    /// A lost screen lets go of every control held and puts the axes back to rest.
+    @Test func aLostScreenLetsEverythingGo() {
+        let (c, sent) = controller()
+        c.control(.b, down: true)
+        c.control(.a, down: true)
+        c.leftStick(x: 1, y: 0)
         c.release()
-        let expected: [(Float, Float)] = [(0.8, 0), (0, 1), (0, 0)]
-        #expect(pad.sticks.count == expected.count)
-        #expect(zip(pad.sticks, expected).allSatisfy { $0 == $1 })
-    }
-
-    @Test func faceButtonsAreThePadsButtonsAndALostScreenLetsThemGo() {
-        let (c, pad) = controller()
-        c.button(0, down: true)
-        c.button(1, down: true)
-        c.button(0, down: false)
-        c.release()
-        let expected: [(Int, Bool)] = [(0, true), (1, true), (0, false), (1, false)]
-        #expect(pad.buttons.count == expected.count)
-        #expect(zip(pad.buttons, expected).allSatisfy { $0 == $1 })
+        let expected: [(PadControl, Bool)] = [(.b, true), (.a, true), (.a, false), (.b, false)]
+        #expect(sent.controls.count == expected.count)
+        #expect(zip(sent.controls, expected).allSatisfy { $0 == $1 })
+        #expect(sent.axes.last == [Float](repeating: 0, count: PadControl.axes))
     }
 }

@@ -194,5 +194,11 @@ fun DisplayPage(look: Look, onLook: (Look) -> Unit, chrome: Chrome, onChrome: (C
                 }
             }
         }
+        RowRule()
+        // Opaque unless asked otherwise, and never past half: the keyboard hovers over the screen,
+        // and a little of the screen through it can help, where much more loses the caps.
+        Amount(stringResource(R.string.row_keyboard_transparency), chrome.keyboardTransparency, 0..50, steps = 9) {
+            onChrome(chrome.copy(keyboardTransparency = it.coerceIn(0, 50)))
+        }
     }
 }

@@ -161,6 +161,11 @@ pub struct Palette {
     pub lit: u32,
 }
 
+/// How see-through the drawn keyboard may be made, in percent, where it hovers over the screen:
+/// opaque by default, and at most half, past which the caps no longer read over a busy screen.
+/// The apps' sliders and clamps are held to it by their contract tests.
+pub const KEYBOARD_TRANSPARENCY: std::ops::RangeInclusive<u8> = 0..=50;
+
 /// The Model I's keyboard, as colours.
 pub const PALETTE: Palette = Palette {
     case: 0xFFC9C6BC,

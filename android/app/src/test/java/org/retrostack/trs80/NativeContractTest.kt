@@ -517,6 +517,20 @@ class NativeContractTest {
     }
 
     /**
+     * How see-through the drawn keyboard may be is the range Rust names: the Display page's slider
+     * and the keyboard's clamp both.
+     */
+    @Test
+    fun `the keyboard's transparency range is Rust's`() {
+        val keys = crate("trs80-mobile/src/keys.rs")
+        val m = Regex("""pub const KEYBOARD_TRANSPARENCY: std::ops::RangeInclusive<u8> = (\d+)..=(\d+);""").find(keys)
+        assertTrue("keys.rs names no KEYBOARD_TRANSPARENCY", m != null)
+        val (lo, hi) = m!!.destructured
+        assertTrue("the Display page's slider is not $lo..$hi", app("ui/Settings.kt").contains("$lo..$hi,"))
+        assertTrue("the keyboard clamps to other than $lo, $hi", app("ui/Keyboard.kt").contains("coerceIn($lo, $hi)"))
+    }
+
+    /**
      * The screen's pixel aspect is the core's and the sound's rate the bridge's: a rate that
      * differed would play every note at the wrong pitch, with nothing said.
      */

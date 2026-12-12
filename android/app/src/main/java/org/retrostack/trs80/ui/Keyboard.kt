@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,18 +86,19 @@ private const val MIN_CAP = 24f
 internal fun keyboardHeight(cap: Float, rows: Int): Float =
     KEYBOARD_EDGES + rows * cap + (rows - 1) * ROW_GAP
 
+/** How much of the screen box the keyboard may cover, at most, while caps can still shrink. */
+internal const val KEYBOARD_SHARE = 0.55f
+
 /**
- * How tall a cap is, in dp, in a column [column] dp tall of which [reserved] goes to the bars.
+ * How tall a cap is, in dp, for a keyboard hovering over a screen box [box] dp tall.
  *
- * Fixed at 46 dp the keyboard took about 250, and on a phone on its side it left the emulated
- * screen 0 to 75 dp tall. Now the keyboard takes at most 45% of the column, and never so much that
- * the screen keeps less than 35% of it, down to caps a finger still hits; below that, it is put
- * away rather than shrunk further.
+ * The keyboard is laid over the screen rather than under it, so it takes nothing from the picture:
+ * docked under it, on a phone on its side, it left the picture 0 to 75 dp tall. It covers at most
+ * [KEYBOARD_SHARE] of the box, down to caps a finger still hits; the row the cursor is on is lifted
+ * above it whenever it covers that row.
  */
-internal fun capHeight(column: Float, reserved: Float, rows: Int): Float {
-    val budget = minOf(column * 0.45f, column * 0.65f - reserved) - 0.5f
-    return ((budget - keyboardHeight(0f, rows)) / rows).coerceIn(MIN_CAP, MAX_CAP)
-}
+internal fun overlayCapHeight(box: Float, rows: Int): Float =
+    ((box * KEYBOARD_SHARE - 0.5f - keyboardHeight(0f, rows)) / rows).coerceIn(MIN_CAP, MAX_CAP)
 
 /**
  * Whether the keyboard is out on a first launch: not on a screen too short for the keyboard and a
@@ -103,15 +107,17 @@ internal fun capHeight(column: Float, reserved: Float, rows: Int): Float {
 internal fun startsWithKeyboard(column: Float): Boolean = column >= 480f
 
 /**
- * The drawn keyboard, its caps sized for a column [column] dp tall of which [reserved] goes to the
- * bars.
+ * The drawn keyboard, hovering over a screen box [box] dp tall, [transparency] percent see-through.
+ *
+ * Every touch inside its rectangle is its own: the gaps between caps and the rim take the touch
+ * rather than letting it through to the screen's long press beneath.
  */
 @Composable
 fun Keyboard(
     machine: Machine,
     shift: ShiftLatch,
-    column: Float,
-    reserved: Float,
+    box: Float,
+    transparency: Int,
     modifier: Modifier = Modifier,
 ) {
     val layout = remember {
@@ -120,7 +126,7 @@ fun Keyboard(
             KeyLayout.Layout(1, emptyList(), KeyLayout.DEAD_PALETTE)
         }
     }
-    val capDp = capHeight(column, reserved, layout.rows.size.coerceAtLeast(1))
+    val capDp = overlayCapHeight(box, layout.rows.size.coerceAtLeast(1))
     val shifted = shift.on
     val haptics = LocalHapticFeedback.current
     val strip = with(LocalDensity.current) { EDGE_STRIP.dp.toPx() }
@@ -128,6 +134,10 @@ fun Keyboard(
     Column(
         modifier
             .fillMaxWidth()
+            .graphicsLayer { alpha = 1f - transparency.coerceIn(0, 50) / 100f }
+            // The keyboard's rectangle is the keyboard's: a touch between caps went through to
+            // the screen beneath, whose long press offers Paste.
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
             // The outer keys sit a few dp from the screen's edges, where a swipe is the system's
             // Back: a strip down each side is the keyboard's instead.
             .systemGestureExclusion { edgeStrip(it.size.width.toFloat(), it.size.height.toFloat(), strip, left = true) }

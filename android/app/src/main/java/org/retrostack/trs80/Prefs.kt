@@ -25,4 +25,6 @@ object Prefs {
     const val STATUS_HIDDEN = "status_hidden"
     /** Which side of the screen holds the buttons that put them away: "left" or "right". */
     const val RAIL_SIDE = "rail_side"
+    /** How see-through the drawn keyboard is, in percent. */
+    const val KEYBOARD_TRANSPARENCY = "keyboard_transparency"
 }

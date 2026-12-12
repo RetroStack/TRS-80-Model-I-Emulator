@@ -3,32 +3,39 @@ package org.retrostack.trs80
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.retrostack.trs80.ui.capHeight
+import org.retrostack.trs80.ui.KEYBOARD_SHARE
 import org.retrostack.trs80.ui.keyboardHeight
+import org.retrostack.trs80.ui.overlayCapHeight
 import org.retrostack.trs80.ui.startsWithKeyboard
 
 /**
- * How tall the drawn keyboard's caps are. Fixed at 46 dp the keyboard took about 250 dp, and on a
- * phone on its side, with the toolbar and the status bar, it left the emulated screen 0 to 75 dp
- * tall.
+ * How tall the drawn keyboard's caps are. It hovers over the screen rather than sitting under it,
+ * so it is sized from the screen box it covers: docked under the screen on a phone on its side, it
+ * left the picture 0 to 75 dp tall.
  */
 class KeyHeightTest {
     private val rows = 5
-    private val reserved = 92f
 
     @Test
     fun `a tall screen keeps full size caps`() {
-        assertEquals(46f, capHeight(column = 900f, reserved = reserved, rows = rows))
+        assertEquals(46f, overlayCapHeight(box = 900f, rows = rows))
     }
 
     @Test
-    fun `caps shrink so the screen keeps a third of the column, down to a floor`() {
-        for (column in listOf(360f, 393f, 412f, 480f, 600f, 700f)) {
-            val cap = capHeight(column, reserved, rows)
-            assertTrue("$column: $cap", cap in 24f..46f)
-            val screen = column - reserved - keyboardHeight(cap, rows)
-            if (cap > 24f) assertTrue("$column: screen $screen", screen >= column * 0.35f)
+    fun `caps shrink so the keyboard covers no more than its share of the box, down to a floor`() {
+        for (box in listOf(200f, 238f, 260f, 300f, 360f, 480f, 600f, 700f)) {
+            val cap = overlayCapHeight(box, rows)
+            assertTrue("$box: $cap", cap in 24f..46f)
+            if (cap > 24f) {
+                val covered = keyboardHeight(cap, rows)
+                assertTrue("$box: covers $covered", covered <= box * KEYBOARD_SHARE)
+            }
         }
+    }
+
+    @Test
+    fun `with both bars put away a phone on its side gets bigger caps`() {
+        assertTrue(overlayCapHeight(box = 356f, rows = rows) > overlayCapHeight(box = 238f, rows = rows))
     }
 
     @Test

@@ -36,14 +36,17 @@ import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.R
 
 /**
- * What the app keeps about its own chrome: whether the toolbar and the status bar are hidden, and
- * which edge holds the buttons that hide them. Kept across launches.
+ * What the app keeps about its own chrome: whether the toolbar and the status bar are hidden, which
+ * edge holds the buttons that hide them, and how see-through the drawn keyboard is. Kept across
+ * launches.
  */
 data class Chrome(
     val toolbarHidden: Boolean = false,
     val statusHidden: Boolean = false,
     /** The collapse buttons on the left rather than the right, as Settings › Display sets. */
     val railLeft: Boolean = false,
+    /** How see-through the drawn keyboard is, in percent: 0 to 50, opaque by default. */
+    val keyboardTransparency: Int = 0,
 )
 
 /** How wide the rail beside the screen is, in dp. */

@@ -148,7 +148,7 @@ fun ControlsPage(machine: Machine, pad: Pad, onPad: (Pad) -> Unit) {
 
 /** A number with a slider and its value, for the three that are percentages. */
 @Composable
-private fun Amount(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+internal fun Amount(label: String, value: Int, range: IntRange, steps: Int = 0, onChange: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f))
@@ -158,6 +158,7 @@ private fun Amount(label: String, value: Int, range: IntRange, onChange: (Int) -
             value = value.toFloat(),
             onValueChange = { onChange(it.roundToInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
+            steps = steps,
             modifier = Modifier.semantics {
                 contentDescription = label
                 stateDescription = "$value%"

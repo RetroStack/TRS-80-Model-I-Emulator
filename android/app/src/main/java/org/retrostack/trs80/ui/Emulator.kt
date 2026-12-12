@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.BottomSheetDefaults
@@ -41,6 +42,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,12 +79,6 @@ import org.retrostack.trs80.R
 import org.retrostack.trs80.copyIntoLibrary
 import org.retrostack.trs80.displayName
 import java.io.File
-
-/**
- * What the toolbar, the status bar and the rules between take from the machine's column, in dp:
- * the rest is shared by the screen and the drawn keyboard.
- */
-private const val BARS = 120f
 
 /** How often an open sheet's panel details are read again, in milliseconds. */
 private const val DETAILS_MS = 250L
@@ -284,6 +282,9 @@ internal fun Emulator(
     fun toggleKeyboard() {
         keyboardOpen = !keyboardOpen
         onKeyboardChanged(keyboardOpen)
+        // The pad goes under the keyboard while it is out, and lets go of what it held: a thumb
+        // on it as it went would otherwise hold its key down for ever.
+        if (keyboardOpen) machine.padRelease()
     }
     /**
      * A command, from the More menu or a hardware keyboard's key by the desktop's binding: one
@@ -360,7 +361,6 @@ internal fun Emulator(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val column = maxHeight.value
         val besideScreen = maxWidth >= INSPECTOR_COLUMN
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -430,13 +430,25 @@ internal fun Emulator(
             }
             Row(Modifier.weight(1f).fillMaxWidth()) {
             if (chrome.railLeft) rail()
-            Box(Modifier.weight(1f).fillMaxHeight().background(surroundColor(isSystemInDarkTheme()))) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().background(surroundColor(isSystemInDarkTheme()))) {
+                // The keyboard hovers over the bottom of the screen rather than shrinking it, and
+                // the row the cursor is on is lifted above it whenever it covers that row. Its
+                // height is measured, so the picture and the strip know where it begins.
+                var keyboardPx by remember { mutableIntStateOf(0) }
+                val boxPx = constraints.maxHeight.toFloat()
+                val keyboardTop = if (keyboardOpen && keyboardPx > 0) boxPx - keyboardPx else null
+                // Asked of the machine only while the keyboard is out, once a frame.
+                val cursorRow = remember(generation, keyboardOpen) {
+                    if (keyboardOpen) machine.cursorRow() else null
+                }
                 Screen(
                     machine,
                     Modifier.fillMaxSize().pointerInput(Unit) {
                         detectTapGestures(onLongPress = { pasting = true })
                     },
                     generation,
+                    keyboardTop = keyboardTop,
+                    cursorRow = cursorRow,
                 )
                 DropdownMenu(expanded = pasting, onDismissRequest = { pasting = false }) {
                     DropdownMenuItem(
@@ -459,15 +471,32 @@ internal fun Emulator(
                     )
                 }
                 // Over the screen and nothing else: a pad that covered the status bar would hide
-                // the lamps, which are how you tell what the machine is doing.
-                key(released) { GamePad(machine, pad, shift) }
+                // the lamps, which are how you tell what the machine is doing. Not while the
+                // keyboard is out, which it would be under.
+                if (!keyboardOpen) key(released) { GamePad(machine, pad, shift) }
+                if (keyboardOpen) {
+                    key(released) {
+                        Keyboard(
+                            machine,
+                            shift,
+                            box = maxHeight.value,
+                            transparency = chrome.keyboardTransparency,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .onSizeChanged { keyboardPx = it.height },
+                        )
+                    }
+                }
                 if (!tipSeen) {
                     FirstRunTip(
                         onDismiss = {
                             tipSeen = true
                             onTipSeen()
                         },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        // Above the keyboard while it is out.
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = with(LocalDensity.current) { if (keyboardOpen) keyboardPx.toDp() else 0.dp }),
                     )
                 }
                 // The bar's message and Undo, over the screen while the bar is put away.
@@ -486,13 +515,6 @@ internal fun Emulator(
                 }
             }
             if (!chrome.railLeft) rail()
-            }
-
-            if (keyboardOpen) {
-                BarRule()
-                key(released) {
-                    Keyboard(machine, shift, column, reserved = BARS, modifier = Modifier.fillMaxWidth())
-                }
             }
 
             if (!chrome.statusHidden) BarRule()

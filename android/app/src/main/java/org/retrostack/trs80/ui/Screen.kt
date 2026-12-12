@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.IntSize
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
 import java.nio.ByteBuffer
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
@@ -54,7 +56,13 @@ private const val PIXEL_ASPECT = 0.52f
  * a second; on a phone that is a battery cost before it is a stutter.
  */
 @Composable
-fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
+fun Screen(
+    machine: Machine,
+    modifier: Modifier = Modifier,
+    generation: Long,
+    keyboardTop: Float? = null,
+    cursorRow: Int? = null,
+) {
     val bitmap = remember {
         Bitmap.createBitmap(Native.SCREEN_W, Native.FRAME_H, Bitmap.Config.ARGB_8888)
     }
@@ -80,33 +88,85 @@ fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
         val buffer: ByteBuffer = machine.drawInto()
         bitmap.copyPixelsFromBuffer(buffer)
 
-        drawTube(bitmap, surround)
+        val picture = pictureRect(size.width, size.height, keyboardTop)
+        drawTube(bitmap, surround, picture)
+        if (keyboardTop != null) stripFor(cursorRow, picture, keyboardTop)?.let { strip ->
+            drawStrip(bitmap, surround, strip, cursorRow!!, keyboardTop)
+        }
     }
 }
 
-/** Fit the picture into the box, letterboxed, with the machine's own dot shape. */
-private fun DrawScope.drawTube(bitmap: Bitmap, surround: Color) {
-    // The picture's logical size: one unit per emulated dot, squeezed horizontally. The
-    // extra texture rows are resolution and not geometry, so they do not appear here.
+/** The screen's rows of text: a character row is [Native.FRAME_H] / this rows of the texture. */
+private const val TEXT_ROWS = 16
+
+/**
+ * Where the picture goes in a box [w] by [h]: fitted with the machine's own dot shape and centred,
+ * then moved up out of the keyboard's way as far as the room above it allows, when [keyboardTop]
+ * says where a keyboard hovering over the box begins. On a tablet that is clear of it; on a phone
+ * on its side there is no room, and the keyboard covers the bottom of the picture.
+ */
+internal fun pictureRect(w: Float, h: Float, keyboardTop: Float?): Rect {
+    // The picture's logical size: one unit per emulated dot, squeezed horizontally. The extra
+    // texture rows are resolution and not geometry, so they do not appear here.
     val wantW = Native.SCREEN_W * PIXEL_ASPECT
     val wantH = Native.SCREEN_H.toFloat()
-    val scale = min(size.width / wantW, size.height / wantH)
-    val w = (wantW * scale).roundToInt()
-    val h = (wantH * scale).roundToInt()
-    val left = ((size.width - w) / 2).roundToInt()
-    val top = ((size.height - h) / 2).roundToInt()
+    val scale = min(w / wantW, h / wantH)
+    val pw = wantW * scale
+    val ph = wantH * scale
+    val left = (w - pw) / 2
+    val centred = (h - ph) / 2
+    val top = if (keyboardTop == null) centred else min(centred, max(0f, keyboardTop - ph))
+    return Rect(left, top, left + pw, top + ph)
+}
 
+/**
+ * Where the cursor's [row] is lifted to, just above the keyboard, when the keyboard covers it; null
+ * while the row is still in sight. At the picture's own scale and across, so it reads as that row
+ * of the screen lifted up.
+ */
+internal fun stripFor(row: Int?, picture: Rect, keyboardTop: Float): Rect? {
+    if (row == null || row !in 0 until TEXT_ROWS) return null
+    val rowH = picture.height / TEXT_ROWS
+    if (picture.top + (row + 1) * rowH <= keyboardTop) return null
+    val gap = rowH / 4
+    return Rect(picture.left, keyboardTop - gap - rowH, picture.right, keyboardTop - gap)
+}
+
+/** Fit the picture into [picture], with the surround around it. */
+private fun DrawScope.drawTube(bitmap: Bitmap, surround: Color, picture: Rect) {
     // Grey around, black within: the tube is black whatever the game draws, and in the black
     // letterbox it had no edge, so where the screen ended could not be seen. The grey is the
     // surround role, as the rail beside the screen is.
     drawRect(surround)
-    drawRect(Color.Black, topLeft = Offset(left.toFloat(), top.toFloat()), size = Size(w.toFloat(), h.toFloat()))
+    drawRect(Color.Black, topLeft = picture.topLeft, size = picture.size)
     drawImage(
         image = bitmap.asImageBitmap(),
         srcOffset = IntOffset.Zero,
         srcSize = IntSize(bitmap.width, bitmap.height),
-        dstOffset = IntOffset(left, top),
-        dstSize = IntSize(w, h),
+        dstOffset = IntOffset(picture.left.roundToInt(), picture.top.roundToInt()),
+        dstSize = IntSize(picture.width.roundToInt(), picture.height.roundToInt()),
+        filterQuality = FilterQuality.None,
+    )
+}
+
+/**
+ * The cursor's row, lifted into [strip] above the keyboard: a band of the surround from the strip to
+ * the keyboard, with a hairline along its top, and the row's own texture rows drawn into it. The same
+ * bitmap the picture is drawn from, so there is no second copy of the frame.
+ */
+private fun DrawScope.drawStrip(bitmap: Bitmap, surround: Color, strip: Rect, row: Int, keyboardTop: Float) {
+    val gap = keyboardTop - strip.bottom
+    val bandTop = strip.top - gap
+    drawRect(surround, topLeft = Offset(0f, bandTop), size = Size(size.width, keyboardTop - bandTop))
+    drawLine(Color.White.copy(alpha = 0.35f), Offset(0f, bandTop), Offset(size.width, bandTop), strokeWidth = 1f)
+    drawRect(Color.Black, topLeft = strip.topLeft, size = strip.size)
+    val rows = bitmap.height / TEXT_ROWS
+    drawImage(
+        image = bitmap.asImageBitmap(),
+        srcOffset = IntOffset(0, row * rows),
+        srcSize = IntSize(bitmap.width, rows),
+        dstOffset = IntOffset(strip.left.roundToInt(), strip.top.roundToInt()),
+        dstSize = IntSize(strip.width.roundToInt(), strip.height.roundToInt()),
         filterQuality = FilterQuality.None,
     )
 }

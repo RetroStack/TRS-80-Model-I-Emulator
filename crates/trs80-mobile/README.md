@@ -19,7 +19,7 @@ own Cargo workspace, so CI built neither copy. Here it is a member of the root w
 |---|---|
 | `keys` | the Model I keyboard as data: every matrix position, the layout an app draws, its families and shades, and which control is holding a key down |
 | `lamps` | the status row: which of the seven lamps is lit, at what level, and which is flashing with activity |
-| `pad` | the two-handed game pad over the screen: its mapping, kept as JSON and repaired when read, and the stick geometry that turns a thumb into matrix keys |
+| `pad` | the two-handed game pad over the screen and any game controller: up to six labelled buttons, a controller's 24 controls each bound to the pad's own, nothing or a key, and named profiles of all of it, kept as JSON and repaired when read; and the stick geometry and axis thresholds that turn a thumb or a stick into matrix keys |
 | `syntax` | one line of assembly as coloured runs, from the assembler's own reading of each word, flat so it can cross JNI and a C ABI |
 | `frame` | the screen as RGBA bytes: the phosphor colour, the scanline gaps and the cache that skips a frame nothing changed |
 | `audio` | the lock-free ring between the machine thread and the platform's real-time audio callback, and the port the audio thread pulls from without touching the machine |

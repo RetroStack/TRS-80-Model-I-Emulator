@@ -16,9 +16,9 @@ and a Compose app.
 | Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
 | Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification. With the printer set to capture, what it prints shows in Media. The RS-232 card is fitted but has nothing to plug into on a phone: what a program sends goes nowhere |
 | Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, Green Phosphor and Scanline Gaps |
-| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
-| Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |
-| Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
+| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them. It covers the bottom of the screen rather than taking a share of it, opaque or up to 50% see-through (Settings › Display), and when it covers the row the cursor is on, that row is drawn just above it |
+| Game pad | A joystick and up to six labelled buttons over the screen — SPACE and CLEAR by default. Any of them, and any control of a game controller, the D-pad, sticks and triggers included, can be given any key. Each mapping is a named profile, kept as it is edited and switched in Settings › Controls |
+| Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it. Its controls are one row of icons, each named when held |
 | Chat | A tab under the source where a model you choose — Claude, OpenAI, Gemini, Meta's Muse, OpenRouter, or Ollama on your own computer — reads the screen and memory, runs and steps the program, and edits the source, with an undo for its edits. It can be given the RetroStack plugin's skills, downloaded from GitHub and kept on the phone only when Download is pressed in its settings; Check for updates offers a newer version by its commit |
 | Paste | A long press on the screen pastes what was copied, typed into the machine at the ROM's pace; what a Model I has no key for is left out and counted |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back, into any drive the machine has or either deck it can select, with write-protect, rewind and a new blank disk; and a recorder on deck 0 that saves what CSAVE wrote into the library under a name of its own, never over a file |
@@ -52,6 +52,11 @@ The layout follows the desktop window's, after the RetroStack app Lectern.
   - at its right-hand end, More and Settings;
   - **More** holds every command, grouped as the desktop's menus (File, Machine, View, Help),
     each with its key. What does not fit on the bar is in it too.
+- **The rail** beside the screen folds the toolbar away and brings it back (its top button), and
+  the status bar (its bottom one).
+  - It is on the right unless Settings › Display puts it on the left.
+  - While the status bar is away, its message and Undo show over the top of the screen, and a dot
+    on the rail says a message is waiting.
 - **Settings** (the gear) has six pages: General, Machine, Display, Controls, Chat and About.
   - On a phone it is a list of pages. From 720 dp wide, the list is beside the page.
   - Each page says where its settings act: at once, at Save, or at Apply and Restart.
@@ -66,7 +71,8 @@ The layout follows the desktop window's, after the RetroStack app Lectern.
     printer;
   - **Debugger.**
 
-  It is a half-height sheet on a phone, and a column beside the screen from 1000 dp wide. Media
+  It is a column beside the screen wherever the picture keeps most of its size with it there:
+  every phone on its side, and every tablet. On a phone upright it is a half-height sheet. Media
   and Debug on the toolbar open it, and the drive and deck lamps open Storage.
 - **A hardware keyboard** has the desktop's Windows and Linux keys, Ctrl standing for ⌘:
   - **F1**–**F4** set the speed, **F5** resets, and **F6**/**F7** save and restore the state;
@@ -186,10 +192,9 @@ and is not:
 emulator -avd <name> -gpu host
 ```
 
-A tablet-shaped device is the one to pick — the machine is 64 × 16 characters, so it wants
-the width. With the drawn keyboard showing it takes about 45% of the height, which leaves
-the tube small on a short screen; the **Keys** button on the toolbar hides it and gives the
-picture the whole area. That is what it is for.
+Any shape will do. The machine is 64 × 16 characters, so a phone is best on its side, where the
+toolbar and the status bar fold away from the rail. The drawn keyboard covers the bottom of the
+screen rather than shrinking it; the **Keys** button on the toolbar hides it.
 
 ### Testing
 
@@ -232,7 +237,7 @@ crates/trs80-mobile/   The portable half, shared with the iOS app
     src/frame.rs     video RAM to RGBA: phosphor, scanlines
     src/lamps.rs     the seven status lamps: presence, and activity
     src/keys.rs      the Model I keyboard, as data
-    src/pad.rs       the game pad: its mapping, and where the thumb is pointing
+    src/pad.rs       the game pad: its profiles, a controller's keys, and where the thumb is pointing
     src/syntax.rs    one line of source, classified and coloured for the editor
     src/audio.rs     a lock-free ring to the audio device
 ```
@@ -269,6 +274,12 @@ the lamps are in the same order. It runs on the JVM, so it runs in a plain `./gr
   *drawn* and nothing about what is on it or what colour it is.
 * **The lamps.** Which lamp is lit, and whether it is flashing, is one table rather than
   two.
+* **The game pad and a game controller.** In `pad.rs`:
+  - what each control posts, a controller's "same as the pad" included;
+  - the stick's dead zone and diagonals, and when a trigger counts as pressed;
+  - the profiles, their names and their limits.
+
+  The app sends where the thumb is and which control moved, and draws what comes back.
 * **The chat.** `crates/trs80-chat` builds every request, reads every reply, runs the
   model's calls on the machine and keeps the transcript. The app carries the requests it is
   handed, adding the key only where a request names its header, and answers the model's reads

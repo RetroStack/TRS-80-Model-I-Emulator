@@ -402,7 +402,15 @@ as the skills; nothing is sent anywhere. A panic on the machine thread is also n
 The same emulator runs as an Android app and an iOS app, with the drawn keyboard, a game pad,
 the media library and the RetroStore, the assembler and its chat, and the debugger. Both are laid
 out as the desktop window is: Settings in pages, an inspector of Media, Storage and Debugger
-panes, and every command in More, with the desktop's keys on a hardware keyboard. Both are
+panes, and every command in More, with the desktop's keys on a hardware keyboard. On a phone on
+its side they keep the screen as large as they can:
+- the toolbar and the status bar fold away;
+- the drawn keyboard covers the bottom of the screen rather than taking a share of it, with the
+  cursor's row lifted above it;
+- the inspector sits beside the screen;
+- the editor's controls are one row of icons.
+
+Any control of the game pad, or of a game controller, can be given any key, in named profiles. Both are
 built from this repository: see [android/README.md](android/README.md) and
 [ios/README.md](ios/README.md) for what each does, how to build it and how it is tested.
 
@@ -420,7 +428,9 @@ they change.
 | The disks and tapes in the drives | yes, while the files are still there | no: the drives start empty; the library keeps the files |
 | ROM and character-generator files, folders | yes | none to name: the ROM is built in |
 | What the RS-232 card is plugged into | yes | nothing to plug it into |
-| The game pad's keys, and whether the drawn keyboard is out | no game pad or drawn keyboard | yes |
+| The game pad's profiles, each with its keys, its buttons' labels and a game controller's keys | no game pad | yes |
+| Whether the drawn keyboard is out, and how see-through it is | no drawn keyboard | yes |
+| Which of the toolbar and the status bar are folded away, and which side their buttons are on | neither folds away | yes |
 | The chat's provider, model and address | yes, as Save is pressed, when a settings file is kept | yes, as Save is pressed |
 | The chat's key | the system keyring | the Android Keystore or the iOS Keychain |
 

@@ -62,9 +62,13 @@ impl Button {
 
 /// How many buttons the right hand may have.
 ///
-/// One thumb, so more than a few is a pad you cannot use without looking at it — and looking
-/// at it is the thing a pad exists to avoid.
-pub const MAX_BUTTONS: usize = 4;
+/// Six, drawn never more than two high, so a thumb reaches each without looking: enough for a
+/// game that wants fire, jump and a few keys of its own, which four was not. The apps learn it
+/// from the pad's JSON rather than writing it down again.
+pub const MAX_BUTTONS: usize = 6;
+
+/// How long a button's label may be, in characters: what fits across a button.
+pub const LABEL_MAX: usize = 6;
 
 /// The pad, as it is configured.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -81,7 +85,7 @@ pub struct Pad {
     /// 10..=50 percent of the stick's radius.
     pub dead_zone: u8,
     pub stick: Stick,
-    /// `buttons[0]` is the **bottom** one, where the thumb rests.
+    /// `buttons[0]` is the one where the thumb rests.
     pub buttons: Vec<Button>,
 }
 
@@ -229,21 +233,36 @@ impl Pad {
         check(&mut self.stick.left, "left", d.stick.left, &mut fixed);
         check(&mut self.stick.right, "right", d.stick.right, &mut fixed);
 
-        self.buttons.truncate(MAX_BUTTONS);
+        if self.buttons.len() > MAX_BUTTONS {
+            fixed.push(format!(
+                "there were {} buttons, and a pad has at most {MAX_BUTTONS}",
+                self.buttons.len()
+            ));
+            self.buttons.truncate(MAX_BUTTONS);
+        }
         for (i, b) in self.buttons.iter_mut().enumerate() {
+            // Named as the sheet names them: by number, from the one under the thumb.
+            let which = format!("button {}", i + 1);
             if keys::from_code(b.code).is_none() {
-                // Named as the sheet names it: Bottom, Top, then by number.
-                let which = match i {
-                    0 => "the bottom button".to_string(),
-                    1 => "the top button".to_string(),
-                    n => format!("button {}", n + 1),
-                };
                 fixed.push(format!("{which} was set to {}, which is not a key", b.code));
                 *b = d
                     .buttons
                     .get(i)
                     .cloned()
                     .unwrap_or_else(|| Button::new(Key::Space));
+            }
+            let label = b.label.trim();
+            if label.is_empty() {
+                // Nothing printed on it: the key's own legend, as a new button has.
+                b.label = keys::label_of(b.code).unwrap_or("?").to_string();
+            } else if label.chars().count() > LABEL_MAX {
+                let cut: String = label.chars().take(LABEL_MAX).collect();
+                fixed.push(format!(
+                    "{which}'s label \"{label}\" was cut to \"{cut}\", {LABEL_MAX} characters"
+                ));
+                b.label = cut;
+            } else if label.len() != b.label.len() {
+                b.label = label.to_string();
             }
         }
         if self.buttons.is_empty() {
@@ -283,8 +302,27 @@ impl Pad {
                 .iter()
                 .map(|b| serde_json::json!({"code": b.code, "label": b.label}))
                 .collect::<Vec<_>>(),
+            // What the sheet may offer, so neither app writes the limits down again. Read only:
+            // a stored pad's are ignored.
+            "maxButtons": MAX_BUTTONS,
+            "labelMax": LABEL_MAX,
         })
         .to_string()
+    }
+
+    /// A button whose key was changed keeps its label only if the label was the person's own.
+    ///
+    /// A label still reading the old key's legend was never chosen, so it follows the key: a
+    /// button moved from SPACE to ENTER says ENTER. One somebody typed, "FIRE", stays FIRE.
+    /// Decided here rather than in each app's picker, which overwrote every label with the key's.
+    pub fn carry_labels(&mut self, before: &Pad) {
+        for (now, was) in self.buttons.iter_mut().zip(&before.buttons) {
+            let legend = keys::label_of(was.code);
+            if now.code != was.code && now.label == was.label && legend == Some(was.label.as_str())
+            {
+                now.label = keys::label_of(now.code).unwrap_or("?").to_string();
+            }
+        }
     }
 
     /// Read a stored pad back, taking whatever is there and defaulting the rest.
@@ -292,9 +330,17 @@ impl Pad {
     /// Never fails, for the reason [`Pad::repair`] gives. A blob that is not even JSON is a
     /// fresh default pad, which is the same thing a first run gets.
     pub fn from_json(text: &str) -> Pad {
+        Pad::from_json_noted(text).0
+    }
+
+    /// [`Pad::from_json`], and what the repair had to put right, for the person to be told.
+    ///
+    /// The notes were thrown away here and the repair run again on the repaired pad, which found
+    /// nothing, so "the saved game pad was put right" could never be said.
+    pub fn from_json_noted(text: &str) -> (Pad, Vec<String>) {
         let d = Pad::default();
         let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-            return d;
+            return (d, Vec::new());
         };
         let b = |k: &str, or: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(or);
         let n = |k: &str, or: u8| {
@@ -348,8 +394,8 @@ impl Pad {
             },
             buttons,
         };
-        pad.repair();
-        pad
+        let fixed = pad.repair();
+        (pad, fixed)
     }
 }
 
@@ -541,9 +587,9 @@ mod tests {
         );
     }
 
-    /// The repair says what it put right in the sheet's words: buttons are "Bottom" and "Top"
-    /// there, which the repair called "button 1" and "button 2", and a range is "20 to 100",
-    /// not Rust's "20..100".
+    /// The repair says what it put right in the sheet's words: buttons by number from the one
+    /// under the thumb, as the sheet names them now that they sit in a grid rather than a column
+    /// of two, and a range as "20 to 100", not Rust's "20..100".
     #[test]
     fn a_repair_names_buttons_as_the_sheet_does() {
         let mut p = Pad {
@@ -555,7 +601,7 @@ mod tests {
         assert!(
             fixed
                 .iter()
-                .any(|f| f.starts_with("the bottom button was set to 200")),
+                .any(|f| f.starts_with("button 1 was set to 200")),
             "{fixed:?}"
         );
         assert!(
@@ -617,6 +663,72 @@ mod tests {
         };
         assert!(p.validate().is_ok());
         assert_eq!(Pad::from_json(&p.to_json()), p);
+    }
+
+    /// Six buttons are kept and a seventh is not, with a note; labels are cut to what fits, a
+    /// blank one becomes the key's legend, and the notes reach whoever reads the pad back.
+    #[test]
+    fn buttons_and_labels_are_kept_to_what_the_pad_can_draw() {
+        let six: Vec<Button> = [Key::Z, Key::X, Key::C, Key::V, Key::B, Key::N]
+            .into_iter()
+            .map(Button::new)
+            .collect();
+        let mut p = Pad {
+            buttons: six.clone(),
+            ..Pad::default()
+        };
+        assert!(p.repair().is_empty(), "six is allowed");
+        p.buttons.push(Button::new(Key::M));
+        let fixed = p.repair();
+        assert_eq!(p.buttons, six);
+        assert!(fixed.iter().any(|f| f.contains("at most 6")), "{fixed:?}");
+
+        let blob = r#"{"buttons":[{"code":55,"label":"FIREBALL"},{"code":49,"label":"  "}]}"#;
+        let (p, fixed) = Pad::from_json_noted(blob);
+        assert_eq!(p.buttons[0].label, "FIREBA");
+        assert_eq!(p.buttons[1].label, "CLEAR");
+        assert!(
+            fixed.iter().any(|f| f.contains("button 1's label")),
+            "the notes are kept for the person: {fixed:?}"
+        );
+    }
+
+    /// A label that was only ever the key's legend follows a new key; one somebody chose stays.
+    #[test]
+    fn a_label_follows_its_key_unless_somebody_chose_it() {
+        let before = Pad {
+            buttons: vec![
+                Button::new(Key::Space),
+                Button {
+                    code: Key::Clear as u8,
+                    label: "FIRE".into(),
+                },
+            ],
+            ..Pad::default()
+        };
+        let mut now = before.clone();
+        now.buttons[0].code = Key::Enter as u8;
+        now.buttons[1].code = Key::Z as u8;
+        now.carry_labels(&before);
+        assert_eq!(now.buttons[0].label, "ENTER");
+        assert_eq!(now.buttons[1].label, "FIRE");
+
+        // A label changed along with the key is the new one, whatever it says.
+        let mut typed = before.clone();
+        typed.buttons[0] = Button {
+            code: Key::Enter as u8,
+            label: "GO".into(),
+        };
+        typed.carry_labels(&before);
+        assert_eq!(typed.buttons[0].label, "GO");
+    }
+
+    /// The limits travel with the pad, for the sheet to offer.
+    #[test]
+    fn the_pad_says_its_limits() {
+        let v: serde_json::Value = serde_json::from_str(&Pad::default().to_json()).unwrap();
+        assert_eq!(v["maxButtons"], MAX_BUTTONS);
+        assert_eq!(v["labelMax"], LABEL_MAX);
     }
 
     /// The picker can only offer keys the matrix has — and offers all of them.

@@ -12,10 +12,13 @@ impl Emu {
     ///
     /// Releases whatever the old one was holding first. A remapped button whose key was never
     /// let go would stick down for ever, and the only way out would be to restart the app.
+    ///
+    /// A button whose key changed and whose label was only the old key's legend takes the new
+    /// key's: see [`pad::Pad::carry_labels`].
     pub fn set_pad(&mut self, json: &str) -> Vec<String> {
         self.pad_release();
-        let mut next = pad::Pad::from_json(json);
-        let fixed = next.repair();
+        let (mut next, fixed) = pad::Pad::from_json_noted(json);
+        next.carry_labels(&self.pad);
         self.pad = next;
         fixed
     }

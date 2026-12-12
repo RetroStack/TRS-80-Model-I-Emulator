@@ -2521,3 +2521,37 @@ fn the_cursor_is_where_4020_points_or_nothing() {
     point(&e, 0x80);
     assert_eq!(settles(&e, None), None);
 }
+
+/// What the repair put right in a stored pad reaches the app, to be said: it was thrown away by a
+/// first repair and looked for again in a second, which found nothing.
+#[test]
+fn a_repaired_pad_says_what_was_put_right() {
+    let mut e = Emu::new(
+        MachineConfig::base_16k(),
+        temp_root("repair"),
+        Look::default(),
+    )
+    .unwrap();
+    let fixed = e.set_pad(r#"{"opacity":250,"buttons":[{"code":200,"label":"?"}]}"#);
+    assert!(fixed.iter().any(|f| f.contains("opacity")), "{fixed:?}");
+    assert!(fixed.iter().any(|f| f.starts_with("button 1")), "{fixed:?}");
+    assert!(
+        e.set_pad(&e.pad().to_json()).is_empty(),
+        "a sound pad needs nothing"
+    );
+}
+
+/// Moving a button to another key on the sheet moves its label with it, unless it was typed.
+#[test]
+fn a_button_moved_to_another_key_takes_that_keys_name() {
+    let mut e = Emu::new(
+        MachineConfig::base_16k(),
+        temp_root("labels"),
+        Look::default(),
+    )
+    .unwrap();
+    let mut p = e.pad().clone();
+    p.buttons[0].code = trs80_core::Key::Enter as u8;
+    e.set_pad(&p.to_json());
+    assert_eq!(e.pad().buttons[0].label, "ENTER");
+}

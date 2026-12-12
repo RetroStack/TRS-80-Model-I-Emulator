@@ -2,10 +2,13 @@ package org.retrostack.trs80.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
@@ -61,6 +64,7 @@ fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
     // screen reader is listening, and again with each new frame.
     val text = remember(generation) { lazy { machine.screenText() } }
     val screenName = stringResource(R.string.trs_80_screen)
+    val surround = surroundColor(isSystemInDarkTheme())
     Canvas(
         modifier.fillMaxSize().semantics {
             contentDescription = screenName
@@ -76,12 +80,12 @@ fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
         val buffer: ByteBuffer = machine.drawInto()
         bitmap.copyPixelsFromBuffer(buffer)
 
-        drawTube(bitmap)
+        drawTube(bitmap, surround)
     }
 }
 
 /** Fit the picture into the box, letterboxed, with the machine's own dot shape. */
-private fun DrawScope.drawTube(bitmap: Bitmap) {
+private fun DrawScope.drawTube(bitmap: Bitmap, surround: Color) {
     // The picture's logical size: one unit per emulated dot, squeezed horizontally. The
     // extra texture rows are resolution and not geometry, so they do not appear here.
     val wantW = Native.SCREEN_W * PIXEL_ASPECT
@@ -92,9 +96,11 @@ private fun DrawScope.drawTube(bitmap: Bitmap) {
     val left = ((size.width - w) / 2).roundToInt()
     val top = ((size.height - h) / 2).roundToInt()
 
-    // Black behind, not the app's surface: the area around the picture is the inside of a
-    // cabinet, and a light grey letterbox around a dark tube looks like a bug.
-    drawRect(Color.Black)
+    // Grey around, black within: the tube is black whatever the game draws, and in the black
+    // letterbox it had no edge, so where the screen ended could not be seen. The grey is the
+    // surround role, as the rail beside the screen is.
+    drawRect(surround)
+    drawRect(Color.Black, topLeft = Offset(left.toFloat(), top.toFloat()), size = Size(w.toFloat(), h.toFloat()))
     drawImage(
         image = bitmap.asImageBitmap(),
         srcOffset = IntOffset.Zero,

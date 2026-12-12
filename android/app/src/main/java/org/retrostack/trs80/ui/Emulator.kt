@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.VerticalDivider
@@ -409,7 +410,7 @@ internal fun Emulator(
             // at the ROM's pace. The bridge could always type, and nothing called it.
             var pasting by remember { mutableStateOf(false) }
             val clipboard = LocalClipboardManager.current
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(surroundColor(isSystemInDarkTheme()))) {
                 Screen(
                     machine,
                     Modifier.fillMaxSize().pointerInput(Unit) {

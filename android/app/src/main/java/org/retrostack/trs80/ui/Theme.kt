@@ -47,6 +47,7 @@ private val FALLBACK = mapOf(
     "flash" to (0xFF9E7400 to 0xFFFFC83C),
     "lamp_live" to (0xFF0A7A33 to 0xFF66FF88),
     "lamp_attention" to (0xFF7A1200 to 0xFFFF9048),
+    "surround" to (0xFF8E8E93 to 0xFF5C5C60),
     // The window's roles, Lectern's, which the desktop draws with too (`trs80_host::palette`).
     "window" to (0xFFECECEC to 0xFF1F1F21),
     "group" to (0xFFF7F7F7 to 0xFF2A2A2C),
@@ -140,6 +141,9 @@ private val Corners = Shapes(
 
 /** Activity. See the note above about why this is amber and not yellow. */
 fun flashColor(dark: Boolean): Color = role("flash", dark)
+
+/** Around the picture: the screen box and the rail beside it, so the black tube has an edge. */
+fun surroundColor(dark: Boolean): Color = role("surround", dark)
 
 /** The colour a lamp burns at, before activity is taken into account. */
 fun lampColor(level: Lamp.Level, dark: Boolean, onSurface: Color): Color = when (level) {

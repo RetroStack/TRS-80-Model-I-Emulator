@@ -25,6 +25,7 @@ enum Palette {
         "flash": (0xFF9E_7400, 0xFFFF_C83C),
         "lamp_live": (0xFF0A_7A33, 0xFF66_FF88),
         "lamp_attention": (0xFF7A_1200, 0xFFFF_9048),
+        "surround": (0xFF8E_8E93, 0xFF5C_5C60),
         // The window's roles, Lectern's, which the desktop draws with too (`trs80_host::palette`).
         "window": (0xFFEC_ECEC, 0xFF1F_1F21),
         "group": (0xFFF7_F7F7, 0xFF2A_2A2C),
@@ -74,6 +75,9 @@ enum Palette {
 
     /// Activity. See the note above about why this is amber and not yellow.
     static func flash(_ dark: Bool) -> Color { role("flash", dark: dark) }
+
+    /// Around the picture: the screen box and the rail beside it, so the black tube has an edge.
+    static let surround = adaptive("surround")
 
     /// The colour a lamp burns at, before activity is taken into account.
     static func lamp(_ level: Lamp.Level, dark: Bool) -> Color {

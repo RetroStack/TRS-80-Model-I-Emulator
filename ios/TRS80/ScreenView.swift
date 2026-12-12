@@ -54,7 +54,10 @@ struct ScreenView: View {
             // view's body reads, and a canvas that read nothing would never redraw.
             _ = generation
 
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            // Grey around, black within: the tube is black whatever the game draws, and in the
+            // black letterbox it had no edge, so where the screen ended could not be seen. The
+            // grey is the surround role, as the rail beside the screen is.
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Palette.surround))
             guard let image = makeImage() else { return }
 
             // Fit, letterboxed, with the machine's own dot shape.
@@ -71,6 +74,7 @@ struct ScreenView: View {
                 height: h
             )
 
+            context.fill(Path(rect), with: .color(.black))
             // `.interpolation(.none)` on the image itself, not on the context — a
             // `GraphicsContext` has no such property. A dot is a dot: smoothing turns the
             // block graphics into a grey smear, and it averages the scanline dimming —
@@ -80,9 +84,7 @@ struct ScreenView: View {
                 in: rect
             )
         }
-        // Black behind, not the app's background: the area around the picture is the
-        // inside of a cabinet, and a light letterbox around a dark tube looks like a bug.
-        .background(.black)
+        .background(Palette.surround)
         .accessibilityLabel("TRS-80 screen")
         .accessibilityValue(machine.screenText())
     }

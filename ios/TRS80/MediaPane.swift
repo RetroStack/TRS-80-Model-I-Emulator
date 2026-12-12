@@ -25,10 +25,14 @@ struct MediaPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // The tabs and Add a file share one row, 36 points tall.
             HStack {
                 MediaTabs(tab: $tab)
                 if tab == .library {
-                    Button("Add a file…", action: onPick).padding(.trailing, 16)
+                    Button("Add a file…", action: onPick)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .padding(.trailing, 12)
                 }
             }
             switch tab {
@@ -223,9 +227,9 @@ struct StoragePane: View {
         let offered = (cassette["takeName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? "recording.cas"
         HStack {
-            Text("Record").font(.readout).frame(width: 66, alignment: .leading)
+            Text("Record").font(.readout).frame(width: 56, alignment: .leading)
             Text(cassette["recordingLine"] as? String ?? "")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             if recording {
                 Button("Stop") {
@@ -233,6 +237,7 @@ struct StoragePane: View {
                     onChanged()
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
             } else {
                 Button("Record") {
                     if recordAsks(unsavedTake: unsaved, recording: recording) {
@@ -243,6 +248,7 @@ struct StoragePane: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
         .confirmationDialog(
@@ -313,22 +319,23 @@ struct StoragePane: View {
         actions: [(String, () -> Void)] = [],
         onEject: @escaping () -> Void
     ) -> some View {
-        HStack {
-            Text(title).font(.readout).frame(width: 66, alignment: .leading)
-            VStack(alignment: .leading) {
-                Text(label ?? "empty")
-                    .foregroundStyle(label == nil ? Color.secondary : Color.primary)
-                    .lineLimit(1)
-                if let extra {
-                    Text(extra).font(.caption).foregroundStyle(.secondary)
-                }
+        // One line: what is in it and where it is, then small buttons. The where was a second
+        // line under the name.
+        HStack(spacing: 6) {
+            Text(title).font(.readout).frame(width: 56, alignment: .leading)
+            Text(label ?? "empty")
+                .font(.subheadline)
+                .foregroundStyle(label == nil ? Color.secondary : Color.primary)
+                .lineLimit(1)
+            if let extra {
+                Text("· \(extra)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 0)
             ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                Button(action.0, action: action.1).buttonStyle(.borderless)
+                Button(action.0, action: action.1).buttonStyle(.borderless).controlSize(.small)
             }
             if label != nil {
-                Button("Eject", action: onEject).buttonStyle(.bordered)
+                Button("Eject", action: onEject).buttonStyle(.bordered).controlSize(.small)
             }
         }
     }
@@ -339,12 +346,12 @@ private struct MediaTabs: View {
     @Binding var tab: MediaTab
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach([(MediaTab.library, "Library"), (.store, "RetroStore")], id: \.1) { which, name in
+        HStack(spacing: 2) {
+            ForEach([(MediaTab.library, String(localized: "Library")), (.store, "RetroStore")], id: \.1) { which, name in
                 Button {
                     tab = which
                 } label: {
-                    TabLabel(name: name, selected: which == tab)
+                    TabLabel(name: name, selected: which == tab, height: 36)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(which == tab ? .isSelected : [])
@@ -422,17 +429,19 @@ struct LibraryRow: View {
     }
 
     var body: some View {
+        // About 40 points: the name over its size, then a small button. It was 60.
         HStack {
-            VStack(alignment: .leading) {
-                Text(file.lastPathComponent).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(file.lastPathComponent).font(.subheadline).lineLimit(1)
                 Text([size, media?.hint].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             // A disk or a tape goes where the bridge says a tap puts it, the first empty slot,
             // and the others are a menu away: it went into drive 0 or deck 0, whatever was there.
             if let action, let choice = action == .disk ? diskChoice : action == .tape ? tapeChoice : nil {
-                Button(choice.says) { onLoad(action, choice.into) }.buttonStyle(.bordered)
+                Button(choice.says) { onLoad(action, choice.into) }
+                    .buttonStyle(.bordered).controlSize(.small).lineLimit(1).fixedSize()
                 if choice.choosable {
                     Menu("Other…") {
                         ForEach(choice.targets, id: \.slot) { target in
@@ -441,7 +450,8 @@ struct LibraryRow: View {
                     }
                 }
             } else if let action, action == .program, let button = media?.button {
-                Button(button) { onLoad(action, 0) }.buttonStyle(.bordered)
+                Button(button) { onLoad(action, 0) }
+                    .buttonStyle(.bordered).controlSize(.small).lineLimit(1).fixedSize()
             } else if let action {
                 // A disk with no controller to put it in, or a tape with no deck.
                 Text(action == .disk ? "no floppy controller" : "no deck")
@@ -477,13 +487,20 @@ enum MediaTab {
 struct TabLabel: View {
     let name: String
     let selected: Bool
+    /// How tall the tab is: 44 in the editor's panel, less in the media pane's one row.
+    var height: CGFloat = 44
 
     var body: some View {
         Text(name)
+            // Smaller in the media pane's short row, and on one line: in a phone's column the names
+            // broke mid-word, "Li-brary".
+            .font(height < 44 ? .subheadline : .body)
             .fontWeight(selected ? .semibold : .regular)
+            .lineLimit(1)
+            .fixedSize()
             .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-            .padding(.horizontal, 8)
-            .frame(minHeight: 44)
+            .padding(.horizontal, height < 44 ? 6 : 8)
+            .frame(minHeight: height)
             .overlay(alignment: .bottom) {
                 if selected {
                     Rectangle().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 8)

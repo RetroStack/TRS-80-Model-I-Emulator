@@ -21,3 +21,19 @@ struct InspectorBesideTests {
         #expect(!inspectorBeside(boxW: 800, boxH: 0, column: inspectorColumn))
     }
 }
+
+/// The memory dump shows 16 bytes a row only where a whole line fits.
+struct DumpWidthTests {
+    @Test func aLineIsTheAddressTheBytesAndTheirCharacters() {
+        // Built as the pane builds it.
+        let line = hex4(0x3C00) + "  " + Array(repeating: "00", count: 16).joined(separator: " ") + "  "
+            + String(repeating: ".", count: 16)
+        #expect(line.count == dumpLine(16))
+        #expect(dumpLine(8) == 39)
+    }
+
+    @Test func sixteenBytesWhereTheyFitEightInAPhonesColumn() {
+        #expect(dumpWidth(600, char: 6.6) == 16)
+        #expect(dumpWidth(244, char: 6.6) == 8)
+    }
+}

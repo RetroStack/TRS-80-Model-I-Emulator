@@ -4,7 +4,6 @@ import android.view.InputDevice
 import androidx.annotation.StringRes
 import android.view.KeyEvent
 import org.json.JSONObject
-import kotlin.math.abs
 
 /**
  * What a hardware keyboard's keys press on this machine, as Rust says: the desktop's rules, so a
@@ -211,84 +210,84 @@ fun fromController(source: Int): Boolean =
     source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
         source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
 
-/** The drawn pad's button a controller's face button is: A is the bottom one, where the thumb rests. */
-fun padButtonOf(keyCode: Int): Int? = when (keyCode) {
-    KeyEvent.KEYCODE_BUTTON_A -> 0
-    KeyEvent.KEYCODE_BUTTON_B -> 1
-    KeyEvent.KEYCODE_BUTTON_X -> 2
-    KeyEvent.KEYCODE_BUTTON_Y -> 3
+/**
+ * The control a controller's key is, by its number in [Native.PadControl], or null for a key that
+ * is none of them. What each control presses is Rust's to decide, from how the pad binds it.
+ */
+fun padControlOf(keyCode: Int): Int? = when (keyCode) {
+    KeyEvent.KEYCODE_DPAD_UP -> Native.PadControl.DPAD_UP
+    KeyEvent.KEYCODE_DPAD_DOWN -> Native.PadControl.DPAD_DOWN
+    KeyEvent.KEYCODE_DPAD_LEFT -> Native.PadControl.DPAD_LEFT
+    KeyEvent.KEYCODE_DPAD_RIGHT -> Native.PadControl.DPAD_RIGHT
+    KeyEvent.KEYCODE_BUTTON_A -> Native.PadControl.A
+    KeyEvent.KEYCODE_BUTTON_B -> Native.PadControl.B
+    KeyEvent.KEYCODE_BUTTON_X -> Native.PadControl.X
+    KeyEvent.KEYCODE_BUTTON_Y -> Native.PadControl.Y
+    KeyEvent.KEYCODE_BUTTON_L1 -> Native.PadControl.LEFT_SHOULDER
+    KeyEvent.KEYCODE_BUTTON_R1 -> Native.PadControl.RIGHT_SHOULDER
+    KeyEvent.KEYCODE_BUTTON_L2 -> Native.PadControl.LEFT_TRIGGER
+    KeyEvent.KEYCODE_BUTTON_R2 -> Native.PadControl.RIGHT_TRIGGER
+    KeyEvent.KEYCODE_BUTTON_THUMBL -> Native.PadControl.LEFT_STICK_PRESS
+    KeyEvent.KEYCODE_BUTTON_THUMBR -> Native.PadControl.RIGHT_STICK_PRESS
+    KeyEvent.KEYCODE_BUTTON_START -> Native.PadControl.MENU
+    KeyEvent.KEYCODE_BUTTON_SELECT -> Native.PadControl.OPTIONS
     else -> null
 }
 
-/** How far a stick must lean before it counts: a resting stick is never quite centred. */
-const val STICK_DEAD_ZONE = 0.25f
+/**
+ * Whether a controller's key is the app's to take even when it is no control: every gamepad button
+ * but the one that opens the system's own (Mode, or Home). B among them, which would otherwise go
+ * on to be Back and could take the app away mid-game while bound to nothing.
+ */
+fun takenFromController(keyCode: Int): Boolean =
+    padControlOf(keyCode) != null ||
+        // `KeyEvent.isGamepadButton`'s two ranges, written out: it is not there to call in a test.
+        (keyCode in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_MODE && keyCode != KeyEvent.KEYCODE_BUTTON_MODE) ||
+        keyCode in KeyEvent.KEYCODE_BUTTON_1..KeyEvent.KEYCODE_BUTTON_16
 
 /**
- * A game controller as the drawn game pad: the D-pad, or failing that the hat or the left stick,
- * moves the pad's stick, and the face buttons are its buttons. [stick] and [button] are the
- * machine's pad calls; the stick is sent only when it moves.
+ * A game controller, passed on to the machine as it is: each key as the control it is, and its
+ * axes as they come. How a control is bound, the dead zone, which way a stick leans and when a
+ * trigger counts as pressed are all decided in Rust. [control] and [axes] are the machine's calls;
+ * a key held down repeats, and the axes move in steps too small to matter, so each is sent only
+ * when it changes.
  */
 class Controller(
-    private val stick: (dx: Float, dy: Float) -> Unit,
-    private val button: (index: Int, down: Boolean) -> Unit,
+    private val control: (control: Int, down: Boolean) -> Unit,
+    private val axes: (FloatArray) -> Unit,
 ) {
-    private val dpad = HashSet<Int>()
-    private val held = sortedSetOf<Int>()
-    private var axes = 0f to 0f
-    private var sent = 0f to 0f
+    private val held = HashSet<Int>()
+    private val sent = FloatArray(Native.PadControl.AXES)
 
-    /** A controller key. True when it is the D-pad or a face button. */
+    /** A controller key. True when the app takes it: see [takenFromController]. */
     fun key(keyCode: Int, down: Boolean): Boolean {
-        padButtonOf(keyCode)?.let {
-            if (down) held += it else held -= it
-            button(it, down)
-            return true
+        val c = padControlOf(keyCode) ?: return takenFromController(keyCode)
+        if (down != c in held) {
+            if (down) held += c else held -= c
+            control(c, down)
         }
-        if (keyCode !in DPAD) return false
-        if (down) dpad += keyCode else dpad -= keyCode
-        update()
         return true
     }
 
-    /** The hat and the left stick, each from -1 to 1 and negative up. The hat wins when it leans. */
-    fun motion(hatX: Float, hatY: Float, x: Float, y: Float) {
-        axes = if (abs(hatX) > 0.5f || abs(hatY) > 0.5f) hatX to hatY else dead(x) to dead(y)
-        update()
+    /**
+     * The axes, as [Native.nativePadAxes] takes them: the left stick's across and down, the
+     * right's, the hat's, then each trigger.
+     */
+    fun motion(values: FloatArray) {
+        if (values.contentEquals(sent)) return
+        values.copyInto(sent, endIndex = minOf(values.size, sent.size))
+        axes(sent.copyOf())
     }
 
-    /** Back to the middle with nothing pressed: the window lost the controller. */
+    /** Nothing held: the window lost the controller. The machine lets go of its keys itself. */
     fun release() {
         held.toList().forEach {
             held -= it
-            button(it, false)
+            control(it, false)
         }
-        dpad.clear()
-        axes = 0f to 0f
-        update()
-    }
-
-    private fun update() {
-        val now = if (dpad.isEmpty()) {
-            axes
-        } else {
-            fun held(k: Int) = if (k in dpad) 1f else 0f
-            (held(KeyEvent.KEYCODE_DPAD_RIGHT) - held(KeyEvent.KEYCODE_DPAD_LEFT)) to
-                (held(KeyEvent.KEYCODE_DPAD_DOWN) - held(KeyEvent.KEYCODE_DPAD_UP))
+        if (sent.any { it != 0f }) {
+            sent.fill(0f)
+            axes(sent.copyOf())
         }
-        if (now != sent) {
-            sent = now
-            stick(now.first, now.second)
-        }
-    }
-
-    private fun dead(v: Float) = if (abs(v) < STICK_DEAD_ZONE) 0f else v
-
-    private companion object {
-        val DPAD = setOf(
-            KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            KeyEvent.KEYCODE_DPAD_RIGHT,
-        )
     }
 }

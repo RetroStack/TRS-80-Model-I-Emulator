@@ -112,10 +112,10 @@ class MainActivity : ComponentActivity() {
     /** What a hardware keyboard holds down in the machine: see [HardwareKeyboard]. */
     private val keyboard = HardwareKeyboard { code, down -> machine?.key(code, down) }
 
-    /** A game controller, as the drawn game pad: see [Controller]. */
+    /** A game controller, each control pressing what the pad's profile gives it: see [Controller]. */
     private val controller = Controller(
-        stick = { dx, dy -> machine?.padStick(dx, dy) },
-        button = { index, down -> machine?.padButton(index, down) },
+        control = { c, down -> machine?.padControl(c, down) },
+        axes = { values -> machine?.padAxes(values) },
     )
 
     /** What each key presses, asked of the machine once and again after it changes. */
@@ -318,14 +318,25 @@ class MainActivity : ComponentActivity() {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
     }
 
-    /** A controller's hat and left stick, as the pad's stick. */
+    /**
+     * A controller's sticks, hat and triggers, as they are: Rust decides what each lean presses.
+     * The right stick is Z and RZ on nearly every controller Android knows; a trigger is reported
+     * as its own axis by some and as the brake or the gas by others, so the further of the two.
+     */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (machine != null && fromController(event.source) && event.action == MotionEvent.ACTION_MOVE) {
+            fun axis(a: Int) = event.getAxisValue(a)
             controller.motion(
-                event.getAxisValue(MotionEvent.AXIS_HAT_X),
-                event.getAxisValue(MotionEvent.AXIS_HAT_Y),
-                event.getAxisValue(MotionEvent.AXIS_X),
-                event.getAxisValue(MotionEvent.AXIS_Y),
+                floatArrayOf(
+                    axis(MotionEvent.AXIS_X),
+                    axis(MotionEvent.AXIS_Y),
+                    axis(MotionEvent.AXIS_Z),
+                    axis(MotionEvent.AXIS_RZ),
+                    axis(MotionEvent.AXIS_HAT_X),
+                    axis(MotionEvent.AXIS_HAT_Y),
+                    maxOf(axis(MotionEvent.AXIS_LTRIGGER), axis(MotionEvent.AXIS_BRAKE)),
+                    maxOf(axis(MotionEvent.AXIS_RTRIGGER), axis(MotionEvent.AXIS_GAS)),
+                ),
             )
             return true
         }

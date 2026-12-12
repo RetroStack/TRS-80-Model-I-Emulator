@@ -126,15 +126,15 @@ class HardwareKeysTest {
         assertNull("Shift is Save as on the desktop", editorKeyOf(KeyEvent.KEYCODE_S, command = true, shift = true))
     }
 
-    private val sticks = mutableListOf<Pair<Float, Float>>()
-    private val buttons = mutableListOf<Pair<Int, Boolean>>()
+    private val controls = mutableListOf<Pair<Int, Boolean>>()
+    private val axes = mutableListOf<List<Float>>()
     private val controller = Controller(
-        stick = { dx, dy -> sticks += dx to dy },
-        button = { i, down -> buttons += i to down },
+        control = { c, down -> controls += c to down },
+        axes = { values -> axes += values.toList() },
     )
 
     @Test
-    fun `a controller's D-pad is the pad's stick, and a keyboard's arrows are not`() {
+    fun `a controller's D-pad is its own, and a keyboard's arrows are not`() {
         assertTrue(fromController(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_DPAD))
         assertTrue(fromController(InputDevice.SOURCE_JOYSTICK))
         assertFalse(fromController(InputDevice.SOURCE_KEYBOARD))
@@ -143,27 +143,52 @@ class HardwareKeysTest {
         controller.key(KeyEvent.KEYCODE_DPAD_RIGHT, true)
         controller.key(KeyEvent.KEYCODE_DPAD_UP, true)
         controller.key(KeyEvent.KEYCODE_DPAD_RIGHT, false)
-        controller.key(KeyEvent.KEYCODE_DPAD_UP, false)
-        assertEquals(listOf(1f to 0f, 1f to -1f, 0f to -1f, 0f to 0f), sticks)
+        assertEquals(
+            listOf(
+                Native.PadControl.DPAD_RIGHT to true,
+                Native.PadControl.DPAD_UP to true,
+                Native.PadControl.DPAD_RIGHT to false,
+            ),
+            controls,
+        )
     }
 
+    /** Every control a controller has reaches Rust as its own number, so any of them can be bound. */
     @Test
-    fun `the stick moves only past its dead zone, and the hat wins when it leans`() {
-        controller.motion(0f, 0f, 0.1f, -0.1f)
-        assertTrue("a resting stick sends nothing", sticks.isEmpty())
-        controller.motion(0f, 0f, 0.8f, 0f)
-        controller.motion(0f, 1f, 0.8f, 0f)
-        controller.release()
-        assertEquals(listOf(0.8f to 0f, 0f to 1f, 0f to 0f), sticks)
+    fun `every control is its own number`() {
+        val keys = listOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+            KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
+        )
+        assertEquals((0 until 16).toList(), keys.map { padControlOf(it) })
     }
 
+    /**
+     * A gamepad button bound to nothing is still the app's: B would otherwise be Back. The button
+     * that opens the system's own is left to it, and a key held down is sent once.
+     */
     @Test
-    fun `face buttons are the pad's buttons, and a lost window lets them go`() {
-        assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_A, true))
+    fun `every gamepad button is taken but the system's own`() {
         assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_B, true))
-        assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_A, false))
-        assertFalse("not the pad's", controller.key(KeyEvent.KEYCODE_BUTTON_START, true))
+        assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_B, true))
+        assertTrue("no control, still taken", controller.key(KeyEvent.KEYCODE_BUTTON_C, true))
+        assertFalse(controller.key(KeyEvent.KEYCODE_BUTTON_MODE, true))
+        assertFalse("a keyboard key", controller.key(KeyEvent.KEYCODE_Q, true))
+        assertEquals(listOf(Native.PadControl.B to true), controls)
+    }
+
+    /** The axes go as they are, only when they change, and a lost window puts them back to rest. */
+    @Test
+    fun `the axes are sent as they come, and a lost window lets everything go`() {
+        val leaning = floatArrayOf(0.8f, 0f, 0f, 0f, 0f, 0f, 0f, 0.6f)
+        controller.motion(leaning)
+        controller.motion(leaning.copyOf())
+        controller.key(KeyEvent.KEYCODE_BUTTON_A, true)
         controller.release()
-        assertEquals(listOf(0 to true, 1 to true, 0 to false, 1 to false), buttons)
+        assertEquals(listOf(leaning.toList(), List(8) { 0f }), axes)
+        assertEquals(listOf(Native.PadControl.A to true, Native.PadControl.A to false), controls)
     }
 }

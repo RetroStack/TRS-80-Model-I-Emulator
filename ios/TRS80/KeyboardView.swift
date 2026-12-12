@@ -105,18 +105,20 @@ func keyboardHeight(cap: Double, rows: Int) -> Double {
     keyboardEdges + Double(rows) * cap + Double(rows - 1) * rowGap
 }
 
-/// How tall a cap is, in points, in a column `column` points tall of which `reserved` goes to the
-/// bars.
+/// How much of the screen box the keyboard may cover, at most, while caps can still shrink.
+let keyboardShare = 0.55
+
+/// How tall a cap is, in points, for a keyboard hovering over a screen box `box` points tall.
 ///
-/// Fixed at 44 pt the keyboard took about 250, and on a phone on its side it left the emulated
-/// screen 0 to 75 pt tall, about 28 on an iPhone 15. Now the keyboard takes at most 45% of the
-/// column, and never so much that the screen keeps less than 35% of it, down to caps a finger
-/// still hits; below that it is put away rather than shrunk further.
+/// The keyboard is laid over the screen rather than under it, so it takes nothing from the
+/// picture: docked under it, on a phone on its side, it left the picture 0 to 75 pt tall, about 28
+/// on an iPhone 15. It covers at most `keyboardShare` of the box, down to caps a finger still
+/// hits; the row the cursor is on is lifted above it whenever it covers that row.
 ///
 /// On a screen `width` points wide, from 700 up, a cap may grow with the width to 64 pt: fixed at
 /// 44 on an iPad, the caps were wide and short, with black bands either side.
-func capHeight(column: Double, reserved: Double, rows: Int, width: Double = 0) -> Double {
-    let budget = min(column * 0.45, column * 0.65 - reserved) - 0.5
+func overlayCapHeight(box: Double, rows: Int, width: Double = 0) -> Double {
+    let budget = box * keyboardShare - 0.5
     let most = width >= 700 ? min(64, max(maxCap, width / 16)) : maxCap
     return min(max((budget - keyboardHeight(cap: 0, rows: rows)) / Double(rows), minCap), most)
 }
@@ -125,14 +127,17 @@ func capHeight(column: Double, reserved: Double, rows: Int, width: Double = 0) -
 /// usable picture both, which is a phone on its side. Chosen once; the toggle is kept after that.
 func startsWithKeyboard(column: Double) -> Bool { column >= 480 }
 
+/// The drawn keyboard, hovering over a screen box `box` points tall, `transparency` percent
+/// see-through. Every touch inside its rectangle is its own.
 struct KeyboardView: View {
     let machine: Machine
     let shift: ShiftLatch
-    /// The height of the column the machine is drawn in, and what its bars take of it.
-    let column: Double
-    let reserved: Double
+    /// The height of the screen box the keyboard hovers over.
+    let box: Double
     /// The column's width, which lets the caps grow on a wide screen.
     var width = 0.0
+    /// How see-through it is, in percent: 0 to 50.
+    var transparency = 0
 
     @State private var layout = KeyLayout.Layout(width: 1, rows: [], palette: KeyLayout.deadLayoutPalette)
     @State private var held: Set<Int32> = []
@@ -140,9 +145,7 @@ struct KeyboardView: View {
     private var shifted: Bool { shift.on }
 
     var body: some View {
-        let capTall = capHeight(
-            column: column, reserved: reserved, rows: max(layout.rows.count, 1), width: width
-        )
+        let capTall = overlayCapHeight(box: box, rows: max(layout.rows.count, 1), width: width)
         VStack(spacing: 3) {
             ForEach(Array(layout.rows.enumerated()), id: \.offset) { _, row in
                 GeometryReader { geometry in
@@ -190,6 +193,9 @@ struct KeyboardView: View {
         .background(layout.palette.panel)
         .padding(3)
         .background(layout.palette.case_)
+        .opacity(1 - Double(min(max(transparency, 0), 50)) / 100)
+        // The keyboard's rectangle is the keyboard's, gaps and rim included.
+        .contentShape(Rectangle())
         .task {
             if layout.rows.isEmpty { layout = KeyLayout.keyboard() }
         }

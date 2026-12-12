@@ -21,4 +21,6 @@ enum Stored {
     static let statusHidden = "statusHidden"
     /// Which side of the screen holds the buttons that put them away: "left" or "right".
     static let railSide = "railSide"
+    /// How see-through the drawn keyboard is, in percent.
+    static let keyboardTransparency = "keyboardTransparency"
 }

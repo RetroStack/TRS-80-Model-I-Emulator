@@ -281,6 +281,8 @@ struct DisplayPage: View {
     @Binding var look: Look
     /// The buttons that put the toolbar and the status bar away, on the left rather than the right.
     @Binding var railLeft: Bool
+    /// How see-through the drawn keyboard is, in percent.
+    @Binding var keyboardTransparency: Int
 
     var body: some View {
         Form {
@@ -307,6 +309,24 @@ struct DisplayPage: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
+                }
+                // Opaque unless asked otherwise, and never past half: the keyboard hovers over the
+                // screen, and a little of the screen through it can help, where much more loses
+                // the caps.
+                VStack(alignment: .leading, spacing: 4) {
+                    InfoRow(
+                        title: String(localized: "Keyboard Transparency"),
+                        info: String(localized: "How much of the screen shows through the drawn keyboard where it hovers over it, up to half.")
+                    ) {
+                        Text("\(keyboardTransparency)%").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(get: { Double(keyboardTransparency) }, set: { keyboardTransparency = Int($0.rounded()) }),
+                        in: 0...50,
+                        step: 5
+                    )
+                    .accessibilityLabel(String(localized: "Keyboard Transparency"))
+                    .accessibilityValue("\(keyboardTransparency)%")
                 }
             } header: { ScopeLine(page: .display) }
         }

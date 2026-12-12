@@ -43,10 +43,44 @@ struct LiveScreen: View {
     }
 }
 
+/// The screen's rows of text: a character row is `Native.frameHeight` / this rows of the texture.
+private let textRows = 16
+
+/// Where the picture goes in a box of `size`: fitted with the machine's own dot shape and centred,
+/// then moved up out of the keyboard's way as far as the room above it allows, when `keyboardTop`
+/// says where a keyboard hovering over the box begins. On an iPad that is clear of it; on a phone
+/// on its side there is no room, and the keyboard covers the bottom of the picture.
+func pictureRect(in size: CGSize, keyboardTop: CGFloat?) -> CGRect {
+    let wantWidth = CGFloat(Native.frameWidth) * Native.pixelAspect
+    // Half the texture rows are the scanline resolution rather than geometry.
+    let wantHeight = CGFloat(Native.frameHeight) / 2
+    let scale = min(size.width / wantWidth, size.height / wantHeight)
+    let w = wantWidth * scale
+    let h = wantHeight * scale
+    let centred = (size.height - h) / 2
+    let top = keyboardTop.map { min(centred, max(0, $0 - h)) } ?? centred
+    return CGRect(x: (size.width - w) / 2, y: top, width: w, height: h)
+}
+
+/// Where the cursor's `row` is lifted to, just above the keyboard, when the keyboard covers it; nil
+/// while the row is still in sight. At the picture's own scale and across, so it reads as that row
+/// of the screen lifted up.
+func stripFor(row: Int?, picture: CGRect, keyboardTop: CGFloat) -> CGRect? {
+    guard let row, (0..<textRows).contains(row) else { return nil }
+    let rowHeight = picture.height / CGFloat(textRows)
+    if picture.minY + CGFloat(row + 1) * rowHeight <= keyboardTop { return nil }
+    let gap = rowHeight / 4
+    return CGRect(x: picture.minX, y: keyboardTop - gap - rowHeight, width: picture.width, height: rowHeight)
+}
+
 struct ScreenView: View {
     let machine: Machine
     /// Bumped whenever the picture moved, which is what makes this redraw.
     let generation: UInt64
+    /// Where a keyboard hovering over the screen begins, in this view's points, while it is out.
+    var keyboardTop: CGFloat? = nil
+    /// The row the ROM's cursor is on, lifted above the keyboard when the keyboard covers it.
+    var cursorRow: Int? = nil
 
     var body: some View {
         Canvas(rendersAsynchronously: false) { context, size in
@@ -60,20 +94,7 @@ struct ScreenView: View {
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Palette.surround))
             guard let image = makeImage() else { return }
 
-            // Fit, letterboxed, with the machine's own dot shape.
-            let wantWidth = CGFloat(Native.frameWidth) * Native.pixelAspect
-            // Half the texture rows are the scanline resolution rather than geometry.
-            let wantHeight = CGFloat(Native.frameHeight) / 2
-            let scale = min(size.width / wantWidth, size.height / wantHeight)
-            let w = wantWidth * scale
-            let h = wantHeight * scale
-            let rect = CGRect(
-                x: (size.width - w) / 2,
-                y: (size.height - h) / 2,
-                width: w,
-                height: h
-            )
-
+            let rect = pictureRect(in: size, keyboardTop: keyboardTop)
             context.fill(Path(rect), with: .color(.black))
             // `.interpolation(.none)` on the image itself, not on the context — a
             // `GraphicsContext` has no such property. A dot is a dot: smoothing turns the
@@ -83,6 +104,21 @@ struct ScreenView: View {
                 Image(decorative: image, scale: 1).interpolation(.none),
                 in: rect
             )
+
+            // The cursor's row, lifted above the keyboard: a band of the surround from the strip
+            // to the keyboard with a hairline along its top, and the row's own texture rows,
+            // cropped from the same image rather than a second copy of the frame.
+            if let top = keyboardTop, let row = cursorRow, let strip = stripFor(row: row, picture: rect, keyboardTop: top) {
+                let gap = top - strip.maxY
+                let band = CGRect(x: 0, y: strip.minY - gap, width: size.width, height: top - strip.minY + gap)
+                context.fill(Path(band), with: .color(Palette.surround))
+                context.fill(Path(CGRect(x: 0, y: band.minY, width: size.width, height: 1)), with: .color(.white.opacity(0.35)))
+                context.fill(Path(strip), with: .color(.black))
+                let rows = Native.frameHeight / textRows
+                if let line = image.cropping(to: CGRect(x: 0, y: row * rows, width: Native.frameWidth, height: rows)) {
+                    context.draw(Image(decorative: line, scale: 1).interpolation(.none), in: strip)
+                }
+            }
         }
         .background(Palette.surround)
         .accessibilityLabel("TRS-80 screen")

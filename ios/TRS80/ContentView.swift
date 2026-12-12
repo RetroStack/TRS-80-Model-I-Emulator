@@ -26,6 +26,11 @@ struct ContentView: View {
     @AppStorage(Stored.toolbarHidden) private var toolbarHidden = false
     @AppStorage(Stored.statusHidden) private var statusHidden = false
     @AppStorage(Stored.railSide) private var railSide = "right"
+    /// How see-through the drawn keyboard is, in percent: 0 to 50, opaque by default.
+    @AppStorage(Stored.keyboardTransparency) private var keyboardTransparency = 0
+    /// The screen box's height, and the keyboard's over it, measured: where the keyboard begins.
+    @State private var boxHeight = 400.0
+    @State private var keyboardTall = 0.0
     /// The height the machine's column was given, measured.
     @State private var columnHeight = 800.0
     @State private var columnWidth = 800.0
@@ -268,15 +273,6 @@ struct ContentView: View {
                 if railSide != "left" { rail }
             }
 
-            if keyboardShown {
-                BarRule()
-                KeyboardView(
-                    machine: machine, shift: shift, column: columnHeight, reserved: Self.bars,
-                    width: columnWidth
-                )
-                    .id(machine.released)
-            }
-
             if !statusHidden { BarRule(); statusBar }
         }
         .ignoresSafeArea(.keyboard)
@@ -340,7 +336,15 @@ struct ContentView: View {
     /// status bar's message while the bar is away.
     private var screenBox: some View {
             ZStack(alignment: .topTrailing) {
-                ScreenView(machine: machine, generation: clock.generation)
+                // The keyboard hovers over the bottom of the screen rather than shrinking it, and
+                // the row the cursor is on is lifted above it whenever it covers that row.
+                ScreenView(
+                    machine: machine,
+                    generation: clock.generation,
+                    keyboardTop: keyboardShown && keyboardTall > 0 ? boxHeight - keyboardTall : nil,
+                    // Asked of the machine only while the keyboard is out.
+                    cursorRow: keyboardShown ? machine.cursorRow() : nil
+                )
                     // A long press offers Paste: what was copied is typed into the machine at
                     // the ROM's pace. The bridge could always type, and nothing called it.
                     .contextMenu {
@@ -355,13 +359,27 @@ struct ContentView: View {
                 // Over the screen and nothing else: a pad that covered the status bar would
                 // hide the lamps, which are how you tell what the machine is doing.
                 // Drawn afresh when every key is let go at once, so nothing is left drawn held.
-                GamePadView(machine: machine, pad: pad, shift: shift)
-                    .id(machine.released)
+                // Not while the keyboard is out, which it would be under.
+                if !keyboardShown {
+                    GamePadView(machine: machine, pad: pad, shift: shift)
+                        .id(machine.released)
+                }
                 if machine.status.paused {
                     PausedChip { machine.resume() }
                 }
+                if keyboardShown {
+                    KeyboardView(
+                        machine: machine, shift: shift, box: boxHeight, width: columnWidth,
+                        transparency: keyboardTransparency
+                    )
+                    .id(machine.released)
+                    .onGeometryChange(for: Double.self) { $0.size.height } action: { keyboardTall = $0 }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
                 if !tipSeen {
+                    // Above the keyboard while it is out.
                     FirstRunTip { tipSeen = true }
+                        .padding(.bottom, keyboardShown ? keyboardTall : 0)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 if statusHidden {
@@ -378,6 +396,10 @@ struct ContentView: View {
             // The pad is drawn over the screen and kept to it: on a short screen it spilled
             // over the toolbar.
             .clipped()
+            .onGeometryChange(for: Double.self) { $0.size.height } action: { boxHeight = $0 }
+            // The pad goes under the keyboard while it is out, and lets go of what it held: a
+            // thumb on it as it went would otherwise hold its key down for ever.
+            .onChange(of: keyboardShown) { _, out in if out { machine.padRelease() } }
     }
 
     /// The recent messages, from a tap on the bar's message or the chip that stands in for it.
@@ -399,9 +421,6 @@ struct ContentView: View {
             )
     }
 
-    /// What the toolbar, the status bar and the rules between take from the machine's column, in
-    /// points: the rest is shared by the screen and the drawn keyboard.
-    private static let bars = 110.0
 
     // MARK: - Actions
 
@@ -482,7 +501,8 @@ struct ContentView: View {
                     get: { Look(green: green, scanlines: scanlines) },
                     set: { green = $0.green; scanlines = $0.scanlines }
                 ),
-                railLeft: Binding(get: { railSide == "left" }, set: { railSide = $0 ? "left" : "right" })
+                railLeft: Binding(get: { railSide == "left" }, set: { railSide = $0 ? "left" : "right" }),
+                keyboardTransparency: $keyboardTransparency
             )
         case .controls:
             ControlsPage(machine: machine, pad: $pad)

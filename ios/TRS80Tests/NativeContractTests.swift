@@ -473,6 +473,18 @@ struct NativeContractTests {
         #expect(try Self.app("KeyboardView.swift").contains("let shiftCode: Int32 = \(shift)"))
     }
 
+    /// How see-through the drawn keyboard may be is the range the library names: the Display
+    /// page's slider and the keyboard's clamp both.
+    @Test("The keyboard's transparency range is the library's")
+    func keyboardTransparencyRange() throws {
+        let keys = try Self.shared("src/keys.rs")
+        let pattern = try Regex(#"pub const KEYBOARD_TRANSPARENCY: std::ops::RangeInclusive<u8> = (\d+)..=(\d+);"#)
+        let match = try #require(keys.firstMatch(of: pattern), "keys.rs names no KEYBOARD_TRANSPARENCY")
+        let lo = try #require(match.output[1].substring), hi = try #require(match.output[2].substring)
+        #expect(try Self.app("SettingsView.swift").contains("in: \(lo)...\(hi),"), "the slider is not \(lo)...\(hi)")
+        #expect(try Self.app("KeyboardView.swift").contains("max(transparency, \(lo)), \(hi))"), "the clamp is not \(lo), \(hi)")
+    }
+
     /// The screen's pixel aspect is the core's and the sound's rate the library's: a rate that
     /// differed would play every note at the wrong pitch, with nothing said.
     @Test("The pixel aspect and the sample rate are the library's")

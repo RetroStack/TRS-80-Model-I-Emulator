@@ -16,4 +16,9 @@ enum Stored {
     static let keyboard = "keyboard"
     /// Whether the first-run tip has been dismissed.
     static let tipSeen = "tipSeen"
+    /// Whether the toolbar and the status bar are put away.
+    static let toolbarHidden = "toolbarHidden"
+    static let statusHidden = "statusHidden"
+    /// Which side of the screen holds the buttons that put them away: "left" or "right".
+    static let railSide = "railSide"
 }

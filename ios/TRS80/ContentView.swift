@@ -22,6 +22,10 @@ struct ContentView: View {
     @AppStorage(Stored.keyboard) private var keyboardChoice = 0
     /// Whether the first-run tip has been dismissed: shown on the first launch, then never again.
     @AppStorage(Stored.tipSeen) private var tipSeen = false
+    /// Whether the toolbar and the status bar are put away, and which side their buttons are on.
+    @AppStorage(Stored.toolbarHidden) private var toolbarHidden = false
+    @AppStorage(Stored.statusHidden) private var statusHidden = false
+    @AppStorage(Stored.railSide) private var railSide = "right"
     /// The height the machine's column was given, measured.
     @State private var columnHeight = 800.0
     @State private var columnWidth = 800.0
@@ -256,6 +260,50 @@ struct ContentView: View {
     /// The machine: the toolbar, the screen, the drawn keyboard and the status bar.
     private var machineColumn: some View {
         VStack(spacing: 0) {
+            if !toolbarHidden { toolbar; BarRule() }
+
+            HStack(spacing: 0) {
+                if railSide == "left" { rail }
+                screenBox
+                if railSide != "left" { rail }
+            }
+
+            if keyboardShown {
+                BarRule()
+                KeyboardView(
+                    machine: machine, shift: shift, column: columnHeight, reserved: Self.bars,
+                    width: columnWidth
+                )
+                    .id(machine.released)
+            }
+
+            if !statusHidden { BarRule(); statusBar }
+        }
+        .ignoresSafeArea(.keyboard)
+        // Holds the hardware keyboard's focus while nothing is over the screen. Typing on an
+        // iPad's keyboard did nothing.
+        .background(KeyCatcher(input: hardware, active: keysActive).allowsHitTesting(false))
+        .background(Color(.systemBackground))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            columnHeight = $0.height
+            columnWidth = $0.width
+        }
+    }
+
+    /// The strip beside the screen that puts the toolbar and the status bar away, on the side
+    /// Settings › Display names.
+    private var rail: some View {
+        RailView(
+            plan: .of(toolbarHidden: toolbarHidden, statusHidden: statusHidden, railLeft: railSide == "left"),
+            statusHidden: statusHidden,
+            waiting: machine.message != nil || machine.undo != nil,
+            failed: machine.message?.failed == true,
+            onToolbar: { toolbarHidden.toggle() },
+            onStatus: { statusHidden.toggle() }
+        )
+    }
+
+    private var toolbar: some View {
             ToolbarView(
                 paused: machine.status.paused,
                 speed: machine.status.speed,
@@ -286,8 +334,11 @@ struct ContentView: View {
                 onSettings: { openSettings(nil) },
                 commands: commandCenter
             )
-            BarRule()
+    }
 
+    /// The screen, and what floats over it: the pad, the paused chip, the first-run tip, and the
+    /// status bar's message while the bar is away.
+    private var screenBox: some View {
             ZStack(alignment: .topTrailing) {
                 ScreenView(machine: machine, generation: clock.generation)
                     // A long press offers Paste: what was copied is typed into the machine at
@@ -313,45 +364,39 @@ struct ContentView: View {
                     FirstRunTip { tipSeen = true }
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
+                if statusHidden {
+                    BarMessage(
+                        message: machine.message,
+                        undo: machine.undo != nil,
+                        onUndo: { machine.undoLast() },
+                        onMessage: openMessages
+                    )
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // The pad is drawn over the screen and kept to it: on a short screen it spilled
             // over the toolbar.
             .clipped()
+    }
 
-            if keyboardShown {
-                BarRule()
-                KeyboardView(
-                    machine: machine, shift: shift, column: columnHeight, reserved: Self.bars,
-                    width: columnWidth
-                )
-                    .id(machine.released)
-            }
+    /// The recent messages, from a tap on the bar's message or the chip that stands in for it.
+    /// The sheet shows a failure in full, so the bar can let it go.
+    private func openMessages() {
+        messagesOpen = true
+        if let shown = machine.message, shown.failed { machine.clearMessage(only: shown) }
+    }
 
-            BarRule()
+    private var statusBar: some View {
             StatusBarView(
                 status: machine.status,
                 lamps: machine.lamps,
                 message: machine.message,
                 undo: machine.undo?.what,
                 onUndo: { machine.undoLast() },
-                // The sheet shows the failure in full, so the bar can let it go.
-                onMessage: {
-                    messagesOpen = true
-                    if let shown = machine.message, shown.failed { machine.clearMessage(only: shown) }
-                },
+                onMessage: openMessages,
                 onLamp: tapped
             )
-        }
-        .ignoresSafeArea(.keyboard)
-        // Holds the hardware keyboard's focus while nothing is over the screen. Typing on an
-        // iPad's keyboard did nothing.
-        .background(KeyCatcher(input: hardware, active: keysActive).allowsHitTesting(false))
-        .background(Color(.systemBackground))
-        .onGeometryChange(for: CGSize.self) { $0.size } action: {
-            columnHeight = $0.height
-            columnWidth = $0.width
-        }
     }
 
     /// What the toolbar, the status bar and the rules between take from the machine's column, in
@@ -432,10 +477,13 @@ struct ContentView: View {
                 dirtyOut: $machineDirty
             )
         case .display:
-            DisplayPage(look: Binding(
-                get: { Look(green: green, scanlines: scanlines) },
-                set: { green = $0.green; scanlines = $0.scanlines }
-            ))
+            DisplayPage(
+                look: Binding(
+                    get: { Look(green: green, scanlines: scanlines) },
+                    set: { green = $0.green; scanlines = $0.scanlines }
+                ),
+                railLeft: Binding(get: { railSide == "left" }, set: { railSide = $0 ? "left" : "right" })
+            )
         case .controls:
             ControlsPage(machine: machine, pad: $pad)
         case .chat:

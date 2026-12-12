@@ -276,9 +276,11 @@ struct GeneralPage: View {
     }
 }
 
-/// Display: how the picture is drawn. Neither touches the machine.
+/// Display: how the picture is drawn, and the chrome around it. None of it touches the machine.
 struct DisplayPage: View {
     @Binding var look: Look
+    /// The buttons that put the toolbar and the status bar away, on the left rather than the right.
+    @Binding var railLeft: Bool
 
     var body: some View {
         Form {
@@ -293,6 +295,19 @@ struct DisplayPage: View {
                     info: String(localized: "A softening between scans, half a dot tall, as a television showed them."),
                     isOn: $look.scanlines
                 )
+                // Either edge, for either hand.
+                InfoRow(
+                    title: String(localized: "Collapse Buttons"),
+                    info: String(localized: "Which side of the screen holds the buttons that put the toolbar and the status bar away and bring them back.")
+                ) {
+                    Picker(String(localized: "Collapse Buttons"), selection: $railLeft) {
+                        Text("Left").tag(true)
+                        Text("Right").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
             } header: { ScopeLine(page: .display) }
         }
         .formStyle(.grouped)

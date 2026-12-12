@@ -30,24 +30,31 @@ struct GamePadView: View {
     @State private var lit: UInt64 = 0
 
     private var alpha: Double { Double(min(max(pad.opacity, 20), 100)) / 100 }
-    private var scale: CGFloat { CGFloat(min(max(pad.scale, 70), 140)) / 100 }
 
     var body: some View {
         if pad.on && !pad.buttons.isEmpty {
-            HStack(alignment: .bottom) {
-                if pad.leftHanded { buttons } else { stick }
-                Spacer()
-                if pad.leftHanded { stick } else { buttons }
+            GeometryReader { geometry in
+                // The size asked for, or less where the stick and the buttons would otherwise
+                // overlap: six buttons at 140% on a phone on its side are wider than the screen.
+                let scale = PadGrid.fit(
+                    width: geometry.size.width, height: geometry.size.height,
+                    scale: min(max(pad.scale, 70), 140), count: pad.buttons.count
+                )
+                HStack(alignment: .bottom) {
+                    if pad.leftHanded { buttons(scale) } else { stick(scale) }
+                    Spacer(minLength: PadGrid.between * scale)
+                    if pad.leftHanded { stick(scale) } else { buttons(scale) }
+                }
+                .padding(PadGrid.margin)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             // The pad draws over the screen and takes touches, but the screen behind it has
             // none of its own, so nothing is being stolen.
             .allowsHitTesting(true)
         }
     }
 
-    private var stick: some View {
+    private func stick(_ scale: CGFloat) -> some View {
         StickView(
             machine: machine,
             pad: pad,
@@ -56,35 +63,51 @@ struct GamePadView: View {
             onLit: { lit = $0 },
             onUsed: used
         )
-        .frame(width: 150 * scale, height: 150 * scale)
+        .frame(width: PadGrid.stick * scale, height: PadGrid.stick * scale)
     }
 
-    private var buttons: some View {
-        VStack(spacing: 14) {
-            // Drawn top-down, so the list is reversed: `buttons[0]` is the bottom one, where
-            // the thumb rests.
-            ForEach(Array(pad.buttons.enumerated()).reversed(), id: \.offset) { index, button in
-                PadButtonView(
-                    label: button.label,
-                    down: lit & (1 << UInt64(button.code & 63)) != 0,
-                    alpha: alpha,
-                    size: 76 * scale,
-                    onDown: {
-                        used()
-                        machine.padButton(index, down: true)
-                        lit = machine.padLit()
-                    },
-                    onUp: {
-                        machine.padButton(index, down: false)
-                        lit = machine.padLit()
-                    },
-                    onTap: {
-                        used()
-                        machine.tap(Int32(button.code))
+    /// The buttons in `PadGrid.slot`'s places: the first at the bottom of the column nearest the
+    /// screen's edge, where the thumb rests. Mirrored for the left hand.
+    private func buttons(_ scale: CGFloat) -> some View {
+        let n = pad.buttons.count
+        let columns = PadGrid.columns(n)
+        // Drawn left to right: the edge's column last on the right, first on the left.
+        let order = pad.leftHanded ? Array(0..<columns) : Array((0..<columns).reversed())
+        let rows = Array((0..<PadGrid.rows(n)).reversed())
+        return HStack(alignment: .bottom, spacing: PadGrid.gap * scale) {
+            ForEach(order, id: \.self) { column in
+                VStack(spacing: PadGrid.gap * scale) {
+                    ForEach(rows, id: \.self) { row in
+                        if let index = (0..<n).first(where: { PadGrid.slot($0, of: n) == PadGrid.Slot(column: column, row: row) }) {
+                            button(index, scale)
+                        }
                     }
-                )
+                }
             }
         }
+    }
+
+    private func button(_ index: Int, _ scale: CGFloat) -> some View {
+        let button = pad.buttons[index]
+        return PadButtonView(
+            label: button.label,
+            down: lit & (1 << UInt64(button.code & 63)) != 0,
+            alpha: alpha,
+            size: PadGrid.button * scale,
+            onDown: {
+                used()
+                machine.padButton(index, down: true)
+                lit = machine.padLit()
+            },
+            onUp: {
+                machine.padButton(index, down: false)
+                lit = machine.padLit()
+            },
+            onTap: {
+                used()
+                machine.tap(Int32(button.code))
+            }
+        )
     }
 
     /// A thumb on the pad means the keyboard's sticky shift is not what was wanted: it would
@@ -215,5 +238,45 @@ private struct PadButtonView: View {
                     onUp()
                 }
         )
+    }
+}
+
+/// Where the drawn pad's buttons go, and how big the pad can be drawn.
+///
+/// Never taller than two buttons, so a thumb reaches each without looking: one or two are a
+/// column, as they always were; then two high and as wide as it takes, four two by two and six
+/// three by two. `buttons[0]` is at the bottom of the column nearest the screen's edge.
+enum PadGrid {
+    /// The stick's and a button's size at 100%, the gap between buttons, the margin round the pad,
+    /// and the least room between the stick and the buttons, in points.
+    static let stick: CGFloat = 150
+    static let button: CGFloat = 76
+    static let gap: CGFloat = 14
+    static let margin: CGFloat = 18
+    static let between: CGFloat = 24
+
+    /// A button's place: its column counted in from the screen's edge, and its row from the bottom.
+    struct Slot: Equatable {
+        let column: Int
+        let row: Int
+    }
+
+    static func columns(_ n: Int) -> Int { n <= 2 ? 1 : (n + 1) / 2 }
+    static func rows(_ n: Int) -> Int { n <= 1 ? 1 : 2 }
+
+    static func slot(_ i: Int, of n: Int) -> Slot {
+        n <= 2 ? Slot(column: 0, row: i) : Slot(column: i / 2, row: i % 2)
+    }
+
+    /// The pad's size as a fraction of its own: `scale` percent, or less where the stick and
+    /// `count` buttons would not fit side by side in a box `width` by `height`, with their margins.
+    static func fit(width: CGFloat, height: CGFloat, scale: Int, count: Int) -> CGFloat {
+        let asked = CGFloat(scale) / 100
+        let cols = CGFloat(columns(count)), rowCount = CGFloat(rows(count))
+        let grid = cols * button + (cols - 1) * gap
+        let gridTall = rowCount * button + (rowCount - 1) * gap
+        let across = (width - margin * 2 - between) / (stick + grid)
+        let up = (height - margin * 2) / max(stick, gridTall)
+        return max(min(asked, across, up), 0.4)
     }
 }

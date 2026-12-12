@@ -486,6 +486,18 @@ struct NativeContractTests {
         }
     }
 
+    /// The pad's limits come with the pad; what the model falls back to when the library cannot
+    /// answer is the same limits, named in `pad.rs`.
+    @Test("The pad's limits fall back to the library's")
+    func padLimits() throws {
+        let pad = try Self.shared("src/pad.rs")
+        let machine = try Self.app("Pad.swift")
+        for (rust, swift) in [("MAX_BUTTONS", "maxButtons"), ("LABEL_MAX", "labelMax"), ("MAX_PROFILES", "maxProfiles")] {
+            let want = try #require(try Regex("pub const \(rust): usize = (\\d+);").matchesAsStrings(in: pad, group: 1).first, "pad.rs names no \(rust)")
+            #expect(machine.contains("o[\"\(swift)\"] as? Int ?? \(want)"), "\(swift) falls back to other than \(want)")
+        }
+    }
+
     /// Ollama's address on this machine is the chat crate's, sent with the providers.
     @Test("Ollama's default address comes from the library")
     func ollamaAddress() throws {

@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import org.retrostack.trs80.ui.Draft
 import org.retrostack.trs80.ui.EditorModel
 import org.retrostack.trs80.ui.Trs80Theme
+import org.retrostack.trs80.ui.Chrome
 import org.retrostack.trs80.ui.Emulator
 import java.io.File
 
@@ -187,6 +188,18 @@ class MainActivity : ComponentActivity() {
                         onPadChanged = { prefs.edit().putString(Prefs.PAD, it).apply() },
                         keyboardSaved = keyboardSaved,
                         onKeyboardChanged = { prefs.edit().putBoolean(Prefs.KEYBOARD, it).apply() },
+                        chromeSaved = Chrome(
+                            toolbarHidden = prefs.getBoolean(Prefs.TOOLBAR_HIDDEN, false),
+                            statusHidden = prefs.getBoolean(Prefs.STATUS_HIDDEN, false),
+                            railLeft = prefs.getString(Prefs.RAIL_SIDE, "right") == "left",
+                        ),
+                        onChromeChanged = {
+                            prefs.edit()
+                                .putBoolean(Prefs.TOOLBAR_HIDDEN, it.toolbarHidden)
+                                .putBoolean(Prefs.STATUS_HIDDEN, it.statusHidden)
+                                .putString(Prefs.RAIL_SIDE, if (it.railLeft) "left" else "right")
+                                .apply()
+                        },
                         tipSaved = prefs.getBoolean(Prefs.TIP_SEEN, false),
                         onTipSeen = { prefs.edit().putBoolean(Prefs.TIP_SEEN, true).apply() },
                         shortcuts = shortcuts,

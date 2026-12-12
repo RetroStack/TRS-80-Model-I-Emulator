@@ -97,6 +97,8 @@ internal fun Emulator(
     onPadChanged: (String) -> Unit,
     keyboardSaved: Boolean?,
     onKeyboardChanged: (Boolean) -> Unit,
+    chromeSaved: Chrome,
+    onChromeChanged: (Chrome) -> Unit,
     tipSaved: Boolean,
     onTipSeen: () -> Unit,
     shortcuts: Flow<Shortcut>,
@@ -154,6 +156,12 @@ internal fun Emulator(
     val wideScreen = LocalConfiguration.current.screenWidthDp >= INSPECTOR_COLUMN.value
     var keyboardOpen by remember {
         mutableStateOf(keyboardSaved ?: startsWithKeyboard(screenHeight))
+    }
+    // Which bars are hidden and which edge holds their buttons, kept as they change.
+    var chrome by remember { mutableStateOf(chromeSaved) }
+    fun setChrome(next: Chrome) {
+        chrome = next
+        onChromeChanged(next)
     }
     // Held here rather than inside `Keyboard`, so the game pad can clear it too — see
     // [ShiftLatch]. Keyed on the machine: a restart is a new matrix with nothing held.
@@ -356,7 +364,7 @@ internal fun Emulator(
         val besideScreen = maxWidth >= INSPECTOR_COLUMN
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            Toolbar(
+            if (!chrome.toolbarHidden) Toolbar(
                 paused = status.paused,
                 speed = status.speed,
                 disksDirty = disksDirty,
@@ -404,13 +412,25 @@ internal fun Emulator(
                 },
                 onCommand = ::run,
             )
-            BarRule()
+            if (!chrome.toolbarHidden) BarRule()
 
             // A long press on the screen offers Paste: what was copied is typed into the machine
             // at the ROM's pace. The bridge could always type, and nothing called it.
             var pasting by remember { mutableStateOf(false) }
             val clipboard = LocalClipboardManager.current
-            Box(Modifier.weight(1f).fillMaxWidth().background(surroundColor(isSystemInDarkTheme()))) {
+            // The rail that hides and shows the bars, on the side Settings › Display names.
+            val rail = @Composable {
+                Rail(
+                    chrome,
+                    waiting = message != null || undo != null,
+                    failed = message?.failed == true,
+                    onToolbar = { setChrome(chrome.copy(toolbarHidden = !chrome.toolbarHidden)) },
+                    onStatus = { setChrome(chrome.copy(statusHidden = !chrome.statusHidden)) },
+                )
+            }
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+            if (chrome.railLeft) rail()
+            Box(Modifier.weight(1f).fillMaxHeight().background(surroundColor(isSystemInDarkTheme()))) {
                 Screen(
                     machine,
                     Modifier.fillMaxSize().pointerInput(Unit) {
@@ -450,6 +470,22 @@ internal fun Emulator(
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
+                // The bar's message and Undo, over the screen while the bar is put away.
+                if (chrome.statusHidden) {
+                    BarMessage(
+                        message = message?.text,
+                        failed = message?.failed == true,
+                        undo = undo != null,
+                        onUndo = { machine.undo() },
+                        onMessage = {
+                            messagesOpen = true
+                            message?.takeIf { it.failed }?.let { machine.clearMessage(it) }
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+            }
+            if (!chrome.railLeft) rail()
             }
 
             if (keyboardOpen) {
@@ -459,8 +495,8 @@ internal fun Emulator(
                 }
             }
 
-            BarRule()
-            StatusBar(
+            if (!chrome.statusHidden) BarRule()
+            if (!chrome.statusHidden) StatusBar(
                 status = status,
                 lamps = lamps,
                 message = message?.text,
@@ -626,13 +662,18 @@ internal fun Emulator(
                             onDirty = { settingsDirty = it },
                             lamp = setupLamp,
                         )
-                        SettingsPage.DISPLAY -> DisplayPage(look) {
-                            machine.setLook(it)
-                            onLookChanged(it)
-                            // The look changes the picture without the machine writing a byte
-                            // of video RAM, so nothing else would ask for a redraw.
-                            generation++
-                        }
+                        SettingsPage.DISPLAY -> DisplayPage(
+                            look,
+                            onLook = {
+                                machine.setLook(it)
+                                onLookChanged(it)
+                                // The look changes the picture without the machine writing a byte
+                                // of video RAM, so nothing else would ask for a redraw.
+                                generation++
+                            },
+                            chrome = chrome,
+                            onChrome = { setChrome(it) },
+                        )
                         SettingsPage.CONTROLS -> ControlsPage(machine, pad) {
                             pad = it
                             onPadChanged(machine.padJson())

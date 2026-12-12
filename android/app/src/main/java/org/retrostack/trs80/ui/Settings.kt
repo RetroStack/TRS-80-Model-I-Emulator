@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -161,9 +165,10 @@ fun GeneralPage(sound: Boolean, onSound: (Boolean) -> Unit) {
     }
 }
 
-/** Display: how the picture is drawn. Neither touches the machine. */
+/** Display: how the picture is drawn, and the chrome around it. None of it touches the machine. */
 @Composable
-fun DisplayPage(look: Look, onLook: (Look) -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+fun DisplayPage(look: Look, onLook: (Look) -> Unit, chrome: Chrome, onChrome: (Chrome) -> Unit) {
     Section {
         SwitchRow(
             stringResource(R.string.row_green_phosphor),
@@ -176,5 +181,18 @@ fun DisplayPage(look: Look, onLook: (Look) -> Unit) {
             stringResource(R.string.row_scanline_gaps_info),
             look.scanlines,
         ) { onLook(look.copy(scanlines = it)) }
+        RowRule()
+        // Either edge, for either hand: the buttons that put the toolbar and the status bar away.
+        SettingRow(stringResource(R.string.row_collapse_buttons), stringResource(R.string.row_collapse_buttons_info)) {
+            SingleChoiceSegmentedButtonRow {
+                listOf(true to R.string.left, false to R.string.right).forEachIndexed { i, (left, name) ->
+                    SegmentedButton(
+                        selected = chrome.railLeft == left,
+                        onClick = { onChrome(chrome.copy(railLeft = left)) },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(stringResource(name)) }
+                }
+            }
+        }
     }
 }

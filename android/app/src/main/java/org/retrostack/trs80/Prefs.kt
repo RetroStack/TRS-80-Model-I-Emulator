@@ -20,4 +20,9 @@ object Prefs {
     const val KEYBOARD = "keyboard"
     /** Whether the first-run tip has been dismissed. */
     const val TIP_SEEN = "tip_seen"
+    /** Whether the toolbar and the status bar are put away. */
+    const val TOOLBAR_HIDDEN = "toolbar_hidden"
+    const val STATUS_HIDDEN = "status_hidden"
+    /** Which side of the screen holds the buttons that put them away: "left" or "right". */
+    const val RAIL_SIDE = "rail_side"
 }

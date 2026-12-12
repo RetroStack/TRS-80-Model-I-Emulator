@@ -17,8 +17,25 @@ data class Pad(
     val diagonals: Boolean,
     val deadZone: Int,
     val stick: Stick,
-    /** `buttons[0]` is the **bottom** one, where the thumb rests. */
+    /** `buttons[0]` is the one where the thumb rests. */
     val buttons: List<PadButton>,
+    /**
+     * What each control of a game controller does, by its number in [Native.PadControl]:
+     * [SAME] for the drawn pad's matching control, [NOTHING], or a key's matrix position.
+     */
+    val controller: List<Int>,
+    /**
+     * The key each controller control posts while it is [SAME], or -1 for none: Rust decides what
+     * the drawn pad's matching control is, and says.
+     */
+    val follows: List<Int>,
+    /** The profiles' names, and which is in use. Read only here: they change through Rust. */
+    val profiles: List<String>,
+    val profile: Int,
+    /** What the sheet may offer: Rust's limits, sent with the pad. */
+    val maxButtons: Int,
+    val labelMax: Int,
+    val maxProfiles: Int,
 ) {
     /** One of the buttons under the right thumb. */
     data class PadButton(val code: Int, val label: String)
@@ -26,6 +43,10 @@ data class Pad(
     /** The four keys the joystick posts. */
     data class Stick(val up: Int, val down: Int, val left: Int, val right: Int)
 
+    /**
+     * The pad as an edit from the sheet: everything but the profiles, which change only through
+     * [Machine.padProfile]. Rust writes an edit without them into the profile in use.
+     */
     fun toJson(): String = JSONObject().apply {
         put("on", on)
         put("leftHanded", leftHanded)
@@ -50,9 +71,16 @@ data class Pad(
                 }
             },
         )
+        put("controller", JSONArray().apply { controller.forEach { put(it) } })
     }.toString()
 
     companion object {
+        /** A controller's control that does what the drawn pad's matching control does. */
+        const val SAME = -2
+
+        /** A controller's control that does nothing. */
+        const val NOTHING = -1
+
         /**
          * Whatever the JSON says, with a working pad for anything it does not.
          *
@@ -63,6 +91,9 @@ data class Pad(
             val o = Readout.obj("pad", json)
             val s = o.optJSONObject("stick") ?: JSONObject()
             val b = o.optJSONArray("buttons") ?: JSONArray()
+            val c = o.optJSONArray("controller") ?: JSONArray()
+            val p = o.optJSONArray("profiles") ?: JSONArray()
+            val f = o.optJSONArray("follows") ?: JSONArray()
             return Pad(
                 on = o.optBoolean("on", false),
                 leftHanded = o.optBoolean("leftHanded", false),
@@ -79,6 +110,13 @@ data class Pad(
                 buttons = b.objects().map { item ->
                     PadButton(item.optInt("code"), item.optString("label", "?"))
                 },
+                controller = List(Native.PadControl.COUNT) { i -> if (i < c.length()) c.optInt(i, SAME) else SAME },
+                follows = List(Native.PadControl.COUNT) { i -> if (i < f.length()) f.optInt(i, -1) else -1 },
+                profiles = p.objects().map { it.optString("name", "?") },
+                profile = o.optInt("profile", 0),
+                maxButtons = o.optInt("maxButtons", 6),
+                labelMax = o.optInt("labelMax", 6),
+                maxProfiles = o.optInt("maxProfiles", 16),
             )
         }
     }

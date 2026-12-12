@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -77,50 +78,89 @@ fun BoxScope.GamePad(
     // frame-by-frame poll would cross the boundary sixty times a second to learn nothing.
     var lit by remember { mutableLongStateOf(0L) }
     val alpha = (pad.opacity.coerceIn(20, 100)) / 100f
-    val scale = (pad.scale.coerceIn(70, 140)) / 100f
-    val stickSize = (150 * scale).dp
-    val buttonSize = (76 * scale).dp
+    BoxWithConstraints(modifier.matchParentSize()) {
+        // The size asked for, or less where the stick and the buttons would otherwise overlap: six
+        // buttons at 140% on a phone on its side are wider than the screen.
+        val scale = padFit(maxWidth.value, maxHeight.value, pad.scale.coerceIn(70, 140), pad.buttons.size)
+        val stickSize = (STICK * scale).dp
+        val buttonSize = (BUTTON * scale).dp
 
-    // A thumb on the pad means the keyboard's sticky shift is not what was wanted: it would
-    // otherwise ride along on every pad key and stay latched for ever, since only a keyboard
-    // cap coming up ever releases it.
-    fun used() {
-        shift.release()
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        // A thumb on the pad means the keyboard's sticky shift is not what was wanted: it would
+        // otherwise ride along on every pad key and stay latched for ever, since only a keyboard
+        // cap coming up ever releases it.
+        fun used() {
+            shift.release()
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+
+        val stickSide = if (pad.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
+        val buttonSide = if (pad.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
+
+        Stick(
+            machine = machine,
+            pad = pad,
+            lit = lit,
+            alpha = alpha,
+            onLit = { lit = it },
+            onUsed = { used() },
+            modifier = Modifier
+                .align(stickSide)
+                .padding(18.dp)
+                .size(stickSize)
+                // A thumb on the stick, 18 dp from the edge, is not a swipe for Back: with gesture
+                // navigation it was, and Back could take the app away mid-game.
+                .systemGestureExclusion(),
+        )
+
+        Buttons(
+            machine = machine,
+            pad = pad,
+            lit = lit,
+            alpha = alpha,
+            size = buttonSize,
+            onLit = { lit = it },
+            onUsed = { used() },
+            modifier = Modifier
+                .align(buttonSide)
+                .padding(18.dp)
+                .systemGestureExclusion(),
+        )
     }
+}
 
-    val stickSide = if (pad.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
-    val buttonSide = if (pad.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
+/** The stick's and a button's size at 100%, the gap between buttons, and the margins, in dp. */
+private const val STICK = 150f
+private const val BUTTON = 76f
+private const val BUTTON_GAP = 14f
 
-    Stick(
-        machine = machine,
-        pad = pad,
-        lit = lit,
-        alpha = alpha,
-        onLit = { lit = it },
-        onUsed = { used() },
-        modifier = modifier
-            .align(stickSide)
-            .padding(18.dp)
-            .size(stickSize)
-            // A thumb on the stick, 18 dp from the edge, is not a swipe for Back: with gesture
-            // navigation it was, and Back could take the app away mid-game.
-            .systemGestureExclusion(),
-    )
+/**
+ * How many columns and rows [n] buttons take: one column of up to two, as they always were; then
+ * two high and as wide as it takes, so a thumb reaches each without looking. Four is two by two,
+ * six three by two.
+ */
+internal fun buttonColumns(n: Int): Int = if (n <= 2) 1 else (n + 1) / 2
+internal fun buttonRows(n: Int): Int = if (n <= 1) 1 else 2
 
-    Buttons(
-        machine = machine,
-        pad = pad,
-        lit = lit,
-        alpha = alpha,
-        size = buttonSize,
-        onLit = { lit = it },
-        onUsed = { used() },
-        modifier = Modifier
-            .align(buttonSide)
-            .padding(18.dp)
-            .systemGestureExclusion(),
-    )
+/**
+ * Where button [i] sits: its column counted in from the screen's edge, and its row from the
+ * bottom. `buttons[0]` is at the bottom of the outermost column, where the thumb rests.
+ */
+internal fun buttonSlot(i: Int, n: Int): Pair<Int, Int> = if (n <= 2) 0 to i else i / 2 to i % 2
+
+/**
+ * The pad's size as a fraction of its own: [scale] percent, or less where the stick and [n]
+ * buttons would not fit side by side in a box [width] by [height] dp, with their margins.
+ */
+internal fun padFit(width: Float, height: Float, scale: Int, n: Int): Float {
+    val asked = scale / 100f
+    val cols = buttonColumns(n)
+    val rows = buttonRows(n)
+    val grid = cols * BUTTON + (cols - 1) * BUTTON_GAP
+    val gridTall = rows * BUTTON + (rows - 1) * BUTTON_GAP
+    // Each side's 18 dp margin, and at least 24 between the stick and the buttons.
+    val acrossFits = (width - 18f * 2 - 24f) / (STICK + grid)
+    val upFits = (height - 18f * 2) / maxOf(STICK, gridTall)
+    return minOf(asked, acrossFits, upFits).coerceAtLeast(0.4f)
 }
 
 /**
@@ -241,7 +281,10 @@ private fun BoxScope.Arrow(code: Int, lit: Long, alpha: Float, where: Alignment)
     )
 }
 
-/** The right hand's buttons, bottom one first because that is where the thumb rests. */
+/**
+ * The right hand's buttons, in [buttonSlot]'s places: the first at the bottom of the column
+ * nearest the screen's edge, where the thumb rests. Mirrored for the left hand.
+ */
 @Composable
 private fun Buttons(
     machine: Machine,
@@ -253,34 +296,48 @@ private fun Buttons(
     onUsed: () -> Unit,
     modifier: Modifier,
 ) {
-    androidx.compose.foundation.layout.Column(
+    val n = pad.buttons.size
+    val columns = buttonColumns(n)
+    val rows = buttonRows(n)
+    val gap = (BUTTON_GAP * size.value / BUTTON).dp
+    androidx.compose.foundation.layout.Row(
         modifier,
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap),
+        verticalAlignment = Alignment.Bottom,
     ) {
-        // Drawn top-down, so the list is reversed: `buttons[0]` is the bottom one.
-        pad.buttons.indices.reversed().forEach { i ->
-            val button = pad.buttons[i]
-            val down = lit and (1L shl (button.code and 63)) != 0L
-            PadButton(
-                label = button.label,
-                down = down,
-                alpha = alpha,
-                size = size,
-                onDown = {
-                    onUsed()
-                    machine.padButton(i, true)
-                    onLit(machine.padLit())
-                },
-                onUp = {
-                    machine.padButton(i, false)
-                    onLit(machine.padLit())
-                },
-                onTap = {
-                    onUsed()
-                    machine.tap(button.code)
-                },
-            )
+        // Drawn left to right: the edge's column last on the right, first on the left.
+        val order = (0 until columns).let { if (pad.leftHanded) it.toList() else it.reversed() }
+        for (column in order) {
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Drawn top-down, so the top row first.
+                for (row in (0 until rows).reversed()) {
+                    val i = (0 until n).firstOrNull { buttonSlot(it, n) == column to row } ?: continue
+                    val button = pad.buttons[i]
+                    val down = lit and (1L shl (button.code and 63)) != 0L
+                    PadButton(
+                        label = button.label,
+                        down = down,
+                        alpha = alpha,
+                        size = size,
+                        onDown = {
+                            onUsed()
+                            machine.padButton(i, true)
+                            onLit(machine.padLit())
+                        },
+                        onUp = {
+                            machine.padButton(i, false)
+                            onLit(machine.padLit())
+                        },
+                        onTap = {
+                            onUsed()
+                            machine.tap(button.code)
+                        },
+                    )
+                }
+            }
         }
     }
 }

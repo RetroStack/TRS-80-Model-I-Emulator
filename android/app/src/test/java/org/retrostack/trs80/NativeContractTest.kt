@@ -519,6 +519,22 @@ class NativeContractTest {
         }
     }
 
+    /**
+     * The pad's limits come with the pad; what the model falls back to when the library cannot
+     * answer is the same limits, named in `pad.rs`.
+     */
+    @Test
+    fun `the pad's limits fall back to Rust's`() {
+        val pad = crate("trs80-mobile/src/pad.rs")
+        val machine = app("Pad.kt")
+        for ((rust, kotlin) in listOf("MAX_BUTTONS" to "maxButtons", "LABEL_MAX" to "labelMax", "MAX_PROFILES" to "maxProfiles")) {
+            val want = Regex("""pub const $rust: usize = (\d+);""").find(pad)
+            assertTrue("pad.rs names no $rust", want != null)
+            val n = want!!.groupValues[1]
+            assertTrue("$kotlin falls back to other than $n", machine.contains("""optInt("$kotlin", $n)"""))
+        }
+    }
+
     /** Ollama's address on this machine is the chat crate's, sent with the providers. */
     @Test
     fun `ollama's default address comes from the bridge`() {

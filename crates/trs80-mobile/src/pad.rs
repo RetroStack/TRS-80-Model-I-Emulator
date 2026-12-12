@@ -341,6 +341,19 @@ impl Pad {
         fixed
     }
 
+    /// The key a controller's `control` posts while it is "same as the pad": what the drawn pad's
+    /// matching control posts, or nothing.
+    pub fn follows(&self, control: usize) -> Option<u8> {
+        match same_as(control) {
+            Follows::Stick(Dir::Up) => Some(self.stick.up),
+            Follows::Stick(Dir::Down) => Some(self.stick.down),
+            Follows::Stick(Dir::Left) => Some(self.stick.left),
+            Follows::Stick(Dir::Right) => Some(self.stick.right),
+            Follows::Button(i) => self.buttons.get(i).map(|b| b.code),
+            Follows::Nothing => None,
+        }
+    }
+
     /// What the profile in use holds, read from the pad.
     pub fn mapping(&self) -> Mapping {
         Mapping {
@@ -472,10 +485,20 @@ impl Pad {
         object.insert("profiles".into(), profiles.into());
         object.insert("profile".into(), self.profile.into());
         // What the sheet may offer, so neither app writes the limits down again. Read only: a
-        // stored pad's are ignored.
-        object.insert("maxButtons".into(), MAX_BUTTONS.into());
-        object.insert("labelMax".into(), LABEL_MAX.into());
-        object.insert("maxProfiles".into(), MAX_PROFILES.into());
+        // stored pad's are ignored. Written as JSON here, where the apps' contract tests look for
+        // the keys they read.
+        //
+        // `follows` is the key each controller control posts while it is "same as the pad", or -1
+        // for none, so the sheet can say "Same as the pad (SPACE)" without deciding it again.
+        let limits = serde_json::json!({
+            "maxButtons": MAX_BUTTONS,
+            "labelMax": LABEL_MAX,
+            "maxProfiles": MAX_PROFILES,
+            "follows": (0..CONTROL_COUNT).map(|c| self.follows(c).map_or(-1, i64::from)).collect::<Vec<_>>(),
+        });
+        if let serde_json::Value::Object(fields) = limits {
+            object.extend(fields);
+        }
         serde_json::Value::Object(object).to_string()
     }
 
@@ -1425,6 +1448,24 @@ mod tests {
         let mut want = vec![Key::Enter as u8, Key::Break as u8];
         want.sort();
         assert_eq!(held(&c), want);
+    }
+
+    /// The pad says what each control follows, so the sheet need not decide it again: the D-pad
+    /// its stick's keys, A and B its two buttons, X a button it does not have, and Menu nothing.
+    #[test]
+    fn the_pad_says_what_each_control_follows() {
+        let pad = Pad::default();
+        let v: serde_json::Value = serde_json::from_str(&pad.to_json()).unwrap();
+        let follows: Vec<i64> = (v["follows"].as_array().unwrap().iter())
+            .map(|x| x.as_i64().unwrap())
+            .collect();
+        assert_eq!(follows.len(), CONTROL_COUNT);
+        assert_eq!(follows[0], Key::Up as i64);
+        assert_eq!(follows[4], Key::Space as i64);
+        assert_eq!(follows[5], Key::Clear as i64);
+        assert_eq!(follows[6], -1);
+        assert_eq!(follows[14], -1);
+        assert_eq!(follows[19], Key::Right as i64);
     }
 
     /// A trigger or a stick resting near the line does not press and let go over and over: it is

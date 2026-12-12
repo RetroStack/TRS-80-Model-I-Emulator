@@ -69,6 +69,8 @@ struct ContentView: View {
     @State private var machineDirty = false
     /// The inspector's pane, nil while it is closed.
     @State private var inspector: InspectorPane?
+    /// The whole window's size, for whether the inspector goes beside the screen.
+    @State private var sceneSize: CGSize = .zero
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.openURL) private var openURL
     /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
@@ -120,8 +122,19 @@ struct ContentView: View {
             atPath: machine.root.appendingPathComponent(Machine.quickSlot).path)
     }
 
+    /// Whether the inspector goes in a column of its own beside the screen: on an iPhone on its
+    /// side, where the picture keeps most of its size with it there. At regular width SwiftUI's
+    /// `.inspector` puts it beside the screen itself. Worked out from the window less the bars and
+    /// the rail, near enough: the picture is fitted by its height there.
+    private var inspectorInColumn: Bool {
+        widthClass == .compact && inspectorBeside(
+            boxW: sceneSize.width - railWidth, boxH: sceneSize.height - 60 - 32, column: inspectorColumn
+        )
+    }
+
     var body: some View {
         ZStack {
+            HStack(spacing: 0) {
             machineColumn
                 // The size the screen offers and no more, whatever is in it. The toolbar can be wider
                 // than a phone on its side, and the column reaches down under the system keyboard.
@@ -131,6 +144,14 @@ struct ContentView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 // Out of VoiceOver's reach while the editor is over it, as it is out of a finger's.
                 .accessibilityHidden(editorOpen)
+            if inspectorInColumn, inspector != nil {
+                Divider()
+                inspectorView
+                    .frame(width: inspectorColumn)
+                    .accessibilityHidden(editorOpen)
+            }
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { sceneSize = $0 }
             // Drawn over the machine rather than presented as a sheet or a cover: see
             // `EditorDrawer` for why.
             if editorOpen {
@@ -201,16 +222,11 @@ struct ContentView: View {
         }
         // The inspector: beside the machine on an iPad, a sheet that leaves the screen in sight
         // at half height on an iPhone.
-        .inspector(isPresented: Binding(get: { inspector != nil }, set: { if !$0 { inspector = nil } })) {
-            VStack(spacing: 0) {
-                if inspectorOver { SheetFailure(machine: machine) }
-                Inspector(
-                    pane: Binding(get: { inspector ?? .media }, set: { inspect($0) }),
-                    onClose: { inspector = nil }
-                ) { pane in
-                    inspectorPane(pane)
-                }
-            }
+        .inspector(isPresented: Binding(
+            get: { inspector != nil && !inspectorInColumn },
+            set: { if !$0 { inspector = nil } }
+        )) {
+            inspectorView
             .inspectorColumnWidth(min: 300, ideal: 330, max: 440)
             .presentationDetents([.medium, .large])
         }
@@ -263,6 +279,19 @@ struct ContentView: View {
     }
 
     /// The machine: the toolbar, the screen, the drawn keyboard and the status bar.
+    /// The inspector and the pane it shows, wherever it is: SwiftUI's `.inspector` or the column.
+    private var inspectorView: some View {
+        VStack(spacing: 0) {
+            if inspectorOver { SheetFailure(machine: machine) }
+            Inspector(
+                pane: Binding(get: { inspector ?? .media }, set: { inspect($0) }),
+                onClose: { inspector = nil }
+            ) { pane in
+                inspectorPane(pane)
+            }
+        }
+    }
+
     private var machineColumn: some View {
         VStack(spacing: 0) {
             if !toolbarHidden { toolbar; BarRule() }

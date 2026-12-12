@@ -32,8 +32,23 @@ enum InspectorPane: String, CaseIterable, Identifiable {
     }
 }
 
-/// The inspector: an icon-only switcher, the pane's name, and the pane it picks. Beside the machine
-/// on an iPad, and a sheet on an iPhone, where SwiftUI's `.inspector` puts it.
+/// How wide the inspector's column is beside the screen on an iPhone on its side.
+let inspectorColumn: CGFloat = 300
+
+/// Whether the inspector, `column` wide, goes beside a screen box `boxW` by `boxH` rather than over
+/// it: when the picture keeps at least 85% of its size. On an iPhone on its side the picture is
+/// fitted by its height and the width the column takes was letterbox, so it costs the picture
+/// nothing; the panes then have the full height. SwiftUI's `.inspector` covered the whole screen
+/// there, as a sheet does at a phone's compact height.
+func inspectorBeside(boxW: CGFloat, boxH: CGFloat, column: CGFloat) -> Bool {
+    guard boxW - column > 0, boxH > 0 else { return false }
+    let whole = pictureRect(in: CGSize(width: boxW, height: boxH), keyboardTop: nil).width
+    return pictureRect(in: CGSize(width: boxW - column, height: boxH), keyboardTop: nil).width >= 0.85 * whole
+}
+
+/// The inspector: one row of an icon-only switcher, the pane's name and the X, then the pane it
+/// picks. The name had a row of its own. Beside the machine on an iPad, where SwiftUI's
+/// `.inspector` puts it, and on an iPhone on its side, in a column of the app's own.
 struct Inspector<Pane: View>: View {
     @Binding var pane: InspectorPane
     var onClose: () -> Void
@@ -43,28 +58,31 @@ struct Inspector<Pane: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 PaneSwitcher(pane: $pane)
-                Spacer(minLength: 0)
+                Text(pane.title)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
                 Button(action: onClose) {
                     // A plain colour: the hierarchical `.secondary` drew nothing in the iPad's column.
                     IconShape(icon: .close)
                         .foregroundStyle(Color.secondary)
                         .frame(width: 18, height: 18)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            Text(pane.title)
-                .font(.headline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 4)
-                .accessibilityAddTraits(.isHeader)
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .padding(.vertical, 2)
             content(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Lists as tight as they go: sections close together and rows from 32 points.
+                .listSectionSpacing(.compact)
+                .environment(\.defaultMinListRowHeight, 32)
         }
         .background(Color(.systemGroupedBackground))
     }
@@ -81,7 +99,7 @@ private struct PaneSwitcher: View {
                 Button { pane = p } label: {
                     IconShape(icon: p.icon)
                         .frame(width: 20, height: 20)
-                        .frame(width: 52, height: 32)
+                        .frame(width: 44, height: 32)
                         .foregroundStyle(p == pane ? Palette.accent : Color.primary)
                         .background(
                             p == pane ? Palette.accent.opacity(0.14) : Color.clear,
@@ -100,8 +118,9 @@ private struct PaneSwitcher: View {
     }
 }
 
-/// A tile: an icon over its caption, for what acts on a whole pane at once, as the desktop's
-/// Storage pane opens with Write Back and Speaker. Lit in the accent while it is on.
+/// A chip: an icon beside its caption, 32 points tall, for what acts on a whole pane at once, as the
+/// desktop's Storage pane opens with Write Back and Speaker. Lit in the accent while it is on. It
+/// was an 88 by 60 tile, the icon over the caption.
 struct Tile: View {
     let icon: Icon
     let caption: String
@@ -111,12 +130,13 @@ struct Tile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                IconShape(icon: icon).frame(width: 22, height: 22)
-                Text(caption).font(.label)
+            HStack(spacing: 6) {
+                IconShape(icon: icon).frame(width: 18, height: 18)
+                Text(caption).font(.subheadline)
             }
             .foregroundStyle(on ? Palette.accent : Color.primary)
-            .frame(width: 88, height: 60)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
             .background(
                 on ? Palette.accent.opacity(0.14) : Color(.secondarySystemGroupedBackground),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -130,11 +150,13 @@ struct Tile: View {
     }
 }
 
-/// A fold: a group's title and what it holds in brief, opening onto its rows.
-struct Fold<Rows: View>: View {
+/// A fold: a group's title and what it holds in brief, opening onto its rows. `trailing` goes at
+/// the header's end: an address field, so it does not take a row of its own inside.
+struct Fold<Rows: View, Trailing: View>: View {
     let title: String
     var summary: String?
     @Binding var open: Bool
+    @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var rows: () -> Rows
 
     var body: some View {
@@ -142,10 +164,17 @@ struct Fold<Rows: View>: View {
             rows()
         } label: {
             HStack {
-                Text(title).font(.body.weight(.semibold))
+                Text(title).font(.subheadline.weight(.semibold))
                 Spacer()
                 if let summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                trailing()
             }
         }
+    }
+}
+
+extension Fold where Trailing == EmptyView {
+    init(title: String, summary: String? = nil, open: Binding<Bool>, @ViewBuilder rows: @escaping () -> Rows) {
+        self.init(title: title, summary: summary, open: open, trailing: { EmptyView() }, rows: rows)
     }
 }

@@ -24,7 +24,7 @@ trs80 mcp --gui                  # an agent and a person on the same machine
 ```
 
 ```text
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2025-06-18","serverInfo":{"name":"trs80","version":"0.3.0+0123456789ab"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2025-06-18","serverInfo":{"name":"trs80","version":"0.3.1+0123456789ab"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"ok t=141ms v=1034 cur=10,0 idle matched","type":"text"},{"text":"MEM SIZE? _","type":"text"}]}}
 ```
 

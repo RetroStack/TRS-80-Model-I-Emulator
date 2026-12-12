@@ -5,6 +5,82 @@ One entry per piece of planned work, newest first, headed
 minor version for a change that breaks something a script or an agent relies on, the major
 version for a rewrite.
 
+## 0.3.1 - 12 December 2026 - Room on a phone on its side
+
+The Android and iOS apps give a phone on its side as much screen as it has. The bars fold away,
+the drawn keyboard covers the screen instead of shrinking it, the editor is one row of icons, and
+the inspector sits beside the screen. The game pad, and any game controller, can give any control
+any key, in named profiles. The desktop window, the browser view and the command line are
+unchanged.
+
+The version is 0.3.1: everything is added, and nothing a script or an agent relies on changes.
+The workspace, both bridge crates and both apps say 0.3.1.
+
+### The screen
+
+- **Fold the bars away.** The rail beside the screen folds the toolbar and the status bar away and
+  brings them back. Its side is set in Settings › Display, right by default.
+  - While the status bar is away, its message and Undo show over the top of the screen, and a dot
+    on the rail says one is waiting.
+  - Both apps remember what is folded.
+- **A shorter status bar:** about 32 tall, from 56 dp on Android and 52 pt on iOS, and on one line
+  on every phone on its side. Its lamps' touch areas are their boxes, 40 by 28 dp and 44 by 28 pt;
+  each lamp's action is also in Settings or the inspector.
+- **A grey surround** about the picture, so its edges show against the black screen. It is a theme
+  role in Rust, held to 3:1 against black in light and dark.
+
+### The drawn keyboard
+
+- **It covers the bottom of the screen** instead of taking a share of the height. The picture moves
+  up where there is room, and stays its full size.
+- **When it covers the row the cursor is on,** that row is drawn just above it. The cursor comes
+  from the ROM's 4020 through a new bridge call, `trs80_cursor` / `nativeCursor`.
+- **Keyboard Transparency:** opaque by default, up to 50% see-through, in Settings › Display. The
+  range is Rust's.
+- **The pad hides while it is out,** and lets go of what it held.
+
+### The game pad, game controllers and profiles
+
+- **Up to six buttons** over the screen, never more than two high, each with a label of its own,
+  added, removed and named in Settings › Controls. A label that was only the old key's name follows
+  a new key.
+- **Any control of a game controller can be given any key:** the D-pad, A, B, X, Y, the shoulders,
+  the triggers, both sticks pressed and leant, Menu and Options.
+  - Each control is bound to "same as the pad" (what it always did), nothing, or a key.
+  - Rust decides all of it, the dead zone and the trigger's press and release included. The apps
+    send each control and each axis as they come. Android keeps every gamepad button from falling
+    through to Back.
+- **Named profiles** of the stick, the buttons, their labels, the diagonals and the controller.
+  - Each is saved as it is edited, and made, switched, renamed and deleted in Settings › Controls.
+  - A pad from 0.3.0 becomes the profile "Default".
+- **The key picker on iOS** gains Android's search field and the tick on the key in use. It also
+  opened empty before, which is fixed.
+- **A saved pad that had to be put right now says so.** It was repaired twice, and the notes were
+  thrown away.
+
+### The editor
+
+- **One row of icons:** the origin, Compile, Load, Compile & Run, the files menu, Save, and the
+  debugger's five. Six new drawn icons, the same on both phones. Each is named by its tooltip and
+  to a screen reader.
+- **New, Save as and the sources** are one menu, behind the folder.
+- **Android's "Assembler"** moves into the handle row beside the X.
+
+### Media, Storage and the Debugger
+
+- **The inspector sits beside the screen** wherever the picture keeps at least 85% of its size: every
+  phone on its side, and every tablet. It is a sheet on a phone upright. On an iPhone on its side
+  it had covered the whole screen.
+- **One header row:** the switcher, the pane's name and the X.
+- **Compact panes:**
+  - folds 32 tall;
+  - chips for Write Back and Speaker;
+  - drives, decks and files on one line with small buttons;
+  - the debugger's controls as icons, with the stop condition beside them;
+  - address fields in their folds' headers;
+  - a dump of 8 or 16 bytes a row, whichever fits;
+  - the disassembly and the dump side by side where the pane is wide.
+
 ## 0.3.0 - 11 December 2026 - Lectern-style window and apps
 
 The desktop window and both phone apps reworked after the design of Lectern, a macOS app: one

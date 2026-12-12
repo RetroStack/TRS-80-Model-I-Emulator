@@ -38,25 +38,34 @@ enum DebugControl: CaseIterable {
     }
 }
 
-/// The five, drawn as the toolbar's buttons. `onAtPC` is what At PC moves where it is used.
+/// The five, drawn as the toolbar's buttons, or `compact` as icons alone, with their names as
+/// their tooltips, for a row that has to fit a phone on its side. `onAtPC` is what At PC moves
+/// where it is used.
 struct DebugControls: View {
     let machine: Machine
     let paused: Bool
     let atPC: Bool
+    var compact = false
     let onAtPC: () -> Void
 
     var body: some View {
         ForEach(DebugControl.allCases, id: \.self) { control in
-            IconButton(icon: control.icon, caption: control.caption,
-                       enabled: control.enabled(paused: paused, atPC: atPC)) {
-                switch control {
-                case .resume: machine.resume()
-                case .pause: machine.pause()
-                case .step: machine.step()
-                case .over: machine.stepOver()
-                case .atPC: onAtPC()
-                }
+            let enabled = control.enabled(paused: paused, atPC: atPC)
+            if compact {
+                IconOnlyButton(icon: control.icon, label: control.caption, enabled: enabled) { act(control) }
+            } else {
+                IconButton(icon: control.icon, caption: control.caption, enabled: enabled) { act(control) }
             }
+        }
+    }
+
+    private func act(_ control: DebugControl) {
+        switch control {
+        case .resume: machine.resume()
+        case .pause: machine.pause()
+        case .step: machine.step()
+        case .over: machine.stepOver()
+        case .atPC: onAtPC()
         }
     }
 }

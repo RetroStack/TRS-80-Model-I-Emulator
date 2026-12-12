@@ -62,6 +62,45 @@ struct IconLabel: View {
     }
 }
 
+/// A drawn icon with no caption, for a row that has to fit a phone on its side: the caption is its
+/// name for VoiceOver and a pointer's tooltip. 44 points wide and 48 tall.
+struct IconOnlyButton: View {
+    /// How wide one is, and how tall the row it sits in.
+    static let width: CGFloat = 44
+    static let height: CGFloat = 48
+
+    let icon: Icon
+    let label: String
+    var enabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            IconShape(icon: icon)
+                .frame(width: 22, height: 22)
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.35))
+                .frame(width: Self.width, height: Self.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+/// The upright rule between groups of icon-only buttons, 9 points with its margins.
+struct GroupRule: View {
+    static let width: CGFloat = 9
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.2))
+            .frame(width: 1, height: 28)
+            .padding(.horizontal, 4)
+    }
+}
+
 /// A hairline between the bars and the tube, so they do not bleed into each other.
 struct BarRule: View {
     var body: some View {

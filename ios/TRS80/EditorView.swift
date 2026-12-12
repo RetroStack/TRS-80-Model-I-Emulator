@@ -294,68 +294,41 @@ struct EditorView: View {
         }
     }
 
-    /// The build buttons and Save, the debugger's, and the sources already in the app's storage.
+    /// One row, as icons: the origin; Compile, Load and Compile & Run; the files and Save; and the
+    /// debugger's five. It scrolls sideways in a window too narrow for it.
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    TextField(hex4(Self.origin), text: $model.origin)
-                        .font(.readout)
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.characters)
-                        .frame(width: 64)
-                        .accessibilityLabel("Origin")
-                        .onChange(of: model.origin) { _, typed in
-                            let kept = hexOnly(typed)
-                            if kept != typed { model.origin = kept }
-                        }
-                    // Nothing to assemble in an empty buffer. The desktop's keys, from a hardware
-                    // keyboard; a greyed button's key does nothing.
-                    Group {
-                        Button("Compile") { assemble(inject: false, run: false) }
-                            .keyboardShortcut("b", modifiers: .command)
-                        Button("Load") { assemble(inject: true, run: false) }
-                            .keyboardShortcut("l", modifiers: .command)
-                        Button("Compile & run") { assemble(inject: true, run: true) }
-                            .keyboardShortcut("r", modifiers: .command)
-                    }
-                    .disabled(model.blank)
-                    Button("Save") { save() }
-                    .keyboardShortcut("s", modifiers: .command)
-                    .buttonStyle(.bordered)
-                    .disabled(!model.unsaved)
-                    Button("Save as") {
-                        typedName = ""
-                        naming = true
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.blank)
-                    Button("New") {
-                        if opensNow(unsaved: model.unsaved) { startNew() } else { waiting = .new }
-                    }
-                    .buttonStyle(.bordered)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                originField
+                Spacer().frame(width: Self.originGap)
+                // Nothing to assemble in an empty buffer. The desktop's keys, from a hardware
+                // keyboard; a greyed button's key does nothing.
+                IconOnlyButton(icon: .compile, label: String(localized: "Compile"), enabled: !model.blank) {
+                    assemble(inject: false, run: false)
                 }
-                .buttonStyle(.borderedProminent)
-            }
-
-            strip
-
-            // The sources already in the app's storage, so a file can be opened without a picker.
-            if !sources.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(sources, id: \.self) { file in
-                            Button(fileName(file)) {
-                                if opensNow(unsaved: model.unsaved) { open(file) } else { waiting = .open(file) }
-                            }
-                            .font(.caption)
-                        }
-                    }
+                .keyboardShortcut("b", modifiers: .command)
+                IconOnlyButton(icon: .loadProgram, label: String(localized: "Load"), enabled: !model.blank) {
+                    assemble(inject: true, run: false)
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                IconOnlyButton(icon: .compileRun, label: String(localized: "Compile & run"), enabled: !model.blank) {
+                    assemble(inject: true, run: true)
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                GroupRule()
+                fileMenu
+                IconOnlyButton(icon: .saveFile, label: String(localized: "Save"), enabled: model.unsaved) { save() }
+                    .keyboardShortcut("s", modifiers: .command)
+                GroupRule()
+                // Resume steps off a breakpoint the machine is sitting on, so it makes progress even
+                // when the stop was on the very instruction it is at. At PC waits for a line, and the
+                // status bar says why there is none. The debug sheet draws the same five.
+                DebugControls(machine: machine, paused: debug.paused, atPC: debug.line != nil, compact: true) {
+                    show = debug.line
                 }
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 2)
         .confirmationDialog(
             "Unsaved changes",
             isPresented: Binding(get: { waiting != nil }, set: { if !$0 { waiting = nil } }),
@@ -647,18 +620,72 @@ struct EditorView: View {
         .padding(.horizontal)
     }
 
-    /// Resume, Pause, Step, Over and At PC: `DebugControls`, which the debug sheet draws too.
-    ///
-    /// Resume steps off a breakpoint the machine is sitting on, so it makes progress even when the
-    /// stop was on the very instruction it is at. At PC waits for a line, and the status bar says
-    /// why there is none.
-    private var strip: some View {
-        HStack(spacing: 2) {
-            // The debug sheet draws the same five.
-            DebugControls(machine: machine, paused: debug.paused, atPC: debug.line != nil) {
-                show = debug.line
-            }
+    /// How wide the origin field is, and the room after it.
+    static let originWidth: CGFloat = 64
+    static let originGap: CGFloat = 4
+
+    /// How wide the editor's row is: the origin, three build buttons, a rule, the files and Save, a
+    /// rule, and the debugger's five. The narrowest iPhone on its side is 667 points less the
+    /// editor's margins, so it fits in one row there.
+    static func barWidth() -> CGFloat {
+        originWidth + originGap + CGFloat(3 + 2 + DebugControl.allCases.count) * IconOnlyButton.width
+            + 2 * GroupRule.width
+    }
+
+    /// The origin, where the program is assembled to: four hex digits under a small label, in a box
+    /// the height of the row's icons.
+    private var originField: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Origin")
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+            TextField(hex4(Self.origin), text: $model.origin)
+                .font(.readout)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .onChange(of: model.origin) { _, typed in
+                    let kept = hexOnly(typed)
+                    if kept != typed { model.origin = kept }
+                }
         }
+        .padding(.horizontal, 6)
+        .frame(width: Self.originWidth, height: 40)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.5)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Origin")
+    }
+
+    /// The editor's files: New, Save as, and every source already in the app's storage, so one can
+    /// be opened without a picker. They were a row of their own, beside New and Save as.
+    private var fileMenu: some View {
+        Menu {
+            Button("New") {
+                if opensNow(unsaved: model.unsaved) { startNew() } else { waiting = .new }
+            }
+            Button("Save as") {
+                typedName = ""
+                naming = true
+            }
+            .disabled(model.blank)
+            if !sources.isEmpty {
+                Divider()
+                ForEach(sources, id: \.self) { file in
+                    Button(fileName(file)) {
+                        if opensNow(unsaved: model.unsaved) { open(file) } else { waiting = .open(file) }
+                    }
+                }
+            }
+        } label: {
+            IconShape(icon: .fileMenu)
+                .frame(width: 22, height: 22)
+                .foregroundStyle(.primary)
+                .frame(width: IconOnlyButton.width, height: IconOnlyButton.height)
+                .contentShape(Rectangle())
+        }
+        // A menu's label takes the accent colour; this one is drawn as its neighbours are.
+        .tint(.primary)
+        .accessibilityLabel("Files")
+        .help("Files")
     }
 
     /// The registers, the flags and the top of the stack, in the core's groups, with what the last

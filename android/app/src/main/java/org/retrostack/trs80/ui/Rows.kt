@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -208,6 +209,8 @@ internal fun Note(text: String, failed: Boolean = false) {
 /**
  * A group that folds, as the desktop's panes have them: its header a button that opens and closes
  * it, read out as a heading and whether it is open, with [summary] beside the title while folded.
+ * [trailing] goes at the header's right-hand end, outside the button: an address field, so it does
+ * not take a row of its own inside. The header is 32 dp and the box's margins 8, from 40 and 12.
  */
 @Composable
 internal fun Fold(
@@ -215,15 +218,17 @@ internal fun Fold(
     summary: String?,
     open: Boolean,
     onToggle: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val state = stringResource(if (open) R.string.open else R.string.folded)
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier
-                .fillMaxWidth()
-                .heightIn(min = 40.dp)
+                .weight(1f)
+                .heightIn(min = 32.dp)
                 .clickable(role = Role.Button, onClick = onToggle)
                 .semantics {
                     heading()
@@ -247,32 +252,36 @@ internal fun Fold(
                 )
             }
         }
+        trailing?.invoke()
+        }
         if (open) {
-            Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), content = content)
+            Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(8.dp), content = content)
             }
         }
     }
 }
 
 /**
- * An action as a tile: a drawn icon over its caption, read out as a button by its caption, and as
- * pressed while [on]. The ground is the accent while it is on, as the desktop's tiles are.
+ * An action as a chip: a drawn icon beside its caption, 32 dp tall, read out as a button by its
+ * caption, and as pressed while [on]. The ground is the accent while it is on, as the desktop's
+ * tiles are. It was a 76 by 52 dp tile, the icon over the caption.
  */
 @Composable
 internal fun Tile(icon: Icon, caption: String, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ink = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
-    Column(
+    Row(
         Modifier
-            .width(76.dp)
+            .height(32.dp)
             .clip(MaterialTheme.shapes.small)
             .background(if (on) colors.primary.copy(alpha = 0.16f) else colors.surfaceContainerLow)
             .toggleable(value = on, enabled = enabled, role = Role.Button, onValueChange = { onClick() })
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.size(22.dp)) { drawIcon(icon, Rect(0f, 0f, size.width, size.height), ink) }
-        Text(caption, style = MaterialTheme.typography.labelSmall, color = ink, maxLines = 1)
+        Canvas(Modifier.size(18.dp)) { drawIcon(icon, Rect(0f, 0f, size.width, size.height), ink) }
+        Spacer(Modifier.width(6.dp))
+        Text(caption, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1)
     }
 }

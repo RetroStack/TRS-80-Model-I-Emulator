@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -83,6 +85,10 @@ import java.io.File
 /** How often an open sheet's panel details are read again, in milliseconds. */
 private const val DETAILS_MS = 250L
 
+/** How tall the toolbar and the one-line status bar are, near enough, in dp: for [inspectorBeside]. */
+private const val TOOLBAR_TALL = 64f
+private const val STATUS_TALL = 32f
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Emulator(
@@ -150,8 +156,16 @@ internal fun Emulator(
     // Kept across launches. On the first, out only where there is room for it and a usable
     // screen both: on a phone on its side it left the picture 0 to 75 dp tall.
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
-    // Wide enough for the inspector to sit beside the screen rather than over it.
-    val wideScreen = LocalConfiguration.current.screenWidthDp >= INSPECTOR_COLUMN.value
+    // Whether the inspector sits beside the screen rather than over it: wherever the picture keeps
+    // most of its size with it there, which is every phone on its side. Worked out from the screen
+    // less the bars and the rail, near enough: the picture is fitted by its height there.
+    val screenWidth = LocalConfiguration.current.screenWidthDp.toFloat()
+    val inspectorColumn = inspectorWidth(screenWidth)
+    val wideScreen = inspectorBeside(
+        boxW = screenWidth - RAIL_WIDTH,
+        boxH = screenHeight - TOOLBAR_TALL - STATUS_TALL,
+        column = inspectorColumn,
+    )
     var keyboardOpen by remember {
         mutableStateOf(keyboardSaved ?: startsWithKeyboard(screenHeight))
     }
@@ -361,7 +375,7 @@ internal fun Emulator(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val besideScreen = maxWidth >= INSPECTOR_COLUMN
+        val besideScreen = wideScreen
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (!chrome.toolbarHidden) Toolbar(
@@ -561,20 +575,29 @@ internal fun Emulator(
                 pane,
                 onPane = { inspect(it) },
                 modifier = Modifier
-                    .width(INSPECTOR_WIDTH)
+                    .width(inspectorColumn.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface),
                 onClose = { inspector = null },
             ) { panes(it) }
         }
         }
-        // On a phone, a sheet that stops at half height, so the screen stays visible.
+        // On a phone upright, a sheet that stops at half height, so the screen stays visible. Its
+        // handle is a slim bar rather than the default's 48 dp row.
         inspector?.takeIf { !besideScreen }?.let { pane ->
             ModalBottomSheet(
                 onDismissRequest = { inspector = null },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
                 containerColor = MaterialTheme.colorScheme.surface,
                 scrimColor = Color.Transparent,
+                dragHandle = {
+                    Box(
+                        Modifier
+                            .padding(vertical = 8.dp)
+                            .size(width = 32.dp, height = 4.dp)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+                    )
+                },
             ) {
                 Inspector(pane, onPane = { inspect(it) }) { panes(it) }
             }

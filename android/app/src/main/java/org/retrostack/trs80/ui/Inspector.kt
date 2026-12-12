@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.R
 
@@ -42,16 +44,33 @@ enum class InspectorPane(@StringRes val title: Int, val icon: Icon, @StringRes v
     DEBUGGER(R.string.debugger, Icon.CHIP, R.string.pane_debugger_tip),
 }
 
-/** The width from which the inspector is a column beside the screen rather than a sheet. */
-val INSPECTOR_COLUMN = 1000.dp
+/** The width from which the column is the desktop sidebar's opening width rather than a phone's. */
+private const val INSPECTOR_WIDE = 1000f
 
-/** The column's width, the desktop sidebar's opening width. */
-val INSPECTOR_WIDTH = 330.dp
+/** The column's width: the desktop sidebar's opening width on a tablet, less on a phone. */
+fun inspectorWidth(screenWidth: Float): Float = if (screenWidth >= INSPECTOR_WIDE) 330f else 300f
+
+/** The least of its size the picture keeps with the inspector beside it. */
+private const val PICTURE_KEPT = 0.85f
 
 /**
- * The inspector: an icon-only switcher, and the pane it picks. A half-height sheet on a phone, so
- * the screen stays in sight; a column beside the screen from [INSPECTOR_COLUMN] wide, where
- * [onClose] gives it a way to go.
+ * Whether the inspector, [column] wide, goes beside a screen box [boxW] by [boxH] rather than over
+ * it as a sheet: when the picture keeps at least [PICTURE_KEPT] of its size. On a phone on its side
+ * the picture is fitted by its height, and the width the column takes was letterbox, so it costs
+ * the picture nothing; the panes then have the full height, where a half-height sheet left them
+ * one or two rows under its own header. It was beside the screen only from 1000 dp wide.
+ */
+internal fun inspectorBeside(boxW: Float, boxH: Float, column: Float): Boolean {
+    if (boxW - column <= 0f || boxH <= 0f) return false
+    val whole = pictureRect(boxW, boxH, null).width
+    return pictureRect(boxW - column, boxH, null).width >= PICTURE_KEPT * whole
+}
+
+/**
+ * The inspector: one row of an icon-only switcher, the pane's name and, beside the screen, an X;
+ * then the pane it picks. The name had a row of its own, which on a phone on its side was a fifth
+ * of the sheet. A column beside the screen where [inspectorBeside] says, which [onClose] gives a way
+ * to go; a sheet otherwise.
  */
 @Composable
 fun Inspector(
@@ -62,11 +81,21 @@ fun Inspector(
     content: @Composable (InspectorPane) -> Unit,
 ) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            PaneSwitcher(pane, onPane, Modifier.weight(1f))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PaneSwitcher(pane, onPane, Modifier)
+            Text(
+                stringResource(pane.title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(start = 10.dp).semantics { heading() },
+            )
             onClose?.let { close ->
                 val said = stringResource(R.string.close)
-                IconButton(onClick = close, modifier = Modifier.semantics { contentDescription = said }) {
+                IconButton(onClick = close, modifier = Modifier.size(40.dp).semantics { contentDescription = said }) {
                     DrawnIcon(Icon.CLOSE)
                 }
             }
@@ -75,13 +104,8 @@ fun Inspector(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
         ) {
-            Text(
-                stringResource(pane.title),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(vertical = 4.dp).semantics { heading() },
-            )
             content(pane)
         }
     }
@@ -105,7 +129,9 @@ private fun PaneSwitcher(pane: InspectorPane, onPane: (InspectorPane) -> Unit, m
                     onClick = { onPane(p) },
                     shape = SegmentedButtonDefaults.itemShape(i, InspectorPane.entries.size),
                     icon = {},
-                    modifier = Modifier.semantics { contentDescription = name },
+                    // 52 dp a segment, the icon's room: at the default width the three left the
+                    // pane's name no room beside them in a phone's column.
+                    modifier = Modifier.width(52.dp).semantics { contentDescription = name },
                 ) { DrawnIcon(p.icon) }
             }
         }

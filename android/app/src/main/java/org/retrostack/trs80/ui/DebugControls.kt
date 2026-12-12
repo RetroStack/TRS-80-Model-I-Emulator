@@ -28,23 +28,28 @@ internal fun debugEnabled(control: DebugControl, paused: Boolean, atPc: Boolean)
         DebugControl.AT_PC -> atPc
     }
 
-/** The five, drawn as the toolbar's buttons. [onAtPc] is what At PC moves where it is used. */
+/**
+ * The five, drawn as the toolbar's buttons, or [compact] as icons alone, with their names as their
+ * tooltips, for a row that has to fit a phone on its side. [onAtPc] is what At PC moves where it is
+ * used.
+ */
 @Composable
-fun DebugControls(machine: Machine, paused: Boolean, atPc: Boolean, onAtPc: () -> Unit) {
+fun DebugControls(machine: Machine, paused: Boolean, atPc: Boolean, onAtPc: () -> Unit, compact: Boolean = false) {
     for (control in DebugControl.entries) {
-        IconButton(
-            control.icon,
-            control.caption,
-            {
-                when (control) {
-                    DebugControl.RESUME -> machine.resume()
-                    DebugControl.PAUSE -> machine.pause()
-                    DebugControl.STEP -> machine.step()
-                    DebugControl.OVER -> machine.stepOver()
-                    DebugControl.AT_PC -> onAtPc()
-                }
-            },
-            enabled = debugEnabled(control, paused, atPc),
-        )
+        val act = {
+            when (control) {
+                DebugControl.RESUME -> machine.resume()
+                DebugControl.PAUSE -> machine.pause()
+                DebugControl.STEP -> machine.step()
+                DebugControl.OVER -> machine.stepOver()
+                DebugControl.AT_PC -> onAtPc()
+            }
+        }
+        val enabled = debugEnabled(control, paused, atPc)
+        if (compact) {
+            IconOnlyButton(control.icon, control.caption, act, enabled)
+        } else {
+            IconButton(control.icon, control.caption, act, enabled = enabled)
+        }
     }
 }

@@ -1,6 +1,17 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -167,8 +178,9 @@ internal fun savedAsName(typed: String, extensions: Set<String> = SOURCE_EXTENSI
 internal fun savesWithoutAsking(named: Boolean, exists: Boolean): Boolean = named || !exists
 
 /**
- * The editor's handle row: the usual drag handle in the middle, and the X that closes the editor
- * at its right-hand end.
+ * The editor's handle row: its title at the left, the usual drag handle in the middle, and the X
+ * that closes the editor at its right-hand end. The title had a row of its own under this, with
+ * New, Save as and Save, which the one row of icons now holds.
  *
  * In the sheet's handle slot rather than in the editor's own header, because the slot stays put:
  * the header scrolls away on a phone on its side and is hidden while the source is being typed in,
@@ -181,6 +193,11 @@ fun EditorHandle(onClose: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     val closeName = stringResource(R.string.close_the_editor)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text(
+            stringResource(R.string.assembler),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
+        )
         BottomSheetDefaults.DragHandle()
         Box(
             Modifier
@@ -482,67 +499,49 @@ fun EditorSheet(
                     ?.let(::shortcut) ?: false
             },
         top = {
-            Column(Modifier.padding(top = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.assembler), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = {
-                        if (opensNow(state.unsaved)) startNew() else waiting = Pending.New
-                    }) { Text(stringResource(R.string.new_label)) }
-                    TextButton(enabled = !state.blank, onClick = { naming = "" }) { Text(stringResource(R.string.save_as)) }
-                    OutlinedButton(enabled = state.unsaved, onClick = { save() }) { Text(stringResource(R.string.save)) }
-                }
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = state.origin,
-                        // Four hex digits at most, the way every address here is written.
-                        onValueChange = { typed ->
-                            state.origin = typed.uppercase()
-                                .filter { it in '0'..'9' || it in 'A'..'F' }
-                                .take(4)
-                        },
-                        label = { Text(stringResource(R.string.origin)) },
-                        placeholder = { Text("%04X".format(ORIGIN)) },
-                        singleLine = true,
-                        modifier = Modifier.width(104.dp),
-                    )
-                    // Nothing to assemble in an empty buffer.
-                    val ready = !state.blank
-                    Button(enabled = ready, onClick = { build(inject = false, run = false) }) {
-                        Text(stringResource(R.string.compile))
-                    }
-                    Button(enabled = ready, onClick = { build(inject = true, run = false) }) {
-                        Text(stringResource(R.string.load))
-                    }
-                    Button(enabled = ready, onClick = { build(inject = true, run = true) }) {
-                        Text(stringResource(R.string.compile_run))
-                    }
-                }
-
-                DebugStrip(machine, debug, onShowPc = { debug.line?.let { view?.showLine(it) } })
-
-                // The sources already in the app's storage, so a file can be opened without a
-                // picker.
-                if (sources.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        sources.forEach { file ->
-                            TextButton(onClick = {
-                                if (opensNow(state.unsaved)) open(file) else waiting = Pending.Open(file)
-                            }) { Text(file.substringAfterLast('/'), fontSize = 12.sp) }
-                        }
-                    }
-                }
+            // One row, as icons: the origin; Compile, Load and Compile & Run; the files and Save;
+            // and the debugger's five. It scrolls sideways in a window too narrow for it.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OriginField(
+                    value = state.origin,
+                    placeholder = "%04X".format(ORIGIN),
+                    // Four hex digits at most, the way every address here is written.
+                    onChange = { typed ->
+                        state.origin = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(4)
+                    },
+                )
+                Spacer(Modifier.width(ORIGIN_GAP.dp))
+                // Nothing to assemble in an empty buffer.
+                val ready = !state.blank
+                IconOnlyButton(Icon.COMPILE, stringResource(R.string.compile), { build(inject = false, run = false) }, ready)
+                IconOnlyButton(Icon.LOAD_PROGRAM, stringResource(R.string.load), { build(inject = true, run = false) }, ready)
+                IconOnlyButton(Icon.COMPILE_RUN, stringResource(R.string.compile_run), { build(inject = true, run = true) }, ready)
+                GroupRule()
+                FileMenu(
+                    sources = sources,
+                    canSaveAs = !state.blank,
+                    onNew = { if (opensNow(state.unsaved)) startNew() else waiting = Pending.New },
+                    onSaveAs = { naming = "" },
+                    onOpen = { file -> if (opensNow(state.unsaved)) open(file) else waiting = Pending.Open(file) },
+                )
+                IconOnlyButton(Icon.SAVE_FILE, stringResource(R.string.save), { save() }, state.unsaved)
+                GroupRule()
+                // Resume steps off a breakpoint the machine is sitting on, so it makes progress
+                // even when the stop was on the very instruction it is at. At PC waits for a line,
+                // and the status bar says why there is none. The debug sheet draws the same five.
+                DebugControls(
+                    machine,
+                    debug.paused,
+                    atPc = debug.line != null,
+                    onAtPc = { debug.line?.let { view?.showLine(it) } },
+                    compact = true,
+                )
             }
         },
         source = {
@@ -677,18 +676,94 @@ fun EditorSheet(
     )
 }
 
+/** How wide the origin field is, and the room after it, in dp. */
+internal const val ORIGIN_W = 64f
+internal const val ORIGIN_GAP = 4f
+
 /**
- * Resume, Pause, Step, Over and At PC: [DebugControls], which the debug sheet draws too.
- *
- * Resume steps off a breakpoint the machine is sitting on, so it makes progress even when the
- * stop was on the very instruction it is at. At PC waits for a line, and the status bar says why
- * there is none.
+ * How wide the editor's row is: the origin, three build buttons, a rule, the files and Save, a
+ * rule, and the debugger's five. A phone on its side has at least 569 dp less the sheet's 32 of
+ * margin, so it fits in one row there.
+ */
+internal fun editorBarWidth(): Float =
+    ORIGIN_W + ORIGIN_GAP + (3 + 2 + DebugControl.entries.size) * ICON_ONLY_W + 2 * GROUP_RULE_W
+
+/** The rule between groups, with its margins. */
+internal const val GROUP_RULE_W = 9f
+
+/**
+ * The origin, where the program is assembled to: four hex digits under a small label, in a box
+ * the height of the row's icons rather than a full text field's 64.
  */
 @Composable
-private fun DebugStrip(machine: Machine, debug: Debug, onShowPc: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // The debug sheet draws the same five.
-        DebugControls(machine, debug.paused, atPc = debug.line != null, onAtPc = onShowPc)
+private fun OriginField(value: String, placeholder: String, onChange: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.origin)
+    val digits = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = colors.onSurface)
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = digits,
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+        ),
+        modifier = Modifier
+            .width(ORIGIN_W.dp)
+            .height(40.dp)
+            .semantics { contentDescription = label },
+        decorationBox = { inner ->
+            Column(
+                Modifier
+                    .border(1.dp, colors.outline, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(label, fontSize = 9.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                Box {
+                    if (value.isEmpty()) Text(placeholder, style = digits.copy(color = colors.onSurfaceVariant))
+                    inner()
+                }
+            }
+        },
+    )
+}
+
+/**
+ * The editor's files: New, Save as, and every source already in the app's storage, so one can be
+ * opened without a picker. They were a row of their own, under a row of their own for New and Save
+ * as.
+ */
+@Composable
+private fun FileMenu(
+    sources: List<String>,
+    canSaveAs: Boolean,
+    onNew: () -> Unit,
+    onSaveAs: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconOnlyButton(Icon.FILE_MENU, stringResource(R.string.files), { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.new_label)) }, onClick = {
+                open = false
+                onNew()
+            })
+            DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = canSaveAs, onClick = {
+                open = false
+                onSaveAs()
+            })
+            if (sources.isNotEmpty()) HorizontalDivider()
+            sources.forEach { file ->
+                DropdownMenuItem(text = { Text(file.substringAfterLast('/')) }, onClick = {
+                    open = false
+                    onOpen(file)
+                })
+            }
+        }
     }
 }
 

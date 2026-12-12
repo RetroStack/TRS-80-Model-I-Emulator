@@ -47,6 +47,7 @@
     <string name="assembler">Assembler</string>
     <string name="new_label">New</string>
     <string name="origin">Origin</string>
+    <string name="files">Files</string>
     <string name="compile">Compile</string>
     <string name="load">Load</string>
     <string name="compile_run">Compile &amp; run</string>

@@ -12,7 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.setValue
@@ -89,6 +94,52 @@ fun IconButton(
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
         )
     }
+}
+
+/** How wide an icon-only button is, and how tall the row it sits in, in dp. */
+internal const val ICON_ONLY_W = 44f
+internal const val ICON_ROW_H = 48f
+
+/**
+ * A drawn icon with no caption, for a row that has to fit a phone on its side: the caption is its
+ * name for a screen reader and its tooltip, shown on a long press or a mouse resting on it. 44 dp
+ * wide and as tall as its row, 48.
+ */
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+fun IconOnlyButton(icon: Icon, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (enabled) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.35f)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        Box(
+            Modifier
+                .size(ICON_ONLY_W.dp, ICON_ROW_H.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.size(22.dp)) {
+                drawIcon(icon, Rect(0f, 0f, size.width, size.height), ink)
+            }
+        }
+    }
+}
+
+/** The upright rule between groups of icon-only buttons, 9 dp with its margins. */
+@Composable
+fun GroupRule() {
+    Box(
+        Modifier
+            .padding(horizontal = 4.dp)
+            .width(1.dp)
+            .height(28.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
 }
 
 /** A thin rule under the toolbar, so the bar and the tube do not bleed into each other. */

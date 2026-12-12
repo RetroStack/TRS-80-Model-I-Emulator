@@ -301,6 +301,11 @@ struct ContentView: View {
                 screenBox
                 if railSide != "left" { rail }
             }
+            // With the status bar away, the surround reaches the bottom edge: the home indicator's
+            // strip, which the bar's background had painted, was the window's white.
+            .background {
+                if statusHidden { Palette.surround.ignoresSafeArea(.container, edges: .bottom) }
+            }
 
             if !statusHidden { BarRule(); statusBar }
         }

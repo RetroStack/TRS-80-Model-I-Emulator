@@ -194,6 +194,9 @@ struct KeyboardView: View {
         .padding(3)
         .background(layout.palette.case_)
         .opacity(1 - Double(min(max(transparency, 0), 50)) / 100)
+        // Not drawn until its rows have come from Rust: the empty case was a small dark square in
+        // the screen's corner for the first moments after launch.
+        .opacity(layout.rows.isEmpty ? 0 : 1)
         // The keyboard's rectangle is the keyboard's, gaps and rim included.
         .contentShape(Rectangle())
         .task {

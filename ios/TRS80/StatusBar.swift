@@ -23,10 +23,12 @@ struct StatusBarView: View {
     @State private var width = 1000.0
 
     var body: some View {
-        // The lamps are a finger's size, so on a phone held upright they take a line of their own
-        // under the readouts rather than running off the edge with the speaker's switch among them.
+        // One line of 12 pt text and lamps drawn at 18, so the bar is as tall as a lamp's box and
+        // no taller: 52 pt, when each lamp was a 44 pt square, of which a phone on its side has
+        // none to spare. Where the window is too narrow for all of it on one line, the lamps take
+        // a line of their own under the readouts rather than running off the edge.
         VStack(alignment: .trailing, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: StatusMetrics.gap) {
                 readouts
                 if statusOnOneLine(width: width) {
                     Spacer(minLength: 8)
@@ -37,8 +39,8 @@ struct StatusBarView: View {
                 LampRow(lamps: lamps, onLamp: onLamp)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.horizontal, StatusMetrics.edge)
+        .padding(.vertical, 2)
         .background(Color(.systemBackground))
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
     }
@@ -47,16 +49,16 @@ struct StatusBarView: View {
     @ViewBuilder private var readouts: some View {
         // One stop for VoiceOver rather than three: the speed, the time and where the
         // processor is.
-        HStack(spacing: 10) {
+        HStack(spacing: StatusMetrics.gap) {
             Text(String(format: "%.2f MHz", status.measuredMhz))
                 .font(.readout).foregroundStyle(.secondary)
-                .frame(minWidth: 74, alignment: .leading)
+                .frame(minWidth: StatusMetrics.mhz, alignment: .leading)
             Text(String(format: "%.1fs", status.millis / 1000))
                 .font(.readout).foregroundStyle(.secondary)
-                .frame(minWidth: 56, alignment: .leading)
+                .frame(minWidth: StatusMetrics.seconds, alignment: .leading)
             Text(String(format: "PC %04X", status.pc))
                 .font(.readout).foregroundStyle(.secondary)
-                .frame(minWidth: 68, alignment: .leading)
+                .frame(minWidth: StatusMetrics.pc, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
 
@@ -143,8 +145,40 @@ func lampTip(_ lamp: Lamp, _ state: Lamp.State) -> String {
     return "\(lamp.label.prefix(1).uppercased())\(lamp.label.dropFirst()): \(lamp.words(state))"
 }
 
+/// The status bar's measures, in points.
+enum StatusMetrics {
+    /// A lamp's box: a little wider than tall, since the bar has width to spare and not height.
+    static let lampWidth = 44.0
+    static let lampHeight = 28.0
+    /// How far below its box a lamp still takes a tap: into the bar's padding and the home
+    /// indicator's strip, never upward, where the drawn keyboard's bottom row lies.
+    static let lampReach = 14.0
+    /// The three readouts' widths, each held so that nothing moves as the numbers change.
+    static let mhz = 64.0
+    static let seconds = 52.0
+    static let pc = 60.0
+    /// The gap between the readouts, and the bar's side padding.
+    static let gap = 10.0
+    static let edge = 12.0
+    /// The least of a message worth showing beside the lamps.
+    static let messageLeast = 32.0
+}
+
 /// Whether the status bar holds the readouts, some message and the lamps on one line, in points.
-func statusOnOneLine(width: Double) -> Bool { width >= 648 }
+func statusOnOneLine(width: Double) -> Bool {
+    let readouts = StatusMetrics.mhz + StatusMetrics.seconds + StatusMetrics.pc + 2 * StatusMetrics.gap
+    let lamps = Double(Lamp.allCases.count) * StatusMetrics.lampWidth
+    // The gap after the readouts, the spacer's least before the lamps, and both edges.
+    let around = StatusMetrics.gap + 8 + 2 * StatusMetrics.edge
+    return width >= readouts + lamps + around + StatusMetrics.messageLeast
+}
+
+/// A lamp's tap area: its box, and a little below it.
+private struct LampHit: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + StatusMetrics.lampReach))
+    }
+}
 
 /// The seven lamps, in the order of the machine they describe.
 struct LampRow: View {
@@ -170,10 +204,10 @@ struct LampRow: View {
                                 ? Palette.flash(scheme == .dark)
                                 : Palette.lamp(state.level, dark: scheme == .dark)
                         )
-                        .frame(width: 26, height: 28)
-                        // A finger's size to tap, with the icon drawn as small as it was.
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        // As tall as the bar and a little wider: the bar has width to spare, not
+                        // height. The tap reaches a little below, where nothing else is.
+                        .frame(width: StatusMetrics.lampWidth, height: StatusMetrics.lampHeight)
+                        .contentShape(LampHit())
                 }
                 .buttonStyle(.plain)
                 // The speaker lamp is a switch, and VoiceOver says so with its state; every other

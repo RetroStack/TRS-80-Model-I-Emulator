@@ -78,11 +78,13 @@ fun StatusBar(
     onMessage: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    // The lamps are a finger's size, so on a phone held upright they take a line of their own
-    // under the readouts rather than running off the edge with the speaker's switch among them.
+    // One line of 12 sp text and lamps drawn at 20, so the bar is as tall as a lamp's box and no
+    // taller: 56 dp, when each lamp was a 48 dp square, of which a phone on its side has none to
+    // spare. Where the window is too narrow for all of it on one line, the lamps take a line of
+    // their own under the readouts rather than running off the edge.
     BoxWithConstraints(modifier.fillMaxWidth().background(colors.surface)) {
         val oneLine = statusOnOneLine(maxWidth.value)
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(horizontal = BAR_EDGE.dp, vertical = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Readouts(status, message, failed, undo, onUndo, onMessage)
                 if (oneLine) LampRow(lamps, onLamp)
@@ -96,8 +98,24 @@ fun StatusBar(
     }
 }
 
+/** A lamp's box, in dp: a little wider than tall, since the bar has width to spare and not height. */
+internal const val LAMP_W = 40f
+internal const val LAMP_H = 28f
+
+/** The three readouts' widths, in dp, each held so that nothing moves as the numbers change. */
+internal const val MHZ_W = 62f
+internal const val SECONDS_W = 56f
+internal const val PC_W = 60f
+
+/** The bar's side padding, in dp. */
+internal const val BAR_EDGE = 10f
+
+/** The least of a message worth showing beside the lamps, in dp. */
+internal const val MESSAGE_LEAST = 32f
+
 /** What the status bar needs, in dp, to hold the readouts, some message and the lamps on one line. */
-internal fun statusOnOneLine(width: Float): Boolean = width >= 640f
+internal fun statusOnOneLine(width: Float): Boolean =
+    width >= MHZ_W + SECONDS_W + PC_W + Lamp.entries.size * LAMP_W + 2 * BAR_EDGE + MESSAGE_LEAST
 
 /** The numbers, the undo and the last message: the part of the bar that is not lamps. */
 @Composable
@@ -116,26 +134,35 @@ private fun RowScope.Readouts(
             mhz(status.measuredMhz),
             style = Mono,
             color = colors.onSurfaceVariant,
-            modifier = Modifier.widthIn(min = 72.dp),
+            modifier = Modifier.widthIn(min = MHZ_W.dp),
         )
         Text(
             seconds(status.millis),
             style = Mono,
             color = colors.onSurfaceVariant,
-            modifier = Modifier.widthIn(min = 64.dp),
+            modifier = Modifier.widthIn(min = SECONDS_W.dp),
         )
         Text(
             "PC %04X".format(status.pc),
             style = Mono,
             color = colors.onSurfaceVariant,
-            modifier = Modifier.widthIn(min = 68.dp),
+            modifier = Modifier.widthIn(min = PC_W.dp),
         )
     }
 
-    // Offered for a few seconds after Power or a load, which threw memory away.
+    // Offered for a few seconds after Power or a load, which threw memory away. A word that can
+    // be tapped rather than a Material button: a button is 48 dp tall at the least, and the bar
+    // grew by half again for the ten seconds Undo was offered.
     if (undo != null) {
         Spacer(Modifier.width(8.dp))
-        TextButton(onClick = onUndo) { Text(stringResource(R.string.undo), style = Mono) }
+        Text(
+            stringResource(R.string.undo),
+            style = Mono,
+            color = colors.primary,
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onUndo)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+        )
     }
 
     // Whatever happened last, truncated rather than allowed to push the lamps off the
@@ -281,10 +308,10 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
                 tooltip = { PlainTooltip { Text(lampTip(lamp, state)) } },
                 state = rememberTooltipState(),
             ) {
-                // A finger's size to tap, with the icon drawn as small as it was.
+                // As tall as the bar and a little wider: the bar has width to spare, not height.
                 Box(
                     Modifier
-                        .size(48.dp)
+                        .size(width = LAMP_W.dp, height = LAMP_H.dp)
                         .then(target),
                     contentAlignment = Alignment.Center,
                 ) {

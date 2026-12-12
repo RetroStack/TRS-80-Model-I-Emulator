@@ -195,6 +195,12 @@ object Native {
     external fun nativePadLit(handle: Long): Long
 
     /**
+     * Where the ROM's cursor is, as `row shl 8 or column`, or -1 when `4020` does not point into
+     * video RAM. The drawn keyboard lifts that row above itself when it covers it.
+     */
+    external fun nativeCursor(handle: Long): Int
+
+    /**
      * Releases everything held, on every source. Called when the app loses focus, so a key
      * cannot stick — and every source, or the app comes back from the background with the game
      * pad still holding whatever it was holding.

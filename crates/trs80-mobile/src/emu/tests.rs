@@ -2490,3 +2490,34 @@ fn the_about_page_says_what_the_desktop_says() {
         .unwrap()
         .contains("MIT License"));
 }
+
+/// A machine whose `4020` points into video RAM has a cursor there; one whose `4020` points
+/// elsewhere has none. Paused, so the ROM's own printing cannot move it back, and the view is
+/// republished after every job; this waits for that.
+#[test]
+fn the_cursor_is_where_4020_points_or_nothing() {
+    let mut e = Emu::new(
+        MachineConfig::base_16k(),
+        temp_root("cursor"),
+        Look::default(),
+    )
+    .unwrap();
+    e.pause();
+    let point = |e: &Emu, hi: u8| {
+        e.session.with(move |c| {
+            c.machine.poke(0x4020, 0x45);
+            c.machine.poke(0x4021, hi);
+        });
+    };
+    let settles = |e: &Emu, want: Option<(u8, u8)>| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while e.cursor() != want && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        e.cursor()
+    };
+    point(&e, 0x3C);
+    assert_eq!(settles(&e, Some((5, 1))), Some((5, 1)));
+    point(&e, 0x80);
+    assert_eq!(settles(&e, None), None);
+}

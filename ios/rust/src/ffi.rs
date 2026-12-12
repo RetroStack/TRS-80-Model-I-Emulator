@@ -567,6 +567,17 @@ pub unsafe extern "C" fn trs80_pad_lit(handle: *mut c_void) -> u64 {
     guarded(0, || emu!(handle, 0).pad_lit())
 }
 
+/// Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into
+/// video RAM. The drawn keyboard lifts that row above itself when it covers it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_cursor(handle: *mut c_void) -> i32 {
+    guarded(-1, || abi::cursor_packed(emu!(handle, -1).cursor()))
+}
+
 /// Release everything held.
 ///
 /// Called when the app loses focus: without it, backgrounding with a finger on a key
@@ -1488,6 +1499,7 @@ mod tests {
             let needle = CString::new("3E 05").unwrap();
             assert_eq!(trs80_find(null, needle.as_ptr(), 0), -1);
             assert_eq!(trs80_toggle_break(null, 3), 0);
+            assert_eq!(trs80_cursor(null), -1);
             let source = CString::new("LD A,(HL)").unwrap();
             assert!(trs80_inspect(null, source.as_ptr(), 6).is_null());
             let id = CString::new("g").unwrap();

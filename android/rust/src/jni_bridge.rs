@@ -557,6 +557,19 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadLit(
     guarded(&mut env, |_env| emu!(handle, 0).pad_lit() as jlong)
 }
 
+/// Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into
+/// video RAM. The drawn keyboard lifts that row above itself when it covers it.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeCursor(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jint {
+    guarded(&mut env, |_env| {
+        abi::cursor_packed(emu!(handle, -1).cursor())
+    })
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReleaseAll(
     mut env: JNIEnv,

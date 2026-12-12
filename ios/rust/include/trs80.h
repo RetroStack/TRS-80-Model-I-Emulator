@@ -262,6 +262,12 @@ void trs80_pad_release(trs80_t *handle);
 uint64_t trs80_pad_lit(trs80_t *handle);
 
 /**
+ * Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into video
+ * RAM. The drawn keyboard lifts that row above itself when it covers it.
+ */
+int32_t trs80_cursor(trs80_t *handle);
+
+/**
  * Release everything held, on every source. Call when the app loses focus, or a key sticks
  * down for ever.
  *

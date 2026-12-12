@@ -846,6 +846,16 @@ impl Emu {
         &self.pixels
     }
 
+    /// Where the ROM's cursor is, as `(column, row)`, or nothing while `4020` does not point into
+    /// video RAM. The drawn keyboard lifts that row above itself when it covers it.
+    ///
+    /// A program that writes video RAM directly never moves `4020`, so this is the cursor the
+    /// ROM's own printing keeps, which is the one a person types at.
+    pub fn cursor(&self) -> Option<(u8, u8)> {
+        let v = self.view();
+        v.cursor_live.then_some(v.cursor)
+    }
+
     /// What is on the screen, as text, for a screen reader.
     pub fn screen_text(&self) -> String {
         self.session

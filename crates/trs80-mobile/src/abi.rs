@@ -134,6 +134,11 @@ pub fn static_readout(what: i32) -> Option<String> {
     })
 }
 
+/// The cursor as both apps read it: `row << 8 | column`, or -1 when there is none to lift.
+pub fn cursor_packed(cursor: Option<(u8, u8)>) -> i32 {
+    cursor.map_or(-1, |(col, row)| i32::from(row) << 8 | i32::from(col))
+}
+
 /// A key's matrix position as an app passes one, which the machine takes as a byte. One past
 /// the matrix is refused: Android cut it down, so 256 pressed `@`, and iOS clamped it to 255.
 pub fn key_code(code: i32) -> Result<u8, String> {
@@ -302,6 +307,15 @@ mod tests {
     fn emu(name: &str) -> Emu {
         let root = crate::testutil::scratch("abi", name);
         Emu::new(MachineConfig::base_16k(), root, Look::default()).expect("a machine starts")
+    }
+
+    /// The cursor packs row over column, and no cursor is -1, which no position can be.
+    #[test]
+    fn the_cursor_packs_row_over_column() {
+        assert_eq!(cursor_packed(Some((3, 15))), 15 << 8 | 3);
+        assert_eq!(cursor_packed(Some((0, 0))), 0);
+        assert_eq!(cursor_packed(Some((63, 15))), 0x0F3F);
+        assert_eq!(cursor_packed(None), -1);
     }
 
     /// Each form of a machine an app hands over.

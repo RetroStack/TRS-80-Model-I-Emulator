@@ -14,6 +14,12 @@ pub struct MachineView {
     pub vram: [u8; VRAM_LEN],
     pub vram_version: u64,
     pub cursor: (u8, u8),
+    /// Whether the video driver's `CURSOR` pointer at `4020` points into video RAM, so that
+    /// [`cursor`](Self::cursor) means something. `Machine::cursor` folds any pointer into range,
+    /// which is right for the agent's `cur=` but would have the phones lift a row the ROM never
+    /// pointed at: before the ROM has set it, or under a program that uses those two bytes for
+    /// something else.
+    pub cursor_live: bool,
     pub wide: bool,
     /// Port `FF` bit 7: the second character generator is selected. Always false on a
     /// machine with only one fitted.
@@ -196,6 +202,12 @@ pub fn disk_view(ctx: &Ctx) -> DiskView {
     }
 }
 
+/// Whether `4020` points into video RAM. See [`MachineView::cursor_live`].
+fn cursor_live(m: &Machine) -> bool {
+    let at = m.read_u16(0x4020);
+    (trs80_core::VRAM_BASE..trs80_core::VRAM_BASE + VRAM_LEN as u16).contains(&at)
+}
+
 pub(crate) fn build_view(
     m: &Machine,
     pacer: &Pacer,
@@ -208,6 +220,7 @@ pub(crate) fn build_view(
         vram: *m.video().ram(),
         vram_version: m.video().version(),
         cursor: m.cursor(),
+        cursor_live: cursor_live(m),
         wide: m.video().wide,
         alt_charset: m.video().alt_charset,
         pc: m.cpu.pc,
@@ -240,6 +253,27 @@ pub(crate) fn build_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cursor counts only while `4020` points into video RAM: any other value still folds
+    /// into a position, and a phone would lift a row nothing is being typed on.
+    #[test]
+    fn the_cursor_is_live_only_while_it_points_into_video_ram() {
+        let mut m = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
+        m.reset();
+        let pacer = Pacer::new(Speed::Unthrottled, 0);
+        let at = |m: &mut Machine, ptr: u16| {
+            m.poke(0x4020, ptr as u8);
+            m.poke(0x4021, (ptr >> 8) as u8);
+            let v = build_view(m, &pacer, false, None);
+            (v.cursor_live, v.cursor)
+        };
+        assert_eq!(at(&mut m, 0x3C00 + 64 * 15 + 3), (true, (3, 15)));
+        assert_eq!(at(&mut m, 0x3C00), (true, (0, 0)));
+        assert_eq!(at(&mut m, 0x3FFF), (true, (63, 15)));
+        assert!(!at(&mut m, 0x4000).0, "one past video RAM is not a cursor");
+        assert!(!at(&mut m, 0x3BFF).0, "one before it is not either");
+        assert!(!at(&mut m, 0x0000).0);
+    }
 
     /// The activity stamps survive the trip from the CPU into the published view.
     ///

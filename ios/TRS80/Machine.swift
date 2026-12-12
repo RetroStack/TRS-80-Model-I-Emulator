@@ -392,6 +392,12 @@ final class Machine {
         value(0) { h in trs80_pad_lit(h) }
     }
 
+    /// The row the ROM's cursor is on, or nil when it points nowhere on the screen.
+    func cursorRow() -> Int? {
+        let packed = value(-1) { h in trs80_cursor(h) }
+        return packed < 0 ? nil : Int(packed >> 8)
+    }
+
     /// One key of the matrix, from one of the two controls that can reach it.
     ///
     /// The default is the drawn keyboard, because that is every caller but the game pad.

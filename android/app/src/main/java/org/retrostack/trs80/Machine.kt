@@ -366,6 +366,9 @@ class Machine private constructor(
 
     /** What the pad is holding, as a mask of matrix positions, for drawing. */
     fun padLit(): Long = guardValue(0L) { Native.nativePadLit(handle) }
+
+    /** The row the ROM's cursor is on, or null when it points nowhere on the screen. */
+    fun cursorRow(): Int? = guardValue(-1) { Native.nativeCursor(handle) }.takeIf { it >= 0 }?.shr(8)
     /** Type [text] into the machine at the ROM's pace, for a paste, and say what was typed. */
     fun type(text: String) = guard { Native.nativeType(handle, text)?.let { say(it) } }
 

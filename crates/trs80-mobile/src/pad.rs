@@ -89,7 +89,39 @@ pub struct Pad {
     pub buttons: Vec<Button>,
     /// What each control of a game controller does.
     pub controller: Controller,
+    /// Every saved mapping, by name: at least one, and at most [`MAX_PROFILES`].
+    pub profiles: Vec<Profile>,
+    /// Which of them is in use. The stick, the buttons, the diagonals and the controller above are
+    /// always that profile's: an edit to them is an edit to it, so nothing is ever unsaved.
+    pub profile: usize,
 }
+
+/// What a profile holds: everything that says which key each control posts, and whether the stick
+/// holds two at once. How the pad looks and feels — shown or not, which hand, its opacity, size
+/// and dead zone — is the person's rather than the game's, and stays the same across profiles.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Mapping {
+    pub diagonals: bool,
+    pub stick: Stick,
+    pub buttons: Vec<Button>,
+    pub controller: Controller,
+}
+
+/// A mapping kept under a name, to switch to: one for each game that wants its own keys.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Profile {
+    pub name: String,
+    pub mapping: Mapping,
+}
+
+/// How many profiles there may be.
+pub const MAX_PROFILES: usize = 16;
+
+/// How long a profile's name may be, in characters.
+pub const PROFILE_NAME_MAX: usize = 24;
+
+/// What the one profile a first run has, and every pad from before profiles became, is called.
+pub const FIRST_PROFILE: &str = "Default";
 
 /// How opaque the pad is drawn, in percent. The apps' sliders and clamps are held to these by
 /// their contract tests.
@@ -101,7 +133,7 @@ pub const DEAD_ZONE: RangeInclusive<u8> = 10..=50;
 
 impl Default for Pad {
     fn default() -> Pad {
-        Pad {
+        let mut pad = Pad {
             on: false,
             left_handed: false,
             opacity: 65,
@@ -113,7 +145,14 @@ impl Default for Pad {
             // the thumb rather than above it.
             buttons: vec![Button::new(Key::Space), Button::new(Key::Clear)],
             controller: Controller::default(),
-        }
+            profiles: Vec::new(),
+            profile: 0,
+        };
+        pad.profiles = vec![Profile {
+            name: FIRST_PROFILE.into(),
+            mapping: pad.mapping(),
+        }];
+        pad
     }
 }
 
@@ -222,6 +261,302 @@ impl Pad {
     /// truncated. Refusing it would leave somebody with an overlay that does nothing and no
     /// way to find out why; falling back per field leaves them with a working pad and a note.
     pub fn repair(&mut self) -> Vec<String> {
+        let mut mapping = self.mapping();
+        let mut fixed = mapping.repair();
+        self.set_mapping(mapping);
+
+        for (value, range, what) in [
+            (&mut self.opacity, OPACITY, "opacity"),
+            (&mut self.scale, SCALE, "size"),
+            (&mut self.dead_zone, DEAD_ZONE, "dead zone"),
+        ] {
+            let (lo, hi) = (*range.start(), *range.end());
+            if !range.contains(&*value) {
+                fixed.push(format!("{what} was {value}, outside {lo} to {hi}"));
+                *value = (*value).clamp(lo, hi);
+            }
+        }
+
+        // A pad from before profiles has none: its mapping becomes the first, which is what it
+        // was, with nothing to say about it.
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile {
+                name: FIRST_PROFILE.into(),
+                mapping: self.mapping(),
+            });
+            self.profile = 0;
+        }
+        if self.profiles.len() > MAX_PROFILES {
+            fixed.push(format!(
+                "there were {} profiles, and a pad keeps at most {MAX_PROFILES}",
+                self.profiles.len()
+            ));
+            self.profiles.truncate(MAX_PROFILES);
+        }
+        if self.profile >= self.profiles.len() {
+            fixed.push(format!(
+                "profile {} was chosen, of {}, so the first is",
+                self.profile + 1,
+                self.profiles.len()
+            ));
+            self.profile = 0;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for (i, p) in self.profiles.iter_mut().enumerate() {
+            let mut name: String = p.name.chars().filter(|c| !c.is_control()).collect();
+            name = name
+                .trim()
+                .chars()
+                .take(PROFILE_NAME_MAX)
+                .collect::<String>()
+                .trim()
+                .to_string();
+            if name.is_empty() {
+                name = format!("Profile {}", i + 1);
+            }
+            let base = name.clone();
+            let mut n = 2;
+            while seen.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+            if name != p.name {
+                fixed.push(format!("the profile \"{}\" was renamed \"{name}\"", p.name));
+                p.name = name.clone();
+            }
+            seen.push(name);
+        }
+        // The one in use is what the pad is, so its mapping is the one just repaired above. The
+        // others are repaired as they are, and say which profile they are in.
+        let live = self.mapping();
+        for (i, p) in self.profiles.iter_mut().enumerate() {
+            if i == self.profile {
+                p.mapping = live.clone();
+            } else {
+                for note in p.mapping.repair() {
+                    fixed.push(format!("in the \"{}\" profile, {note}", p.name));
+                }
+            }
+        }
+        fixed
+    }
+
+    /// What the profile in use holds, read from the pad.
+    pub fn mapping(&self) -> Mapping {
+        Mapping {
+            diagonals: self.diagonals,
+            stick: self.stick,
+            buttons: self.buttons.clone(),
+            controller: self.controller,
+        }
+    }
+
+    /// Take a mapping as the pad's own.
+    pub fn set_mapping(&mut self, m: Mapping) {
+        self.diagonals = m.diagonals;
+        self.stick = m.stick;
+        self.buttons = m.buttons;
+        self.controller = m.controller;
+    }
+
+    /// Keep `before`'s profiles, with the edit this pad holds written into the one in use. An edit
+    /// from a sheet carries no list of profiles, and has to land in the profile it was made in.
+    pub fn keep_profiles(&mut self, before: &Pad) {
+        self.profiles = before.profiles.clone();
+        self.profile = before.profile.min(self.profiles.len().saturating_sub(1));
+        let live = self.mapping();
+        if let Some(p) = self.profiles.get_mut(self.profile) {
+            p.mapping = live;
+        }
+    }
+
+    /// A name for a profile, as given, or why it cannot be one. `except` is the profile being
+    /// renamed, whose own name is not in the way.
+    fn profile_name(&self, given: &str, except: Option<usize>) -> Result<String, String> {
+        let name = given.trim();
+        if name.is_empty() {
+            return Err("a profile needs a name".into());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("a profile's name cannot hold a line break or a tab".into());
+        }
+        if name.chars().count() > PROFILE_NAME_MAX {
+            return Err(format!(
+                "a profile's name is at most {PROFILE_NAME_MAX} characters"
+            ));
+        }
+        let taken = (self.profiles.iter().enumerate())
+            .any(|(i, p)| Some(i) != except && p.name.eq_ignore_ascii_case(name));
+        if taken {
+            return Err(format!("a profile named \"{name}\" already exists"));
+        }
+        Ok(name.to_string())
+    }
+
+    /// A new profile, holding what the one in use holds, and switched to.
+    pub fn new_profile(&mut self, name: &str) -> Result<String, String> {
+        if self.profiles.len() >= MAX_PROFILES {
+            return Err(format!(
+                "there are {MAX_PROFILES} profiles already, the most a pad keeps"
+            ));
+        }
+        let name = self.profile_name(name, None)?;
+        let from = self.profiles[self.profile].name.clone();
+        self.profiles.push(Profile {
+            name: name.clone(),
+            mapping: self.mapping(),
+        });
+        self.profile = self.profiles.len() - 1;
+        Ok(format!("made the \"{name}\" profile from \"{from}\""))
+    }
+
+    /// Switch to profile `index`: its mapping becomes the pad's.
+    pub fn switch_profile(&mut self, index: usize) -> Result<String, String> {
+        let p = self
+            .profiles
+            .get(index)
+            .ok_or_else(|| no_profile(index))?
+            .clone();
+        self.profile = index;
+        self.set_mapping(p.mapping);
+        Ok(format!("switched to the \"{}\" profile", p.name))
+    }
+
+    /// Give profile `index` another name.
+    pub fn rename_profile(&mut self, index: usize, name: &str) -> Result<String, String> {
+        if index >= self.profiles.len() {
+            return Err(no_profile(index));
+        }
+        let name = self.profile_name(name, Some(index))?;
+        let was = std::mem::replace(&mut self.profiles[index].name, name.clone());
+        Ok(format!("renamed the \"{was}\" profile to \"{name}\""))
+    }
+
+    /// Throw profile `index` away. The last one cannot go: a pad always posts something. Deleting
+    /// the one in use switches to the one before it.
+    pub fn delete_profile(&mut self, index: usize) -> Result<String, String> {
+        if index >= self.profiles.len() {
+            return Err(no_profile(index));
+        }
+        if self.profiles.len() == 1 {
+            return Err("the last profile cannot be deleted".into());
+        }
+        let gone = self.profiles.remove(index);
+        if index < self.profile || (index == self.profile && index == self.profiles.len()) {
+            self.profile -= 1;
+        }
+        if index == self.profile || self.profile >= self.profiles.len() {
+            self.profile = self.profile.min(self.profiles.len() - 1);
+        }
+        let mapping = self.profiles[self.profile].mapping.clone();
+        self.set_mapping(mapping);
+        Ok(format!("deleted the \"{}\" profile", gone.name))
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut object = serde_json::Map::new();
+        object.insert("on".into(), self.on.into());
+        object.insert("leftHanded".into(), self.left_handed.into());
+        object.insert("opacity".into(), self.opacity.into());
+        object.insert("scale".into(), self.scale.into());
+        object.insert("deadZone".into(), self.dead_zone.into());
+        self.mapping().write(&mut object);
+        let profiles: Vec<serde_json::Value> = (self.profiles.iter())
+            .map(|p| {
+                let mut one = serde_json::Map::new();
+                one.insert("name".into(), p.name.clone().into());
+                p.mapping.write(&mut one);
+                serde_json::Value::Object(one)
+            })
+            .collect();
+        object.insert("profiles".into(), profiles.into());
+        object.insert("profile".into(), self.profile.into());
+        // What the sheet may offer, so neither app writes the limits down again. Read only: a
+        // stored pad's are ignored.
+        object.insert("maxButtons".into(), MAX_BUTTONS.into());
+        object.insert("labelMax".into(), LABEL_MAX.into());
+        object.insert("maxProfiles".into(), MAX_PROFILES.into());
+        serde_json::Value::Object(object).to_string()
+    }
+
+    /// A button whose key was changed keeps its label only if the label was the person's own.
+    ///
+    /// A label still reading the old key's legend was never chosen, so it follows the key: a
+    /// button moved from SPACE to ENTER says ENTER. One somebody typed, "FIRE", stays FIRE.
+    /// Decided here rather than in each app's picker, which overwrote every label with the key's.
+    pub fn carry_labels(&mut self, before: &Pad) {
+        for (now, was) in self.buttons.iter_mut().zip(&before.buttons) {
+            let legend = keys::label_of(was.code);
+            if now.code != was.code && now.label == was.label && legend == Some(was.label.as_str())
+            {
+                now.label = keys::label_of(now.code).unwrap_or("?").to_string();
+            }
+        }
+    }
+
+    /// Read a stored pad back, taking whatever is there and defaulting the rest.
+    ///
+    /// Never fails, for the reason [`Pad::repair`] gives. A blob that is not even JSON is a
+    /// fresh default pad, which is the same thing a first run gets.
+    pub fn from_json(text: &str) -> Pad {
+        Pad::from_json_noted(text).0
+    }
+
+    /// [`Pad::from_json`], and what the repair had to put right, for the person to be told.
+    ///
+    /// The notes were thrown away here and the repair run again on the repaired pad, which found
+    /// nothing, so "the saved game pad was put right" could never be said.
+    pub fn from_json_noted(text: &str) -> (Pad, Vec<String>) {
+        let d = Pad::default();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+            return (d, Vec::new());
+        };
+        let b = |k: &str, or: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(or);
+        let n = |k: &str, or: u8| {
+            v.get(k)
+                .and_then(|x| x.as_u64())
+                .map(|x| x.min(255) as u8)
+                .unwrap_or(or)
+        };
+        // None in a pad from before profiles: the repair makes its mapping the first.
+        let profiles = (v.get("profiles").and_then(|x| x.as_array()))
+            .map(|list| {
+                list.iter()
+                    .map(|p| Profile {
+                        name: p.get("name").and_then(|x| x.as_str()).unwrap_or("").into(),
+                        mapping: Mapping::read(p),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut pad = Pad {
+            on: b("on", d.on),
+            left_handed: b("leftHanded", d.left_handed),
+            opacity: n("opacity", d.opacity),
+            scale: n("scale", d.scale),
+            dead_zone: n("deadZone", d.dead_zone),
+            profiles,
+            profile: v
+                .get("profile")
+                .and_then(|x| x.as_u64())
+                .map_or(0, |x| x.min(usize::MAX as u64) as usize),
+            ..d
+        };
+        pad.set_mapping(Mapping::read(&v));
+        let fixed = pad.repair();
+        (pad, fixed)
+    }
+}
+
+/// No profile at `index`, as a refusal says it.
+fn no_profile(index: usize) -> String {
+    format!("no profile numbered {}", index + 1)
+}
+
+impl Mapping {
+    /// Put right a mapping read back from storage, and say what had to change: a key that is no
+    /// key, too many buttons or none, a label that does not fit. See [`Pad::repair`].
+    pub fn repair(&mut self) -> Vec<String> {
         let mut fixed = Vec::new();
         let d = Pad::default();
 
@@ -284,29 +619,13 @@ impl Pad {
                 }
             }
         }
-
-        for (value, range, what) in [
-            (&mut self.opacity, OPACITY, "opacity"),
-            (&mut self.scale, SCALE, "size"),
-            (&mut self.dead_zone, DEAD_ZONE, "dead zone"),
-        ] {
-            let (lo, hi) = (*range.start(), *range.end());
-            if !range.contains(&*value) {
-                fixed.push(format!("{what} was {value}, outside {lo} to {hi}"));
-                *value = (*value).clamp(lo, hi);
-            }
-        }
         fixed
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::json!({
-            "on": self.on,
-            "leftHanded": self.left_handed,
-            "opacity": self.opacity,
-            "scale": self.scale,
+    /// The mapping's part of a pad's JSON, as `object` fields.
+    fn write(&self, object: &mut serde_json::Map<String, serde_json::Value>) {
+        let v = serde_json::json!({
             "diagonals": self.diagonals,
-            "deadZone": self.dead_zone,
             "stick": {
                 "up": self.stick.up,
                 "down": self.stick.down,
@@ -318,53 +637,15 @@ impl Pad {
                 .map(|b| serde_json::json!({"code": b.code, "label": b.label}))
                 .collect::<Vec<_>>(),
             "controller": self.controller.bindings.iter().map(|b| b.number()).collect::<Vec<_>>(),
-            // What the sheet may offer, so neither app writes the limits down again. Read only:
-            // a stored pad's are ignored.
-            "maxButtons": MAX_BUTTONS,
-            "labelMax": LABEL_MAX,
-        })
-        .to_string()
-    }
-
-    /// A button whose key was changed keeps its label only if the label was the person's own.
-    ///
-    /// A label still reading the old key's legend was never chosen, so it follows the key: a
-    /// button moved from SPACE to ENTER says ENTER. One somebody typed, "FIRE", stays FIRE.
-    /// Decided here rather than in each app's picker, which overwrote every label with the key's.
-    pub fn carry_labels(&mut self, before: &Pad) {
-        for (now, was) in self.buttons.iter_mut().zip(&before.buttons) {
-            let legend = keys::label_of(was.code);
-            if now.code != was.code && now.label == was.label && legend == Some(was.label.as_str())
-            {
-                now.label = keys::label_of(now.code).unwrap_or("?").to_string();
-            }
+        });
+        if let serde_json::Value::Object(fields) = v {
+            object.extend(fields);
         }
     }
 
-    /// Read a stored pad back, taking whatever is there and defaulting the rest.
-    ///
-    /// Never fails, for the reason [`Pad::repair`] gives. A blob that is not even JSON is a
-    /// fresh default pad, which is the same thing a first run gets.
-    pub fn from_json(text: &str) -> Pad {
-        Pad::from_json_noted(text).0
-    }
-
-    /// [`Pad::from_json`], and what the repair had to put right, for the person to be told.
-    ///
-    /// The notes were thrown away here and the repair run again on the repaired pad, which found
-    /// nothing, so "the saved game pad was put right" could never be said.
-    pub fn from_json_noted(text: &str) -> (Pad, Vec<String>) {
+    /// Read a mapping out of `v`, a pad or one of its profiles, defaulting what is missing.
+    fn read(v: &serde_json::Value) -> Mapping {
         let d = Pad::default();
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-            return (d, Vec::new());
-        };
-        let b = |k: &str, or: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(or);
-        let n = |k: &str, or: u8| {
-            v.get(k)
-                .and_then(|x| x.as_u64())
-                .map(|x| x.min(255) as u8)
-                .unwrap_or(or)
-        };
         let stick = v.get("stick");
         let s = |k: &str, or: u8| {
             stick
@@ -394,7 +675,6 @@ impl Pad {
             })
             .filter(|v: &Vec<Button>| !v.is_empty())
             .unwrap_or_else(|| d.buttons.clone());
-
         // A control missing from the end of a stored list, as every pad from before the controller
         // could be bound has, is "same as the pad", which is what such a pad did.
         let mut controller = Controller::default();
@@ -403,14 +683,11 @@ impl Pad {
                 *binding = item.as_i64().map_or(Binding::Same, Binding::of_number);
             }
         }
-
-        let mut pad = Pad {
-            on: b("on", d.on),
-            left_handed: b("leftHanded", d.left_handed),
-            opacity: n("opacity", d.opacity),
-            scale: n("scale", d.scale),
-            diagonals: b("diagonals", d.diagonals),
-            dead_zone: n("deadZone", d.dead_zone),
+        Mapping {
+            diagonals: v
+                .get("diagonals")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(d.diagonals),
             stick: Stick {
                 up: s("up", d.stick.up),
                 down: s("down", d.stick.down),
@@ -419,9 +696,7 @@ impl Pad {
             },
             buttons,
             controller,
-        };
-        let fixed = pad.repair();
-        (pad, fixed)
+        }
     }
 }
 
@@ -926,9 +1201,116 @@ mod tests {
             },
             buttons: vec![Button::new(Key::Enter), Button::new(Key::Break)],
             controller: Controller::default(),
+            profiles: Vec::new(),
+            profile: 0,
         };
+        let mut p = p;
+        p.profiles = vec![
+            Profile {
+                name: "Default".into(),
+                mapping: Pad::default().mapping(),
+            },
+            Profile {
+                name: "Frogger".into(),
+                mapping: p.mapping(),
+            },
+        ];
+        p.profile = 1;
         assert!(p.validate().is_ok());
         assert_eq!(Pad::from_json(&p.to_json()), p);
+    }
+
+    /// A pad from before profiles comes back with one, "Default", holding what it was, and says
+    /// nothing about it: there was nothing wrong with it.
+    #[test]
+    fn a_pad_from_before_profiles_becomes_the_first_profile() {
+        let old = r#"{"stick":{"up":17,"down":19,"left":1,"right":4},"buttons":[{"code":48,"label":"ENTER"}]}"#;
+        let (p, fixed) = Pad::from_json_noted(old);
+        assert!(fixed.is_empty(), "{fixed:?}");
+        assert_eq!(p.profiles.len(), 1);
+        assert_eq!(p.profiles[0].name, FIRST_PROFILE);
+        assert_eq!(p.profiles[0].mapping, p.mapping());
+        assert_eq!(p.stick.up, Key::Q as u8);
+    }
+
+    /// Profiles are made from the one in use, switched between, renamed and deleted; names are
+    /// refused when empty, too long or taken, and the last profile stays.
+    #[test]
+    fn profiles_are_made_switched_renamed_and_deleted() {
+        let mut p = Pad::default();
+        p.stick.up = Key::W as u8;
+        p.keep_profiles(&p.clone());
+        assert_eq!(
+            p.new_profile(" Frogger ").unwrap(),
+            r#"made the "Frogger" profile from "Default""#
+        );
+        assert_eq!(p.profile, 1);
+        assert_eq!(
+            p.profiles[1].mapping.stick.up,
+            Key::W as u8,
+            "a copy of the one in use"
+        );
+        // An edit lands in the profile in use, and switching brings each back.
+        p.stick.up = Key::I as u8;
+        let edited = p.clone();
+        p.keep_profiles(&edited);
+        assert_eq!(p.profiles[1].mapping.stick.up, Key::I as u8);
+        assert_eq!(
+            p.profiles[0].mapping.stick.up,
+            Key::W as u8,
+            "the other is untouched"
+        );
+        p.switch_profile(0).unwrap();
+        assert_eq!(p.stick.up, Key::W as u8);
+        p.switch_profile(1).unwrap();
+        assert_eq!(p.stick.up, Key::I as u8);
+
+        assert_eq!(
+            p.new_profile("frogger").unwrap_err(),
+            r#"a profile named "frogger" already exists"#
+        );
+        assert_eq!(p.new_profile("  ").unwrap_err(), "a profile needs a name");
+        assert!(p.new_profile(&"x".repeat(25)).is_err());
+        assert!(p.new_profile("a\tb").is_err());
+        assert_eq!(
+            p.rename_profile(1, "FROGGER").unwrap(),
+            r#"renamed the "Frogger" profile to "FROGGER""#,
+            "its own name in another case is not taken"
+        );
+        assert_eq!(p.switch_profile(5).unwrap_err(), "no profile numbered 6");
+
+        assert_eq!(
+            p.delete_profile(1).unwrap(),
+            r#"deleted the "FROGGER" profile"#
+        );
+        assert_eq!(p.profile, 0);
+        assert_eq!(p.stick.up, Key::W as u8, "the one left is the one in use");
+        assert_eq!(
+            p.delete_profile(0).unwrap_err(),
+            "the last profile cannot be deleted"
+        );
+    }
+
+    /// No more than the most profiles are made, and stored ones past it, unnamed, doubled or chosen
+    /// out of range are put right with a note.
+    #[test]
+    fn stored_profiles_are_kept_to_what_makes_sense() {
+        let mut p = Pad::default();
+        for i in 1..MAX_PROFILES {
+            p.new_profile(&format!("P{i}")).unwrap();
+        }
+        assert!(p.new_profile("one too many").is_err());
+
+        let blob = r#"{"profile":7,"profiles":[{"name":"A"},{"name":"a"},{"name":"  "}]}"#;
+        let (q, fixed) = Pad::from_json_noted(blob);
+        assert_eq!(q.profile, 0);
+        let names: Vec<&str> = q.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["A", "a (2)", "Profile 3"]);
+        assert!(
+            fixed.iter().any(|f| f.contains("profile 8 was chosen")),
+            "{fixed:?}"
+        );
+        assert!(fixed.iter().any(|f| f.contains("renamed")), "{fixed:?}");
     }
 
     /// Six buttons are kept and a seventh is not, with a note; labels are cut to what fits, a
@@ -1094,6 +1476,8 @@ mod tests {
         let mut p = Pad::default();
         p.controller.bindings[3] = Binding::Key(Key::D as u8);
         p.controller.bindings[7] = Binding::Nothing;
+        // An edit is an edit to the profile in use.
+        p.keep_profiles(&p.clone());
         assert_eq!(Pad::from_json(&p.to_json()), p);
 
         let (q, fixed) = Pad::from_json_noted(r#"{"controller":[-2,-1,200]}"#);

@@ -132,6 +132,10 @@ class NativeContractTest {
         assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_LEFT"), Native.PadControl.RIGHT_STICK_LEFT)
         assertEquals(rustConst("PAD_CONTROL_RIGHT_STICK_RIGHT"), Native.PadControl.RIGHT_STICK_RIGHT)
         assertEquals(rustConst("PAD_CONTROLS"), Native.PadControl.COUNT)
+        assertEquals(rustConst("PAD_PROFILE_NEW"), Native.PadProfile.NEW)
+        assertEquals(rustConst("PAD_PROFILE_SWITCH"), Native.PadProfile.SWITCH)
+        assertEquals(rustConst("PAD_PROFILE_RENAME"), Native.PadProfile.RENAME)
+        assertEquals(rustConst("PAD_PROFILE_DELETE"), Native.PadProfile.DELETE)
         assertEquals(rustConst("PAD_AXES"), Native.PadControl.AXES)
     }
 

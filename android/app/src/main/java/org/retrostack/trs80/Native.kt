@@ -204,6 +204,20 @@ object Native {
     external fun nativePadAxes(handle: Long, axes: FloatArray)
 
     /**
+     * Make ([PadProfile.NEW], from the profile in use, under [name]), switch to, rename or delete
+     * the game-pad profile [index]: the sentence to show, or throws why not.
+     */
+    external fun nativePadProfile(handle: Long, op: Int, index: Int, name: String): String?
+
+    /** What [nativePadProfile] does: `abi::PAD_PROFILE_*`, which the contract test holds these to. */
+    object PadProfile {
+        const val NEW = 0
+        const val SWITCH = 1
+        const val RENAME = 2
+        const val DELETE = 3
+    }
+
+    /**
      * Each control of a game controller, as [nativePadControl] takes it and the pad's `controller`
      * list holds it: `abi::PAD_CONTROL_*`, which the contract test holds these to. The sticks'
      * directions come from [nativePadAxes].

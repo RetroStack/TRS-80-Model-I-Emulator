@@ -134,6 +134,18 @@ pub const PAD_CONTROL_RIGHT_STICK_RIGHT: i32 = 23;
 pub const PAD_CONTROLS: i32 = 24;
 pub const PAD_AXES: i32 = 8;
 
+/// What `trs80_pad_profile` and `nativePadProfile` do with a profile.
+pub const PAD_PROFILE_NEW: i32 = 0;
+pub const PAD_PROFILE_SWITCH: i32 = 1;
+pub const PAD_PROFILE_RENAME: i32 = 2;
+pub const PAD_PROFILE_DELETE: i32 = 3;
+
+/// A profile action as an app passes it: its number, which profile, and a name for New and Rename.
+pub fn pad_profile(emu: &mut Emu, op: i32, index: i32, name: &str) -> Result<String, String> {
+    let index = usize::try_from(index).map_err(|_| format!("no profile numbered {index}"))?;
+    emu.pad_profile(op, index, name)
+}
+
 /// A control's number as an app passes it: one that is no control does nothing.
 pub fn pad_control(emu: &mut Emu, control: i32, down: bool) {
     if let Ok(c) = usize::try_from(control) {

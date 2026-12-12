@@ -594,6 +594,28 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadAxes(
     })
 }
 
+/// Make, switch to, rename or delete a game-pad profile (`abi::PAD_PROFILE_*`): the sentence to
+/// show, or null after throwing why not.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadProfile<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    op: jint,
+    index: jint,
+    name: JString,
+) -> JString<'a> {
+    guarded(&mut env, |env| {
+        let null = null_string();
+        let emu = emu!(handle, null);
+        let name = rust_string(env, &name).unwrap_or_default();
+        match abi::pad_profile(emu, op, index, &name) {
+            Ok(said) => java_string(env, &said),
+            Err(e) => throw(env, &e, null),
+        }
+    })
+}
+
 /// Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into
 /// video RAM. The drawn keyboard lifts that row above itself when it covers it.
 #[no_mangle]

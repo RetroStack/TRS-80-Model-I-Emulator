@@ -367,6 +367,16 @@ class Machine private constructor(
     /** What the pad is holding, as a mask of matrix positions, for drawing. */
     fun padLit(): Long = guardValue(0L) { Native.nativePadLit(handle) }
 
+    /**
+     * Make, switch to, rename or delete a game-pad profile, by [op] in [Native.PadProfile]: says
+     * what was done, or fails with why not. True when it was done.
+     */
+    fun padProfile(op: Int, index: Int, name: String = ""): Boolean = guardValue(false) {
+        val said = Native.nativePadProfile(handle, op, index, name) ?: return@guardValue false
+        say(said)
+        true
+    }
+
     /** A game controller's control, by its number in [Native.PadControl], pressed or let go. */
     fun padControl(control: Int, down: Boolean) = guard { Native.nativePadControl(handle, control, down) }
 

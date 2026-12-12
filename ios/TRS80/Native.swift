@@ -16,6 +16,14 @@ enum KeySource: Int32 {
     case pad = 1
 }
 
+/// What `trs80_pad_profile` does: `TRS80_PAD_PROFILE_*`, which `NativeContractTests` holds these to.
+enum PadProfileOp: Int32 {
+    case new = 0
+    case switchTo = 1
+    case rename = 2
+    case delete = 3
+}
+
 /// Each control of a game controller, as `trs80_pad_control` takes it and the pad's `controller`
 /// list holds it: `TRS80_PAD_CONTROL_*`, which `NativeContractTests` holds these to. The sticks'
 /// directions come from `trs80_pad_axes`.

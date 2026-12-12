@@ -392,6 +392,20 @@ final class Machine {
         value(0) { h in trs80_pad_lit(h) }
     }
 
+    /// Make, switch to, rename or delete a game-pad profile: says what was done, or fails with why
+    /// not. True when it was done.
+    @discardableResult
+    func padProfile(_ op: PadProfileOp, index: Int, name: String = "") -> Bool {
+        guard let h = handle else { return false }
+        let said = name.withCString { Native.takingString(trs80_pad_profile(h, op.rawValue, Int32(index), $0)) }
+        guard let said else {
+            failed(String(localized: "that did not work"))
+            return false
+        }
+        say(said)
+        return true
+    }
+
     /// A game controller's control pressed or let go.
     func padControl(_ control: PadControl, down: Bool) {
         call { trs80_pad_control($0, control.rawValue, down) }

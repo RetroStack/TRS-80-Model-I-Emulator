@@ -318,6 +318,9 @@ struct NativeContractTests {
             #expect(try Self.constant("PAD_CONTROL_\(name)", in: abi) == Int(control.rawValue), "\(name)")
         }
         #expect(try Self.constant("PAD_AXES", in: abi) == PadControl.axes)
+        for (name, op) in [("NEW", PadProfileOp.new), ("SWITCH", .switchTo), ("RENAME", .rename), ("DELETE", .delete)] {
+            #expect(try Self.constant("PAD_PROFILE_\(name)", in: abi) == Int(op.rawValue), "PAD_PROFILE_\(name)")
+        }
     }
 
     /// The pad's readout is static like the keyboard's, and numbered the same on both sides.

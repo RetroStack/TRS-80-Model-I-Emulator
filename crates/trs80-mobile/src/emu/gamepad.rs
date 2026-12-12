@@ -15,12 +15,36 @@ impl Emu {
     ///
     /// A button whose key changed and whose label was only the old key's legend takes the new
     /// key's: see [`pad::Pad::carry_labels`].
+    ///
+    /// A pad with its profiles is a whole stored pad, handed back at launch. One without them is
+    /// an edit from the sheet, which lands in the profile in use, the others kept as they are.
     pub fn set_pad(&mut self, json: &str) -> Vec<String> {
         self.pad_release();
+        let whole = serde_json::from_str::<serde_json::Value>(json)
+            .is_ok_and(|v| v.get("profiles").is_some());
         let (mut next, fixed) = pad::Pad::from_json_noted(json);
         next.carry_labels(&self.pad);
+        if !whole {
+            next.keep_profiles(&self.pad);
+        }
         self.pad = next;
         fixed
+    }
+
+    /// Make, switch to, rename or delete a profile (`abi::PAD_PROFILE_*`), and say what was done
+    /// or why not. Whatever the pad was holding is let go first: a switch changes every key.
+    pub fn pad_profile(&mut self, op: i32, index: usize, name: &str) -> Result<String, String> {
+        use crate::abi::{
+            PAD_PROFILE_DELETE, PAD_PROFILE_NEW, PAD_PROFILE_RENAME, PAD_PROFILE_SWITCH,
+        };
+        self.pad_release();
+        match op {
+            PAD_PROFILE_NEW => self.pad.new_profile(name),
+            PAD_PROFILE_SWITCH => self.pad.switch_profile(index),
+            PAD_PROFILE_RENAME => self.pad.rename_profile(index, name),
+            PAD_PROFILE_DELETE => self.pad.delete_profile(index),
+            other => Err(format!("no profile action numbered {other}")),
+        }
     }
 
     /// Where the thumb is on the stick, as a fraction of its radius from the centre.

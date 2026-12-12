@@ -281,6 +281,21 @@ void trs80_pad_control(trs80_t *handle, int control, bool down);
 void trs80_pad_axes(trs80_t *handle, const float *axes, int count);
 
 /**
+ * Make (TRS80_PAD_PROFILE_NEW, from the profile in use, under `name`), switch to, rename or
+ * delete the game-pad profile `index`. Returns the sentence to show, which the caller frees, or
+ * NULL with the reason in trs80_last_error. The pad's JSON then holds the profiles as they are.
+ */
+char *trs80_pad_profile(trs80_t *handle, int op, int index, const char *name);
+
+/** What `trs80_pad_profile` does. Pinned against abi.rs by NativeContractTests. */
+enum {
+    TRS80_PAD_PROFILE_NEW = 0,
+    TRS80_PAD_PROFILE_SWITCH = 1,
+    TRS80_PAD_PROFILE_RENAME = 2,
+    TRS80_PAD_PROFILE_DELETE = 3,
+};
+
+/**
  * Each control of a game controller, in `trs80_pad_control` and in the pad's `controller` list.
  * The sticks' directions come from `trs80_pad_axes`. Pinned against abi.rs by NativeContractTests.
  */

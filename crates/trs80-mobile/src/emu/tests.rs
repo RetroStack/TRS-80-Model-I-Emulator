@@ -2580,3 +2580,47 @@ fn a_controller_and_the_drawn_pad_hold_a_key_together() {
     e.pad_release();
     assert_eq!(e.pad_lit(), 0, "released with the pad");
 }
+
+/// An edit from the sheet carries no profiles and lands in the one in use; a whole stored pad
+/// brings its own; and switching lets go of what was held.
+#[test]
+fn profiles_survive_edits_and_come_back_whole() {
+    use crate::abi::{pad_profile, PAD_PROFILE_NEW, PAD_PROFILE_SWITCH};
+    let mut e = Emu::new(
+        MachineConfig::base_16k(),
+        temp_root("profiles"),
+        Look::default(),
+    )
+    .unwrap();
+    pad_profile(&mut e, PAD_PROFILE_NEW, 0, "Frogger").unwrap();
+    // The sheet's edit: the app's JSON has no profiles in it.
+    let mut v: serde_json::Value = serde_json::from_str(&e.pad().to_json()).unwrap();
+    v.as_object_mut().unwrap().remove("profiles");
+    v["stick"]["up"] = serde_json::json!(trs80_core::Key::I as u8);
+    e.set_pad(&v.to_string());
+    assert_eq!(e.pad().profiles.len(), 2, "the list was kept");
+    assert_eq!(
+        e.pad().profiles[1].mapping.stick.up,
+        trs80_core::Key::I as u8
+    );
+
+    // A whole pad, as stored and handed back at launch.
+    let stored = e.pad().to_json();
+    let mut f = Emu::new(
+        MachineConfig::base_16k(),
+        temp_root("profiles2"),
+        Look::default(),
+    )
+    .unwrap();
+    assert!(f.set_pad(&stored).is_empty());
+    assert_eq!(f.pad(), e.pad());
+
+    e.pad_button(0, true);
+    assert_ne!(e.pad_lit(), 0);
+    let said = pad_profile(&mut e, PAD_PROFILE_SWITCH, 0, "").unwrap();
+    assert_eq!(said, r#"switched to the "Default" profile"#);
+    assert_eq!(e.pad_lit(), 0, "let go before the keys changed");
+    assert_eq!(e.pad().stick.up, trs80_core::Key::Up as u8);
+    assert!(pad_profile(&mut e, 9, 0, "").is_err());
+    assert!(pad_profile(&mut e, PAD_PROFILE_SWITCH, -1, "").is_err());
+}

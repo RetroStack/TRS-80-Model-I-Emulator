@@ -597,6 +597,27 @@ pub unsafe extern "C" fn trs80_pad_axes(handle: *mut c_void, axes: *const c_floa
     })
 }
 
+/// Make, switch to, rename or delete a game-pad profile (`TRS80_PAD_PROFILE_*`): the sentence
+/// to show, or null with the reason in [`trs80_last_error`]. The caller frees it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time, and
+/// `name` null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_pad_profile(
+    handle: *mut c_void,
+    op: c_int,
+    index: c_int,
+    name: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let name = borrow(name).unwrap_or("");
+        handed(abi::pad_profile(emu, op, index, name))
+    })
+}
+
 /// Where the ROM's cursor is, as `row << 8 | column`, or -1 when `4020` does not point into
 /// video RAM. The drawn keyboard lifts that row above itself when it covers it.
 ///
@@ -1531,6 +1552,7 @@ mod tests {
             assert_eq!(trs80_toggle_break(null, 3), 0);
             assert_eq!(trs80_cursor(null), -1);
             trs80_pad_control(null, 4, true);
+            assert!(trs80_pad_profile(null, 1, 0, std::ptr::null()).is_null());
             trs80_pad_axes(null, [0f32; 8].as_ptr(), 8);
             let source = CString::new("LD A,(HL)").unwrap();
             assert!(trs80_inspect(null, source.as_ptr(), 6).is_null());

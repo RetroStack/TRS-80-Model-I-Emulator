@@ -104,10 +104,11 @@ fun MediaPane(
     val tapeChoice = choiceOf(cassette)
 
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // The tabs and Add a file share one row, 36 dp tall.
+        Row(Modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
             MediaTabs(tab, onTab)
             Spacer(Modifier.weight(1f))
-            if (tab == MediaTab.LIBRARY) Button(onClick = onPick) { Text(stringResource(R.string.add_a_file_more)) }
+            if (tab == MediaTab.LIBRARY) SmallButton(stringResource(R.string.add_a_file_more), onPick, style = SmallStyle.FILLED)
         }
 
         if (tab == MediaTab.STORE) {
@@ -125,7 +126,6 @@ fun MediaPane(
             return@Column
         }
 
-        Heading(stringResource(R.string.library))
         // While a picked or opened file is copied in: a large .wav took long enough that the
         // sheet looked as if nothing had happened.
         addingLine(adding)?.let { line ->
@@ -408,9 +408,9 @@ private fun RecordingRow(
     var typed by remember { mutableStateOf("") }
     var asking by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.record), style = Mono, modifier = Modifier.width(64.dp))
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.record), style = Mono, modifier = Modifier.width(56.dp))
             Text(
                 cassette?.optString("recordingLine").orEmpty(),
                 Modifier.weight(1f),
@@ -418,11 +418,11 @@ private fun RecordingRow(
                 color = colors.onSurfaceVariant,
             )
             if (recording) {
-                OutlinedButton(onClick = onStop) { Text(stringResource(R.string.stop)) }
+                SmallButton(stringResource(R.string.stop), onStop, style = SmallStyle.OUTLINED)
             } else {
-                OutlinedButton(onClick = {
+                SmallButton(stringResource(R.string.record), {
                     if (recordAsks(unsaved, recording)) asking = true else onRecord()
-                }) { Text(stringResource(R.string.record)) }
+                }, style = SmallStyle.OUTLINED)
             }
         }
         if (unsaved && !recording) {
@@ -485,7 +485,7 @@ private fun PrinterRow(printout: JSONObject?, text: () -> String, onClear: () ->
                 .verticalScroll(rememberScrollState()),
         )
     }
-    OutlinedButton(enabled = held > 0, onClick = onClear) { Text(stringResource(R.string.clear)) }
+    SmallButton(stringResource(R.string.clear), onClear, enabled = held > 0, style = SmallStyle.OUTLINED)
 }
 
 /** Which of the media sheet's two tabs is showing. */
@@ -495,7 +495,7 @@ enum class MediaTab { LIBRARY, STORE }
 @Composable
 private fun MediaTabs(tab: MediaTab, onTab: (MediaTab) -> Unit) {
     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for ((t, name) in listOf(MediaTab.LIBRARY to "Library", MediaTab.STORE to "RetroStore")) {
+        for ((t, name) in listOf(MediaTab.LIBRARY to stringResource(R.string.library), MediaTab.STORE to "RetroStore")) {
             Tab(name, selected = t == tab) { onTab(t) }
         }
     }
@@ -509,28 +509,35 @@ private fun Slot(
     onEject: () -> Unit,
     actions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
+    // One line, about 36 dp: what is in it and where it is, then its buttons. The where was a
+    // second line under the name.
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 36.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = Mono, modifier = Modifier.width(64.dp))
-        Column(Modifier.weight(1f)) {
+        Text(title, style = Mono, modifier = Modifier.width(56.dp))
+        Text(
+            holding ?: "empty",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (holding == null) MaterialTheme.colorScheme.onSurfaceVariant
+            else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (extra != null) {
             Text(
-                holding ?: "empty",
+                " · $extra",
+                fontSize = 11.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (holding == null) MaterialTheme.colorScheme.onSurfaceVariant
-                else MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (extra != null) {
-                Text(extra, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
+        Spacer(Modifier.weight(0.001f))
         for ((caption, act) in actions) {
-            TextButton(onClick = act) { Text(caption) }
+            SmallButton(caption, act)
         }
         if (holding != null) {
-            OutlinedButton(onClick = onEject) { Text(stringResource(R.string.eject)) }
+            SmallButton(stringResource(R.string.eject), onEject, style = SmallStyle.OUTLINED)
         }
     }
 }
@@ -563,8 +570,9 @@ private fun LibraryRow(
         "program" -> Action.PROGRAM
         else -> null
     }
+    // About 40 dp: the name over its size, the action and More, all 32 dp or less. It was 60.
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        Modifier.fillMaxWidth().heightIn(min = 40.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -584,10 +592,10 @@ private fun LibraryRow(
             else -> null
         }
         if (action != null && choice != null) {
-            Button(onClick = { onLoad(action, choice.into) }) { Text(choice.says) }
+            SmallButton(choice.says, { onLoad(action, choice.into) }, style = SmallStyle.FILLED)
             if (choice.choosable) {
                 Box {
-                    TextButton(onClick = { choosing = true }) { Text(stringResource(R.string.other_more)) }
+                    SmallButton(stringResource(R.string.other_more), { choosing = true })
                     DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                         for ((slot, says) in choice.targets) {
                             DropdownMenuItem(text = { Text(says) }, onClick = {
@@ -599,7 +607,7 @@ private fun LibraryRow(
                 }
             }
         } else if (action == Action.PROGRAM && button != null) {
-            Button(onClick = { onLoad(action, 0) }) { Text(button) }
+            SmallButton(button, { onLoad(action, 0) }, style = SmallStyle.FILLED)
         } else if (action != null) {
             // A disk with no controller to put it in, or a tape with no deck.
             Text(
@@ -619,7 +627,7 @@ private fun LibraryRow(
         // Share, Export and Delete: the only ways a file leaves the app's private storage. And
         // Rename, so a library is not stuck with the names files arrived with.
         Box {
-            IconButton(Icon.MORE, stringResource(R.string.more), { menu = true })
+            IconOnlyButton(Icon.MORE, stringResource(R.string.more), { menu = true }, width = 36f, height = 36f)
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, onClick = { menu = false; onShare() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.export_more)) }, onClick = { menu = false; onExport() })

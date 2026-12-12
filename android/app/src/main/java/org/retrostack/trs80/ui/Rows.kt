@@ -13,6 +13,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -285,3 +292,29 @@ internal fun Tile(icon: Icon, caption: String, on: Boolean = false, enabled: Boo
         Text(caption, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1)
     }
 }
+
+/**
+ * A button 32 dp tall, for a row in one of the inspector's panes: Material's are 40 and their
+ * minimum touch target 48, which made a drive's row or a file's 60 dp. [style] is how much it
+ * stands out: filled for the row's own action, outlined for Eject or Clear, plain for the rest.
+ */
+@Composable
+internal fun SmallButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    style: SmallStyle = SmallStyle.PLAIN,
+) {
+    val padding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+    val modifier = Modifier.height(32.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        when (style) {
+            SmallStyle.FILLED -> Button(onClick, modifier, enabled, contentPadding = padding) { Text(text, fontSize = 13.sp) }
+            SmallStyle.OUTLINED -> OutlinedButton(onClick, modifier, enabled, contentPadding = padding) { Text(text, fontSize = 13.sp) }
+            SmallStyle.PLAIN -> TextButton(onClick, modifier, enabled, contentPadding = padding) { Text(text, fontSize = 13.sp) }
+        }
+    }
+}
+
+/** How much a [SmallButton] stands out. */
+internal enum class SmallStyle { FILLED, OUTLINED, PLAIN }

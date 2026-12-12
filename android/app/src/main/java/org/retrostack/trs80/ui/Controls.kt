@@ -107,7 +107,14 @@ internal const val ICON_ROW_H = 48f
  */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-fun IconOnlyButton(icon: Icon, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+fun IconOnlyButton(
+    icon: Icon,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    width: Float = ICON_ONLY_W,
+    height: Float = ICON_ROW_H,
+) {
     val colors = MaterialTheme.colorScheme
     val ink = if (enabled) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.35f)
     TooltipBox(
@@ -117,7 +124,7 @@ fun IconOnlyButton(icon: Icon, label: String, onClick: () -> Unit, enabled: Bool
     ) {
         Box(
             Modifier
-                .size(ICON_ONLY_W.dp, ICON_ROW_H.dp)
+                .size(width.dp, height.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = label },

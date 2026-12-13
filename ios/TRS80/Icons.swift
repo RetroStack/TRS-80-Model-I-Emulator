@@ -20,6 +20,7 @@ enum Icon: CaseIterable {
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
     case step, over, atPC, record, gamepad, listing, chevronDown, chevronUp, close, more
     case compile, loadProgram, compileRun, fileMenu, saveFile, newFile
+    case fullView, exitFullView
 }
 
 /// An icon as a SwiftUI view.
@@ -252,6 +253,25 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
         box(0.22, 0.06, 0.56, 0.88)
         line(0.50, 0.32, 0.50, 0.68)
         line(0.32, 0.50, 0.68, 0.50)
+
+    // Full view: two arrows out to opposite corners, the screen growing into the room the
+    // toolbar and the status bar leave.
+    case .fullView:
+        line(0.56, 0.44, 0.82, 0.18)
+        line(0.82, 0.18, 0.58, 0.18)
+        line(0.82, 0.18, 0.82, 0.42)
+        line(0.44, 0.56, 0.18, 0.82)
+        line(0.18, 0.82, 0.42, 0.82)
+        line(0.18, 0.82, 0.18, 0.58)
+
+    // Out of full view: the same two arrows turned inward, the screen giving the bars back.
+    case .exitFullView:
+        line(0.84, 0.16, 0.58, 0.42)
+        line(0.58, 0.42, 0.80, 0.42)
+        line(0.58, 0.42, 0.58, 0.20)
+        line(0.16, 0.84, 0.42, 0.58)
+        line(0.42, 0.58, 0.20, 0.58)
+        line(0.42, 0.58, 0.42, 0.80)
 
     // A game pad: a stick on the left, two buttons on the right.
     case .gamepad:

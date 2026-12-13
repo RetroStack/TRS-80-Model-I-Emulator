@@ -30,6 +30,7 @@ enum class Icon {
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
     STEP, OVER, AT_PC, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE, MORE,
     COMPILE, LOAD_PROGRAM, COMPILE_RUN, FILE_MENU, SAVE_FILE, NEW_FILE,
+    FULL_VIEW, EXIT_FULL_VIEW,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -275,6 +276,27 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             box(0.22f, 0.06f, 0.56f, 0.88f)
             line(0.50f, 0.32f, 0.50f, 0.68f)
             line(0.32f, 0.50f, 0.68f, 0.50f)
+        }
+
+        // Full view: two arrows out to opposite corners, the screen growing into the room the
+        // toolbar and the status bar leave.
+        Icon.FULL_VIEW -> {
+            line(0.56f, 0.44f, 0.82f, 0.18f)
+            line(0.82f, 0.18f, 0.58f, 0.18f)
+            line(0.82f, 0.18f, 0.82f, 0.42f)
+            line(0.44f, 0.56f, 0.18f, 0.82f)
+            line(0.18f, 0.82f, 0.42f, 0.82f)
+            line(0.18f, 0.82f, 0.18f, 0.58f)
+        }
+
+        // Out of full view: the same two arrows turned inward, the screen giving the bars back.
+        Icon.EXIT_FULL_VIEW -> {
+            line(0.84f, 0.16f, 0.58f, 0.42f)
+            line(0.58f, 0.42f, 0.80f, 0.42f)
+            line(0.58f, 0.42f, 0.58f, 0.20f)
+            line(0.16f, 0.84f, 0.42f, 0.58f)
+            line(0.42f, 0.58f, 0.20f, 0.58f)
+            line(0.42f, 0.58f, 0.42f, 0.80f)
         }
 
         // A game pad: a stick on the left, two buttons on the right.

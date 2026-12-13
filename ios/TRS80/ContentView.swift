@@ -23,9 +23,7 @@ struct ContentView: View {
     /// Whether the first-run tip has been dismissed: shown on the first launch, then never again.
     @AppStorage(Stored.tipSeen) private var tipSeen = false
     /// Whether the toolbar and the status bar are put away, and which side their buttons are on.
-    @AppStorage(Stored.toolbarHidden) private var toolbarHidden = false
-    @AppStorage(Stored.statusHidden) private var statusHidden = false
-    @AppStorage(Stored.railSide) private var railSide = "right"
+    @AppStorage(Stored.barsHidden) private var barsHidden = false
     /// How see-through the drawn keyboard is, in percent: 0 to 50, opaque by default.
     @AppStorage(Stored.keyboardTransparency) private var keyboardTransparency = 0
     /// The screen box's height, and the keyboard's over it, measured: where the keyboard begins.
@@ -125,10 +123,10 @@ struct ContentView: View {
     /// Whether the inspector goes in a column of its own beside the screen: on an iPhone on its
     /// side, where the picture keeps most of its size with it there. At regular width SwiftUI's
     /// `.inspector` puts it beside the screen itself. Worked out from the window less the bars and
-    /// the rail, near enough: the picture is fitted by its height there.
+    /// near enough: the picture is fitted by its height there.
     private var inspectorInColumn: Bool {
         widthClass == .compact && inspectorBeside(
-            boxW: sceneSize.width - railWidth, boxH: sceneSize.height - 60 - 32, column: inspectorColumn
+            boxW: sceneSize.width, boxH: sceneSize.height - 60 - 32, column: inspectorColumn
         )
     }
 
@@ -294,20 +292,16 @@ struct ContentView: View {
 
     private var machineColumn: some View {
         VStack(spacing: 0) {
-            if !toolbarHidden { toolbar; BarRule() }
+            if !barsHidden { toolbar; BarRule() }
 
-            HStack(spacing: 0) {
-                if railSide == "left" { rail }
-                screenBox
-                if railSide != "left" { rail }
-            }
+            screenBox
             // With the status bar away, the surround reaches the bottom edge: the home indicator's
             // strip, which the bar's background had painted, was the window's white.
             .background {
-                if statusHidden { Palette.surround.ignoresSafeArea(.container, edges: .bottom) }
+                if barsHidden { Palette.surround.ignoresSafeArea(.container, edges: .bottom) }
             }
 
-            if !statusHidden { BarRule(); statusBar }
+            if !barsHidden { BarRule(); statusBar }
         }
         .ignoresSafeArea(.keyboard)
         // Holds the hardware keyboard's focus while nothing is over the screen. Typing on an
@@ -318,19 +312,6 @@ struct ContentView: View {
             columnHeight = $0.height
             columnWidth = $0.width
         }
-    }
-
-    /// The strip beside the screen that puts the toolbar and the status bar away, on the side
-    /// Settings › Display names.
-    private var rail: some View {
-        RailView(
-            plan: .of(toolbarHidden: toolbarHidden, statusHidden: statusHidden, railLeft: railSide == "left"),
-            statusHidden: statusHidden,
-            waiting: machine.message != nil || machine.undo != nil,
-            failed: machine.message?.failed == true,
-            onToolbar: { toolbarHidden.toggle() },
-            onStatus: { statusHidden.toggle() }
-        )
     }
 
     private var toolbar: some View {
@@ -377,7 +358,8 @@ struct ContentView: View {
                     generation: clock.generation,
                     keyboardTop: keyboardShown && keyboardTall > 0 ? boxHeight - keyboardTall : nil,
                     // Asked of the machine only while the keyboard is out.
-                    cursorRow: keyboardShown ? machine.cursorRow() : nil
+                    cursorRow: keyboardShown ? machine.cursorRow() : nil,
+                    corner: CGSize(width: fullViewCorner, height: fullViewCorner)
                 )
                     // A long press offers Paste: what was copied is typed into the machine at
                     // the ROM's pace. The bridge could always type, and nothing called it.
@@ -416,7 +398,7 @@ struct ContentView: View {
                         .padding(.bottom, keyboardShown ? keyboardTall : 0)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
-                if statusHidden {
+                if barsHidden {
                     BarMessage(
                         message: machine.message,
                         undo: machine.undo != nil,
@@ -425,6 +407,13 @@ struct ContentView: View {
                     )
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
+                // Last, so it is over the pad and the keyboard and its taps are its own.
+                FullViewButton(
+                    barsHidden: barsHidden,
+                    waiting: machine.message != nil || machine.undo != nil,
+                    failed: machine.message?.failed == true
+                ) { barsHidden.toggle() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // The pad is drawn over the screen and kept to it: on a short screen it spilled
@@ -535,7 +524,6 @@ struct ContentView: View {
                     get: { Look(green: green, scanlines: scanlines) },
                     set: { green = $0.green; scanlines = $0.scanlines }
                 ),
-                railLeft: Binding(get: { railSide == "left" }, set: { railSide = $0 ? "left" : "right" }),
                 keyboardTransparency: $keyboardTransparency
             )
         case .controls:

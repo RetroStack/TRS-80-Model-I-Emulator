@@ -39,7 +39,7 @@ struct PadGridTests {
     }
 
     @Test func sixButtonsAtTheLargestSizeShrinkToFitAPhoneOnItsSide() {
-        // An iPhone on its side, less the rail: the stick and a three-wide grid at 140% need over 700.
+        // An iPhone on its side, near enough: the stick and a three-wide grid at 140% need over 700.
         let fit = PadGrid.fit(width: 600, height: 300, scale: 140, count: 6)
         #expect(fit < 1.4)
         let stick = PadGrid.stick * fit

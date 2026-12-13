@@ -76,7 +76,7 @@ enum Palette {
     /// Activity. See the note above about why this is amber and not yellow.
     static func flash(_ dark: Bool) -> Color { role("flash", dark: dark) }
 
-    /// Around the picture: the screen box and the rail beside it, so the black tube has an edge.
+    /// Around the picture, filling the screen box, so the black tube has an edge.
     static let surround = adaptive("surround")
 
     /// The colour a lamp burns at, before activity is taken into account.

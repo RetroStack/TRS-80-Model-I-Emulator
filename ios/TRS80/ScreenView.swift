@@ -50,7 +50,13 @@ private let textRows = 16
 /// then moved up out of the keyboard's way as far as the room above it allows, when `keyboardTop`
 /// says where a keyboard hovering over the box begins. On an iPad that is clear of it; on a phone
 /// on its side there is no room, and the keyboard covers the bottom of the picture.
-func pictureRect(in size: CGSize, keyboardTop: CGFloat?) -> CGRect {
+///
+/// Where the picture would reach under `corner`, the full-view button's corner at the top left, it
+/// moves down clear of it, as far as the box allows; it is never shrunk. On an iPhone on its side it
+/// starts far to the right of the button and nothing moves; on an iPad upright, with the keyboard
+/// out, the prompt at column 0 was under the button. The editor's Screen tab and the inspector's
+/// sums have no button, and pass no corner.
+func pictureRect(in size: CGSize, keyboardTop: CGFloat?, corner: CGSize = .zero) -> CGRect {
     let wantWidth = CGFloat(Native.frameWidth) * Native.pixelAspect
     // Half the texture rows are the scanline resolution rather than geometry.
     let wantHeight = CGFloat(Native.frameHeight) / 2
@@ -58,8 +64,10 @@ func pictureRect(in size: CGSize, keyboardTop: CGFloat?) -> CGRect {
     let w = wantWidth * scale
     let h = wantHeight * scale
     let centred = (size.height - h) / 2
-    let top = keyboardTop.map { min(centred, max(0, $0 - h)) } ?? centred
-    return CGRect(x: (size.width - w) / 2, y: top, width: w, height: h)
+    var top = keyboardTop.map { min(centred, max(0, $0 - h)) } ?? centred
+    let left = (size.width - w) / 2
+    if left < corner.width && top < corner.height { top = max(top, min(corner.height, size.height - h)) }
+    return CGRect(x: left, y: top, width: w, height: h)
 }
 
 /// Where the cursor's `row` is lifted to, just above the keyboard, when the keyboard covers it; nil
@@ -81,6 +89,8 @@ struct ScreenView: View {
     var keyboardTop: CGFloat? = nil
     /// The row the ROM's cursor is on, lifted above the keyboard when the keyboard covers it.
     var cursorRow: Int? = nil
+    /// The top-left corner the full-view button takes; the picture keeps clear of it.
+    var corner: CGSize = .zero
 
     var body: some View {
         Canvas(rendersAsynchronously: false) { context, size in
@@ -90,11 +100,11 @@ struct ScreenView: View {
 
             // Grey around, black within: the tube is black whatever the game draws, and in the
             // black letterbox it had no edge, so where the screen ended could not be seen. The
-            // grey is the surround role, as the rail beside the screen is.
+            // grey is the surround role.
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Palette.surround))
             guard let image = makeImage() else { return }
 
-            let rect = pictureRect(in: size, keyboardTop: keyboardTop)
+            let rect = pictureRect(in: size, keyboardTop: keyboardTop, corner: corner)
             context.fill(Path(rect), with: .color(.black))
             // `.interpolation(.none)` on the image itself, not on the context — a
             // `GraphicsContext` has no such property. A dot is a dot: smoothing turns the

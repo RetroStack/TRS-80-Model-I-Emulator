@@ -7,7 +7,7 @@ import Testing
 /// letterbox; not upright, where the picture is fitted by its width.
 struct InspectorBesideTests {
     @Test func besideTheScreenOnAnIPhoneOnItsSide() {
-        // An iPhone 17 Pro and the narrowest iPhone, on their sides, less the rail and the bars.
+        // An iPhone 17 Pro and the narrowest iPhone, on their sides, less the bars.
         #expect(inspectorBeside(boxW: 834, boxH: 310, column: inspectorColumn))
         #expect(inspectorBeside(boxW: 627, boxH: 283, column: inspectorColumn))
     }

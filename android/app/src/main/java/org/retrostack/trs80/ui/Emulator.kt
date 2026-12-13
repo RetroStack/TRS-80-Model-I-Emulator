@@ -158,18 +158,18 @@ internal fun Emulator(
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
     // Whether the inspector sits beside the screen rather than over it: wherever the picture keeps
     // most of its size with it there, which is every phone on its side. Worked out from the screen
-    // less the bars and the rail, near enough: the picture is fitted by its height there.
+    // less the bars, near enough: the picture is fitted by its height there.
     val screenWidth = LocalConfiguration.current.screenWidthDp.toFloat()
     val inspectorColumn = inspectorWidth(screenWidth)
     val wideScreen = inspectorBeside(
-        boxW = screenWidth - RAIL_WIDTH,
+        boxW = screenWidth,
         boxH = screenHeight - TOOLBAR_TALL - STATUS_TALL,
         column = inspectorColumn,
     )
     var keyboardOpen by remember {
         mutableStateOf(keyboardSaved ?: startsWithKeyboard(screenHeight))
     }
-    // Which bars are hidden and which edge holds their buttons, kept as they change.
+    // Whether the bars are put away, and how see-through the keyboard is, kept as they change.
     var chrome by remember { mutableStateOf(chromeSaved) }
     fun setChrome(next: Chrome) {
         chrome = next
@@ -378,7 +378,7 @@ internal fun Emulator(
         val besideScreen = wideScreen
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            if (!chrome.toolbarHidden) Toolbar(
+            if (!chrome.barsHidden) Toolbar(
                 paused = status.paused,
                 speed = status.speed,
                 disksDirty = disksDirty,
@@ -426,25 +426,13 @@ internal fun Emulator(
                 },
                 onCommand = ::run,
             )
-            if (!chrome.toolbarHidden) BarRule()
+            if (!chrome.barsHidden) BarRule()
 
             // A long press on the screen offers Paste: what was copied is typed into the machine
             // at the ROM's pace. The bridge could always type, and nothing called it.
             var pasting by remember { mutableStateOf(false) }
             val clipboard = LocalClipboardManager.current
-            // The rail that hides and shows the bars, on the side Settings › Display names.
-            val rail = @Composable {
-                Rail(
-                    chrome,
-                    waiting = message != null || undo != null,
-                    failed = message?.failed == true,
-                    onToolbar = { setChrome(chrome.copy(toolbarHidden = !chrome.toolbarHidden)) },
-                    onStatus = { setChrome(chrome.copy(statusHidden = !chrome.statusHidden)) },
-                )
-            }
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-            if (chrome.railLeft) rail()
-            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().background(surroundColor(isSystemInDarkTheme()))) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(surroundColor(isSystemInDarkTheme()))) {
                 // The keyboard hovers over the bottom of the screen rather than shrinking it, and
                 // the row the cursor is on is lifted above it whenever it covers that row. Its
                 // height is measured, so the picture and the strip know where it begins.
@@ -463,6 +451,7 @@ internal fun Emulator(
                     generation,
                     keyboardTop = keyboardTop,
                     cursorRow = cursorRow,
+                    cornerDp = FULL_VIEW_CORNER,
                 )
                 DropdownMenu(expanded = pasting, onDismissRequest = { pasting = false }) {
                     DropdownMenuItem(
@@ -514,7 +503,7 @@ internal fun Emulator(
                     )
                 }
                 // The bar's message and Undo, over the screen while the bar is put away.
-                if (chrome.statusHidden) {
+                if (chrome.barsHidden) {
                     BarMessage(
                         message = message?.text,
                         failed = message?.failed == true,
@@ -527,12 +516,18 @@ internal fun Emulator(
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
-            }
-            if (!chrome.railLeft) rail()
+                // Last, so it is over the pad and the keyboard and its taps are its own.
+                FullViewButton(
+                    barsHidden = chrome.barsHidden,
+                    waiting = message != null || undo != null,
+                    failed = message?.failed == true,
+                    onClick = { setChrome(chrome.copy(barsHidden = !chrome.barsHidden)) },
+                    modifier = Modifier.align(Alignment.TopStart),
+                )
             }
 
-            if (!chrome.statusHidden) BarRule()
-            if (!chrome.statusHidden) StatusBar(
+            if (!chrome.barsHidden) BarRule()
+            if (!chrome.barsHidden) StatusBar(
                 status = status,
                 lamps = lamps,
                 message = message?.text,

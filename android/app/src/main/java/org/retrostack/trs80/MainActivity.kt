@@ -189,16 +189,12 @@ class MainActivity : ComponentActivity() {
                         keyboardSaved = keyboardSaved,
                         onKeyboardChanged = { prefs.edit().putBoolean(Prefs.KEYBOARD, it).apply() },
                         chromeSaved = Chrome(
-                            toolbarHidden = prefs.getBoolean(Prefs.TOOLBAR_HIDDEN, false),
-                            statusHidden = prefs.getBoolean(Prefs.STATUS_HIDDEN, false),
-                            railLeft = prefs.getString(Prefs.RAIL_SIDE, "right") == "left",
+                            barsHidden = prefs.getBoolean(Prefs.BARS_HIDDEN, false),
                             keyboardTransparency = prefs.getInt(Prefs.KEYBOARD_TRANSPARENCY, 0).coerceIn(0, 50),
                         ),
                         onChromeChanged = {
                             prefs.edit()
-                                .putBoolean(Prefs.TOOLBAR_HIDDEN, it.toolbarHidden)
-                                .putBoolean(Prefs.STATUS_HIDDEN, it.statusHidden)
-                                .putString(Prefs.RAIL_SIDE, if (it.railLeft) "left" else "right")
+                                .putBoolean(Prefs.BARS_HIDDEN, it.barsHidden)
                                 .putInt(Prefs.KEYBOARD_TRANSPARENCY, it.keyboardTransparency)
                                 .apply()
                         },

@@ -142,7 +142,7 @@ private val Corners = Shapes(
 /** Activity. See the note above about why this is amber and not yellow. */
 fun flashColor(dark: Boolean): Color = role("flash", dark)
 
-/** Around the picture: the screen box and the rail beside it, so the black tube has an edge. */
+/** Around the picture, filling the screen box, so the black tube has an edge. */
 fun surroundColor(dark: Boolean): Color = role("surround", dark)
 
 /** The colour a lamp burns at, before activity is taken into account. */

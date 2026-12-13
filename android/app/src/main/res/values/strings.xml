@@ -171,14 +171,10 @@
     <string name="row_green_phosphor_info">For anyone who had a monitor rather than a television.</string>
     <string name="row_scanline_gaps">Scanline Gaps</string>
     <string name="row_scanline_gaps_info">A softening between scans, half a dot tall, as a television showed them.</string>
-    <string name="row_collapse_buttons">Collapse Buttons</string>
-    <string name="row_collapse_buttons_info">Which side of the screen holds the buttons that put the toolbar and the status bar away and bring them back.</string>
     <string name="row_keyboard_transparency">Keyboard Transparency</string>
     <string name="row_keyboard_transparency_info">How much of the screen shows through the drawn keyboard where it hovers over it, up to half.</string>
-    <string name="hide_the_toolbar">Hide the toolbar</string>
-    <string name="show_the_toolbar">Show the toolbar</string>
-    <string name="hide_the_status_bar">Hide the status bar</string>
-    <string name="show_the_status_bar">Show the status bar</string>
+    <string name="hide_the_bars">Hide the toolbar and the status bar</string>
+    <string name="show_the_bars">Show the toolbar and the status bar</string>
     <string name="changed">Changed</string>
     <string name="discard_machine_and_key">Discard the machine\'s changes and the key typed for the chat?</string>
     <string name="discard_key">Discard the key typed for the chat? It has not been checked or kept.</string>

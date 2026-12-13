@@ -48,7 +48,7 @@ class PadGridTest {
 
     @Test
     fun `six buttons at the largest size shrink to fit a phone on its side`() {
-        // A phone at 640 by 400 dp, less the rail: the stick and a three-wide grid at 140% need
+        // A phone at 640 by 400 dp, near enough: the stick and a three-wide grid at 140% need
         // over 700.
         val fit = padFit(560f, 330f, 140, 6)
         assertTrue("drawn at $fit", fit < 1.4f)

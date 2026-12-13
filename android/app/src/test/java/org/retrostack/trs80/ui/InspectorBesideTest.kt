@@ -12,8 +12,8 @@ import org.junit.Test
 class InspectorBesideTest {
     @Test
     fun `beside the screen on a phone on its side`() {
-        // 640 by 400 dp, 640 by 360 and a Pixel's 915 by 412, less the rail, the toolbar and the
-        // status bar.
+        // 640 by 400 dp, 640 by 360 and a Pixel's 915 by 412, less the toolbar and the status
+        // bar.
         assertTrue(inspectorBeside(600f, 304f, 300f))
         assertTrue(inspectorBeside(600f, 264f, 300f))
         assertTrue(inspectorBeside(875f, 316f, 300f))

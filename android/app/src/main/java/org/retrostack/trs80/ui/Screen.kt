@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
 import java.nio.ByteBuffer
@@ -62,6 +63,8 @@ fun Screen(
     generation: Long,
     keyboardTop: Float? = null,
     cursorRow: Int? = null,
+    /** The top-left corner the full-view button takes, in dp; the picture keeps clear of it. */
+    cornerDp: Float = 0f,
 ) {
     val bitmap = remember {
         Bitmap.createBitmap(Native.SCREEN_W, Native.FRAME_H, Bitmap.Config.ARGB_8888)
@@ -88,7 +91,8 @@ fun Screen(
         val buffer: ByteBuffer = machine.drawInto()
         bitmap.copyPixelsFromBuffer(buffer)
 
-        val picture = pictureRect(size.width, size.height, keyboardTop)
+        val corner = cornerDp.dp.toPx()
+        val picture = pictureRect(size.width, size.height, keyboardTop, Size(corner, corner))
         drawTube(bitmap, surround, picture)
         if (keyboardTop != null) stripFor(cursorRow, picture, keyboardTop)?.let { strip ->
             drawStrip(bitmap, surround, strip, cursorRow!!, keyboardTop)
@@ -104,8 +108,14 @@ private const val TEXT_ROWS = 16
  * then moved up out of the keyboard's way as far as the room above it allows, when [keyboardTop]
  * says where a keyboard hovering over the box begins. On a tablet that is clear of it; on a phone
  * on its side there is no room, and the keyboard covers the bottom of the picture.
+ *
+ * Where the picture would reach under [corner], the full-view button's corner at the top left, it
+ * moves down clear of it, as far as the box allows; it is never shrunk. On a phone on its side
+ * it starts far to the right of the button and nothing moves; in split screen, with the keyboard
+ * out, the prompt at column 0 was under the button. The editor's Screen tab and the inspector's
+ * sums have no button, and pass no corner.
  */
-internal fun pictureRect(w: Float, h: Float, keyboardTop: Float?): Rect {
+internal fun pictureRect(w: Float, h: Float, keyboardTop: Float?, corner: Size = Size.Zero): Rect {
     // The picture's logical size: one unit per emulated dot, squeezed horizontally. The extra
     // texture rows are resolution and not geometry, so they do not appear here.
     val wantW = Native.SCREEN_W * PIXEL_ASPECT
@@ -115,7 +125,8 @@ internal fun pictureRect(w: Float, h: Float, keyboardTop: Float?): Rect {
     val ph = wantH * scale
     val left = (w - pw) / 2
     val centred = (h - ph) / 2
-    val top = if (keyboardTop == null) centred else min(centred, max(0f, keyboardTop - ph))
+    var top = if (keyboardTop == null) centred else min(centred, max(0f, keyboardTop - ph))
+    if (left < corner.width && top < corner.height) top = max(top, min(corner.height, h - ph))
     return Rect(left, top, left + pw, top + ph)
 }
 
@@ -136,7 +147,7 @@ internal fun stripFor(row: Int?, picture: Rect, keyboardTop: Float): Rect? {
 private fun DrawScope.drawTube(bitmap: Bitmap, surround: Color, picture: Rect) {
     // Grey around, black within: the tube is black whatever the game draws, and in the black
     // letterbox it had no edge, so where the screen ended could not be seen. The grey is the
-    // surround role, as the rail beside the screen is.
+    // surround role.
     drawRect(surround)
     drawRect(Color.Black, topLeft = picture.topLeft, size = picture.size)
     drawImage(

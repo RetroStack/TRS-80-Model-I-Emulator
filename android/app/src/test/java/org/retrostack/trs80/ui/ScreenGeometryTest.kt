@@ -1,6 +1,7 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -34,6 +35,43 @@ class ScreenGeometryTest {
         val phone = pictureRect(800f, 300f, keyboardTop = 150f)
         assertEquals(0f, phone.top, eps)
         assertEquals(300f, phone.height, eps)
+    }
+
+    @Test
+    fun `the picture moves down clear of the full-view button, at the same size`() {
+        // A narrow box with the keyboard out: the keyboard alone puts the picture at the top-left,
+        // under the button, where the prompt at column 0 is.
+        val corner = Size(54f, 54f)
+        val under = pictureRect(400f, 900f, keyboardTop = 300f)
+        assertEquals(0f, under.left, eps)
+        assertEquals(0f, under.top, eps)
+        val clear = pictureRect(400f, 900f, keyboardTop = 300f, corner = corner)
+        assertEquals("below the button", 54f, clear.top, eps)
+        assertEquals("never shrunk", under.width, clear.width, eps)
+        assertEquals(under.height, clear.height, eps)
+    }
+
+    @Test
+    fun `a phone on its side is untouched by the corner`() {
+        // Fitted by the height, the picture starts far to the right of the button.
+        val corner = Size(54f, 54f)
+        assertEquals(pictureRect(800f, 300f, null), pictureRect(800f, 300f, null, corner))
+        assertEquals(pictureRect(800f, 300f, 150f), pictureRect(800f, 300f, 150f, corner))
+    }
+
+    @Test
+    fun `without a corner nothing moves`() {
+        // The editor's Screen tab and the inspector's sums pass no corner.
+        assertEquals(0f, pictureRect(400f, 900f, keyboardTop = 300f).top, eps)
+    }
+
+    @Test
+    fun `the corner never pushes the picture past the bottom of the box`() {
+        // Barely taller than the picture: it moves down as far as there is room, and no further.
+        val p = pictureRect(400f, 390f, null, Size(54f, 54f))
+        assertTrue("inside the box", p.bottom <= 390f + eps)
+        assertEquals(pictureRect(400f, 390f, null).height, p.height, eps)
+        assertEquals(390f, p.bottom, eps)
     }
 
     @Test

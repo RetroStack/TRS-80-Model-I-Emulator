@@ -40,7 +40,6 @@ val SETTING_ROWS: List<SettingRowInfo> = listOf(
     SettingRowInfo(SettingsPage.GENERAL, R.string.row_sound, R.string.row_sound_info),
     SettingRowInfo(SettingsPage.DISPLAY, R.string.row_green_phosphor, R.string.row_green_phosphor_info),
     SettingRowInfo(SettingsPage.DISPLAY, R.string.row_scanline_gaps, R.string.row_scanline_gaps_info),
-    SettingRowInfo(SettingsPage.DISPLAY, R.string.row_collapse_buttons, R.string.row_collapse_buttons_info),
     SettingRowInfo(SettingsPage.DISPLAY, R.string.row_keyboard_transparency, R.string.row_keyboard_transparency_info),
     SettingRowInfo(SettingsPage.MACHINE, R.string.row_start_from, R.string.row_start_from_info),
     SettingRowInfo(SettingsPage.MACHINE, R.string.row_memory, R.string.row_memory_info),

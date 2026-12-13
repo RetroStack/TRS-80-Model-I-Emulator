@@ -5,6 +5,47 @@ One entry per piece of planned work, newest first, headed
 minor version for a change that breaks something a script or an agent relies on, the major
 version for a rewrite.
 
+## 0.3.2 - 12 December 2026 - One button for full view
+
+On the Android and iOS apps, one button in the screen's top-left corner now puts the toolbar and
+the status bar away together and brings them back. It replaces 0.3.1's rail: two buttons in a
+column on the right. In full view, the screen and the drawn keyboard reach every edge of the phone,
+and the keyboard is as wide as the phone. The desktop window, the browser view and the command line
+are unchanged.
+
+The version is 0.3.2: everything is added or changed in the phone apps, and nothing a script or an
+agent relies on changes. The workspace, both bridge crates and both apps say 0.3.2.
+
+### The button
+- **One expand/collapse button,** in the screen's top-left corner in both states:
+  - two arrows out to the corners while the bars show, two arrows in while they are away;
+  - its words say what a tap does;
+  - while a message waits in full view, it carries the dot the rail had.
+- **One setting.** Full view is a single remembered flag, so Settings › Display's Collapse
+  Buttons (left or right) goes.
+- **The picture keeps clear of the button.** Where the picture would sit under it, as in an iPad
+  upright or Android split screen with the keyboard out, the picture moves down; it is never
+  shrunk. A phone on its side is untouched.
+
+### Edge to edge
+- **The grey around the picture and the keyboard's case reach the phone's edges:**
+  - beside the Dynamic Island, where the window's white showed;
+  - beside a camera cutout;
+  - in full view, under the keyboard, where a strip was left.
+- **The keys keep clear of the island or the cutout,** and in full view the bottom row sits on the
+  bottom edge.
+- **On iOS in full view,** the home indicator fades, and the first upward swipe from the bottom
+  edge goes to the keyboard.
+- **On Android in full view,** the status and navigation bars hide, and a swipe in from an edge
+  shows them for a moment. They hide again after a sheet, a dialog or a menu. On Android 10 and
+  before, the hidden status bar's inset is no longer left as a strip.
+
+### Known limits
+- **iPhone, full view, inspector open:** with the inspector beside the screen, the picture fills
+  the height and cannot move down, so the button covers about two characters of its top rows.
+- **Android, full view:** while a sheet or a dialog is open, the system bars can show and the screen
+  behind them moves. It settles back when the sheet or dialog closes.
+
 ## 0.3.1 - 12 December 2026 - Room on a phone on its side
 
 The Android and iOS apps give a phone on its side as much screen as it has. The bars fold away,

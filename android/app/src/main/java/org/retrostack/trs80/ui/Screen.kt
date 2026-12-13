@@ -17,9 +17,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
 import java.nio.ByteBuffer
@@ -63,8 +63,8 @@ fun Screen(
     generation: Long,
     keyboardTop: Float? = null,
     cursorRow: Int? = null,
-    /** The top-left corner the full-view button takes, in dp; the picture keeps clear of it. */
-    cornerDp: Float = 0f,
+    /** The top-left corner the full-view button takes; the picture keeps clear of it. */
+    corner: DpSize = DpSize.Zero,
 ) {
     val bitmap = remember {
         Bitmap.createBitmap(Native.SCREEN_W, Native.FRAME_H, Bitmap.Config.ARGB_8888)
@@ -91,8 +91,7 @@ fun Screen(
         val buffer: ByteBuffer = machine.drawInto()
         bitmap.copyPixelsFromBuffer(buffer)
 
-        val corner = cornerDp.dp.toPx()
-        val picture = pictureRect(size.width, size.height, keyboardTop, Size(corner, corner))
+        val picture = pictureRect(size.width, size.height, keyboardTop, Size(corner.width.toPx(), corner.height.toPx()))
         drawTube(bitmap, surround, picture)
         if (keyboardTop != null) stripFor(cursorRow, picture, keyboardTop)?.let { strip ->
             drawStrip(bitmap, surround, strip, cursorRow!!, keyboardTop)

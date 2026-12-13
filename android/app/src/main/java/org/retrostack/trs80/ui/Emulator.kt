@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
@@ -374,8 +375,11 @@ internal fun Emulator(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+    // No one padding around everything: each part keeps clear of the cutout and the system bars on
+    // its own, so the grey and the keyboard's case reach the edges (see `clearances`).
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val besideScreen = wideScreen
+        val clear = clearances(safeEdges(chrome.barsHidden), chrome.barsHidden, inspectorBeside = besideScreen && inspector != null)
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (!chrome.barsHidden) Toolbar(
@@ -425,6 +429,8 @@ internal fun Emulator(
                     }
                 },
                 onCommand = ::run,
+                // Its colour under the status bar and beside a cutout, its buttons clear of them.
+                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clear(clear.toolbar),
             )
             if (!chrome.barsHidden) BarRule()
 
@@ -432,7 +438,13 @@ internal fun Emulator(
             // at the ROM's pace. The bridge could always type, and nothing called it.
             var pasting by remember { mutableStateOf(false) }
             val clipboard = LocalClipboardManager.current
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(surroundColor(isSystemInDarkTheme()))) {
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(surroundColor(isSystemInDarkTheme()))
+                    .absolutePadding(top = clear.overlays.top.dp),
+            ) {
                 // The keyboard hovers over the bottom of the screen rather than shrinking it, and
                 // the row the cursor is on is lifted above it whenever it covers that row. Its
                 // height is measured, so the picture and the strip know where it begins.
@@ -451,7 +463,7 @@ internal fun Emulator(
                     generation,
                     keyboardTop = keyboardTop,
                     cursorRow = cursorRow,
-                    cornerDp = FULL_VIEW_CORNER,
+                    corner = DpSize((clear.overlays.left + FULL_VIEW_CORNER).dp, FULL_VIEW_CORNER.dp),
                 )
                 DropdownMenu(expanded = pasting, onDismissRequest = { pasting = false }) {
                     DropdownMenuItem(
@@ -470,13 +482,15 @@ internal fun Emulator(
                 if (status.paused) {
                     PausedChip(
                         onResume = { machine.resume() },
-                        modifier = Modifier.align(Alignment.TopEnd),
+                        modifier = Modifier.align(Alignment.TopEnd).absolutePadding(right = clear.overlays.right.dp),
                     )
                 }
                 // Over the screen and nothing else: a pad that covered the status bar would hide
                 // the lamps, which are how you tell what the machine is doing. Not while the
                 // keyboard is out, which it would be under.
-                if (!keyboardOpen) key(released) { GamePad(machine, pad, shift) }
+                if (!keyboardOpen) key(released) {
+                    GamePad(machine, pad, shift, Modifier.clear(clear.overlays.copy(top = 0f)))
+                }
                 if (keyboardOpen) {
                     key(released) {
                         Keyboard(
@@ -487,6 +501,7 @@ internal fun Emulator(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .onSizeChanged { keyboardPx = it.height },
+                            sides = clear.keys,
                         )
                     }
                 }
@@ -499,7 +514,12 @@ internal fun Emulator(
                         // Above the keyboard while it is out.
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = with(LocalDensity.current) { if (keyboardOpen) keyboardPx.toDp() else 0.dp }),
+                            .absolutePadding(left = clear.overlays.left.dp, right = clear.overlays.right.dp)
+                            .padding(
+                                bottom = with(LocalDensity.current) {
+                                    if (keyboardOpen) keyboardPx.toDp() else clear.overlays.bottom.dp
+                                },
+                            ),
                     )
                 }
                 // The bar's message and Undo, over the screen while the bar is put away.
@@ -513,7 +533,9 @@ internal fun Emulator(
                             messagesOpen = true
                             message?.takeIf { it.failed }?.let { machine.clearMessage(it) }
                         },
-                        modifier = Modifier.align(Alignment.TopCenter),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .absolutePadding(left = clear.overlays.left.dp, right = clear.overlays.right.dp),
                     )
                 }
                 // Last, so it is over the pad and the keyboard and its taps are its own.
@@ -522,7 +544,7 @@ internal fun Emulator(
                     waiting = message != null || undo != null,
                     failed = message?.failed == true,
                     onClick = { setChrome(chrome.copy(barsHidden = !chrome.barsHidden)) },
-                    modifier = Modifier.align(Alignment.TopStart),
+                    modifier = Modifier.align(Alignment.TopStart).absolutePadding(left = clear.overlays.left.dp),
                 )
             }
 
@@ -561,6 +583,8 @@ internal fun Emulator(
                         sheet = Sheet.SETTINGS
                     }
                 },
+                // Its colour under the navigation bar and beside a cutout, its lamps clear of them.
+                modifier = Modifier.background(MaterialTheme.colorScheme.surface).clear(clear.status),
             )
         }
         // Beside the screen when there is room, so the machine stays in sight and in reach.
@@ -569,10 +593,12 @@ internal fun Emulator(
             Inspector(
                 pane,
                 onPane = { inspect(it) },
+                // Its own width, and the right-hand edge's inset on top, which it keeps clear of.
                 modifier = Modifier
-                    .width(inspectorColumn.dp)
+                    .width((inspectorColumn + clear.inspector.right).dp)
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surface),
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clear(clear.inspector),
                 onClose = { inspector = null },
             ) { panes(it) }
         }

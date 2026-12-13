@@ -21,6 +21,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -129,6 +132,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val prefs = getSharedPreferences(Prefs.FILE, MODE_PRIVATE)
+        // As it was left: full view puts the system's bars away too.
+        applyFullView(prefs.getBoolean(Prefs.BARS_HIDDEN, false))
         val look = Look(
             green = prefs.getBoolean(Prefs.GREEN, Look().green),
             scanlines = prefs.getBoolean(Prefs.SCANLINES, Look().scanlines),
@@ -193,6 +198,7 @@ class MainActivity : ComponentActivity() {
                             keyboardTransparency = prefs.getInt(Prefs.KEYBOARD_TRANSPARENCY, 0).coerceIn(0, 50),
                         ),
                         onChromeChanged = {
+                            if (it.barsHidden != fullView) applyFullView(it.barsHidden)
                             prefs.edit()
                                 .putBoolean(Prefs.BARS_HIDDEN, it.barsHidden)
                                 .putInt(Prefs.KEYBOARD_TRANSPARENCY, it.keyboardTransparency)
@@ -349,6 +355,24 @@ class MainActivity : ComponentActivity() {
             keyboard.releaseAll()
             controller.release()
         }
+        // A sheet, a dialog or a menu is a window of its own and can bring the system bars back;
+        // full view puts them away again when the screen has the focus once more.
+        if (hasFocus && fullView) applyFullView(true)
+    }
+
+    /** Whether the app is in full view, which puts the system's own bars away too. */
+    private var fullView = false
+
+    /**
+     * Full view puts the system's status and navigation bars away as well as the app's own, so
+     * that nothing is left as a strip above the screen or under the keyboard; a swipe in from an
+     * edge shows them for a moment, as in a game.
+     */
+    private fun applyFullView(on: Boolean) {
+        fullView = on
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (on) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
     }
 
     override fun onStop() {

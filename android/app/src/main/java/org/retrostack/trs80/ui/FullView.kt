@@ -6,8 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -72,6 +80,67 @@ internal fun fullViewDot(barsHidden: Boolean, waiting: Boolean, failed: Boolean)
     failed -> Waiting.FAILURE
     else -> Waiting.MESSAGE
 }
+
+/** Insets on each side of the window, in dp. */
+data class Edges(val left: Float = 0f, val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f)
+
+/** What each part of the main screen keeps clear of: the system bars and a camera cutout. */
+internal data class Clearances(
+    val toolbar: Edges,
+    val status: Edges,
+    /** The pad, the chips, the tip and the full-view button over the screen. */
+    val overlays: Edges,
+    /** The drawn keyboard's keys, inside its case. */
+    val keys: Edges,
+    val inspector: Edges,
+)
+
+/**
+ * Where each part of the main screen keeps clear of the window's [safe] insets, so that the grey
+ * around the picture and the keyboard's case reach every edge while what is touched stays clear
+ * of the cutout and the system bars.
+ *
+ * One padding around everything, as 0.3.1 had, left the window's own background showing as strips
+ * beside the cutout and under the keyboard. Each bar clears its own edge and the sides. The
+ * overlays clear the sides, and the top and bottom too in full view, where the bars that held them
+ * are gone. The keys clear only the sides: the keyboard reaches the bottom edge. With the
+ * inspector beside the screen, the right-hand edge is the inspector's.
+ */
+internal fun clearances(safe: Edges, barsHidden: Boolean, inspectorBeside: Boolean): Clearances {
+    val right = if (inspectorBeside) 0f else safe.right
+    return Clearances(
+        toolbar = Edges(safe.left, safe.top, right, 0f),
+        status = Edges(safe.left, 0f, right, safe.bottom),
+        overlays = Edges(safe.left, if (barsHidden) safe.top else 0f, right, if (barsHidden) safe.bottom else 0f),
+        keys = Edges(safe.left, 0f, right, 0f),
+        inspector = Edges(0f, safe.top, safe.right, safe.bottom),
+    )
+}
+
+/**
+ * The window's safe insets now, in dp: the system bars, a cutout and the on-screen keyboard. In
+ * full view the system bars are put away, so only a cutout and the keyboard count: on Android 10
+ * and before, the edge-to-edge window goes on reporting a hidden status bar's inset, which left a
+ * strip above the screen.
+ */
+@Composable
+internal fun safeEdges(barsHidden: Boolean): Edges {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val insets = if (barsHidden) WindowInsets.displayCutout.union(WindowInsets.ime) else WindowInsets.safeDrawing
+    return with(density) {
+        Edges(
+            left = insets.getLeft(density, direction).toDp().value,
+            top = insets.getTop(density).toDp().value,
+            right = insets.getRight(density, direction).toDp().value,
+            bottom = insets.getBottom(density).toDp().value,
+        )
+    }
+}
+
+/** Padding by [edges], left and right as the screen has them. */
+internal fun Modifier.clear(edges: Edges): Modifier =
+    absolutePadding(left = edges.left.dp, top = edges.top.dp, right = edges.right.dp, bottom = edges.bottom.dp)
 
 /**
  * The one button that puts the toolbar and the status bar away together, and brings them back.

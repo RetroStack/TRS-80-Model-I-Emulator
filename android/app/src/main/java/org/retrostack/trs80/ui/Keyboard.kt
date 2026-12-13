@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -119,6 +120,8 @@ fun Keyboard(
     box: Float,
     transparency: Int,
     modifier: Modifier = Modifier,
+    /** How far the keys stay in from the sides: a cutout's inset. The case runs edge to edge. */
+    sides: Edges = Edges(),
 ) {
     val layout = remember {
         runCatching { KeyLayout.keyboard() }.getOrElse {
@@ -146,7 +149,10 @@ fun Keyboard(
             .background(Color(layout.palette.case))
             .padding(3.dp)
             .background(Color(layout.palette.panel))
-            .padding(4.dp),
+            .padding(4.dp)
+            // Inside the case, so the rim and the panel reach the screen's edges, and inside the
+            // layer that makes it see-through, so they fade together; only the keys keep clear.
+            .absolutePadding(left = sides.left.dp, right = sides.right.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         layout.rows.forEach { row ->

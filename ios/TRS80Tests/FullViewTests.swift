@@ -23,4 +23,10 @@ struct FullViewTests {
         #expect(fullViewDot(barsHidden: true, waiting: true, failed: false) == .message)
         #expect(fullViewDot(barsHidden: true, waiting: true, failed: true) == .failure)
     }
+
+    @Test func theScreenAndKeyboardReachTheSidesAlwaysAndTheBottomInFullView() {
+        // With the bars out the status bar holds the bottom; in full view nothing does.
+        #expect(screenReach(barsHidden: false) == .horizontal)
+        #expect(screenReach(barsHidden: true) == [.horizontal, .bottom])
+    }
 }

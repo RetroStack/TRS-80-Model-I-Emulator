@@ -29,6 +29,8 @@ struct ContentView: View {
     /// The screen box's height, and the keyboard's over it, measured: where the keyboard begins.
     @State private var boxHeight = 400.0
     @State private var keyboardTall = 0.0
+    /// How far the screen reaches past the safe area at each side: what the keys keep clear of.
+    @State private var screenInsets = EdgeInsets()
     /// The height the machine's column was given, measured.
     @State private var columnHeight = 800.0
     @State private var columnWidth = 800.0
@@ -295,15 +297,15 @@ struct ContentView: View {
             if !barsHidden { toolbar; BarRule() }
 
             screenBox
-            // With the status bar away, the surround reaches the bottom edge: the home indicator's
-            // strip, which the bar's background had painted, was the window's white.
-            .background {
-                if barsHidden { Palette.surround.ignoresSafeArea(.container, edges: .bottom) }
-            }
 
             if !barsHidden { BarRule(); statusBar }
         }
         .ignoresSafeArea(.keyboard)
+        // In full view the home indicator fades, and the first upward swipe from the bottom edge
+        // goes to the keyboard, as in a game: SPACE sits on that edge. Not while the editor is
+        // over the machine, which defers the top edge for its own reasons.
+        .persistentSystemOverlays(barsHidden && !editorOpen ? .hidden : .automatic)
+        .defersSystemGestures(on: barsHidden && !editorOpen ? .bottom : [])
         // Holds the hardware keyboard's focus while nothing is over the screen. Typing on an
         // iPad's keyboard did nothing.
         .background(KeyCatcher(input: hardware, active: keysActive).allowsHitTesting(false))
@@ -359,8 +361,16 @@ struct ContentView: View {
                     keyboardTop: keyboardShown && keyboardTall > 0 ? boxHeight - keyboardTall : nil,
                     // Asked of the machine only while the keyboard is out.
                     cursorRow: keyboardShown ? machine.cursorRow() : nil,
-                    corner: CGSize(width: fullViewCorner, height: fullViewCorner)
+                    corner: CGSize(width: fullViewCorner + screenInsets.leading, height: fullViewCorner)
                 )
+                    // To the phone's edges, past the safe area: the grey beside the Dynamic Island
+                    // was the window's white, and in full view a strip under the keyboard.
+                    .ignoresSafeArea(.container, edges: screenReach(barsHidden: barsHidden))
+                    // Measured as drawn, past the safe area: the keyboard reaches the same bottom,
+                    // so where it begins is right in the picture's own points. The insets are how
+                    // far it reaches past the sides, which the keys keep clear of.
+                    .onGeometryChange(for: Double.self) { $0.size.height } action: { boxHeight = $0 }
+                    .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { screenInsets = $0 }
                     // A long press offers Paste: what was copied is typed into the machine at
                     // the ROM's pace. The bridge could always type, and nothing called it.
                     .contextMenu {
@@ -379,6 +389,8 @@ struct ContentView: View {
                 if !keyboardShown {
                     GamePadView(machine: machine, pad: pad, shift: shift)
                         .id(machine.released)
+                        // Kept to the screen: on a short screen it spilled over the toolbar.
+                        .clipped()
                 }
                 if machine.status.paused {
                     PausedChip { machine.resume() }
@@ -386,11 +398,15 @@ struct ContentView: View {
                 if keyboardShown {
                     KeyboardView(
                         machine: machine, shift: shift, box: boxHeight, width: columnWidth,
-                        transparency: keyboardTransparency
+                        transparency: keyboardTransparency,
+                        sides: screenInsets
                     )
                     .id(machine.released)
                     .onGeometryChange(for: Double.self) { $0.size.height } action: { keyboardTall = $0 }
                     .frame(maxHeight: .infinity, alignment: .bottom)
+                    // Its case to the phone's edges and, in full view, its bottom row to the bottom
+                    // edge, as the owner asked: a keyboard as wide as the phone, with no gap.
+                    .ignoresSafeArea(.container, edges: screenReach(barsHidden: barsHidden))
                 }
                 if !tipSeen {
                     // Above the keyboard while it is out.
@@ -416,10 +432,8 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The pad is drawn over the screen and kept to it: on a short screen it spilled
-            // over the toolbar.
-            .clipped()
-            .onGeometryChange(for: Double.self) { $0.size.height } action: { boxHeight = $0 }
+            // Not clipped: the screen and the keyboard reach past the box to the phone's edges.
+            // The pad, which the clip was for, is clipped on its own.
             // The pad goes under the keyboard while it is out, and lets go of what it held: a
             // thumb on it as it went would otherwise hold its key down for ever.
             .onChange(of: keyboardShown) { _, out in if out { machine.padRelease() } }

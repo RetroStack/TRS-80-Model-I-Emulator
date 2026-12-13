@@ -138,6 +138,9 @@ struct KeyboardView: View {
     var width = 0.0
     /// How see-through it is, in percent: 0 to 50.
     var transparency = 0
+    /// How far the keys stay in from the sides: the safe area's, beside the Dynamic Island. The
+    /// case runs edge to edge.
+    var sides = EdgeInsets()
 
     @State private var layout = KeyLayout.Layout(width: 1, rows: [], palette: KeyLayout.deadLayoutPalette)
     @State private var held: Set<Int32> = []
@@ -189,6 +192,10 @@ struct KeyboardView: View {
             }
         }
         .padding(4)
+        // Inside the case, so the rim and the panel reach the phone's edges; only the keys keep
+        // clear of the Dynamic Island.
+        .padding(.leading, sides.leading)
+        .padding(.trailing, sides.trailing)
         // A thin rim of the silver case around the charcoal recess the keys sit in.
         .background(layout.palette.panel)
         .padding(3)

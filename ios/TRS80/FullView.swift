@@ -21,6 +21,15 @@ struct FullViewPlan: Equatable {
     }
 }
 
+/// Which safe-area edges the screen and the drawn keyboard reach past: the sides always, so the
+/// grey and the keyboard's case meet the phone's edges beside the Dynamic Island, and the bottom
+/// too in full view, where no status bar holds it. What is touched stays inside: the keys are kept
+/// in from the sides (`KeyboardView`'s `sides`), and the pad, the chips and the button never leave
+/// the safe area.
+func screenReach(barsHidden: Bool) -> Edge.Set {
+    barsHidden ? [.horizontal, .bottom] : .horizontal
+}
+
 /// What is waiting while the status bar is away: a message, or a failure.
 enum Waiting { case message, failure }
 

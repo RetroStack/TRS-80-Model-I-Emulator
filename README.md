@@ -404,9 +404,11 @@ the media library and the RetroStore, the assembler and its chat, and the debugg
 out as the desktop window is: Settings in pages, an inspector of Media, Storage and Debugger
 panes, and every command in More, with the desktop's keys on a hardware keyboard. On a phone on
 its side they keep the screen as large as they can:
-- the toolbar and the status bar fold away;
+- one button in the screen's top-left corner puts the toolbar and the status bar away together
+  (full view), and the system's own bars with them;
 - the drawn keyboard covers the bottom of the screen rather than taking a share of it, with the
-  cursor's row lifted above it;
+  cursor's row lifted above it; its case runs edge to edge, its keys clear of a camera cutout or
+  the Dynamic Island;
 - the inspector sits beside the screen;
 - the editor's controls are one row of icons.
 
@@ -430,7 +432,7 @@ they change.
 | What the RS-232 card is plugged into | yes | nothing to plug it into |
 | The game pad's profiles, each with its keys, its buttons' labels and a game controller's keys | no game pad | yes |
 | Whether the drawn keyboard is out, and how see-through it is | no drawn keyboard | yes |
-| Which of the toolbar and the status bar are folded away, and which side their buttons are on | neither folds away | yes |
+| Whether full view is on: the toolbar and the status bar put away | no full view | yes |
 | The chat's provider, model and address | yes, as Save is pressed, when a settings file is kept | yes, as Save is pressed |
 | The chat's key | the system keyring | the Android Keystore or the iOS Keychain |
 

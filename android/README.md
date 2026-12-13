@@ -16,7 +16,7 @@ and a Compose app.
 | Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
 | Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification. With the printer set to capture, what it prints shows in Media. The RS-232 card is fitted but has nothing to plug into on a phone: what a program sends goes nowhere |
 | Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, Green Phosphor and Scanline Gaps |
-| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them. It covers the bottom of the screen rather than taking a share of it, opaque or up to 50% see-through (Settings › Display), and when it covers the row the cursor is on, that row is drawn just above it |
+| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them. It covers the bottom of the screen rather than taking a share of it, opaque or up to 50% see-through (Settings › Display), and when it covers the row the cursor is on, that row is drawn just above it. Its case runs edge to edge; its keys keep clear of a camera cutout |
 | Game pad | A joystick and up to six labelled buttons over the screen — SPACE and CLEAR by default. Any of them, and any control of a game controller, the D-pad, sticks and triggers included, can be given any key. Each mapping is a named profile, kept as it is edited and switched in Settings › Controls |
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it. Its controls are one row of icons, each named when held |
 | Chat | A tab under the source where a model you choose — Claude, OpenAI, Gemini, Meta's Muse, OpenRouter, or Ollama on your own computer — reads the screen and memory, runs and steps the program, and edits the source, with an undo for its edits. It can be given the RetroStack plugin's skills, downloaded from GitHub and kept on the phone only when Download is pressed in its settings; Check for updates offers a newer version by its commit |
@@ -52,11 +52,13 @@ The layout follows the desktop window's, after the RetroStack app Lectern.
   - at its right-hand end, More and Settings;
   - **More** holds every command, grouped as the desktop's menus (File, Machine, View, Help),
     each with its key. What does not fit on the bar is in it too.
-- **The rail** beside the screen folds the toolbar away and brings it back (its top button), and
-  the status bar (its bottom one).
-  - It is on the right unless Settings › Display puts it on the left.
+- **The full-view button,** in the screen's top-left corner, puts the toolbar and the status bar
+  away together and brings them back.
+  - In full view the screen and the drawn keyboard reach every edge, and the system's own bars go
+    too: the status and navigation bars hide, and a swipe in from an edge shows them for
+    a moment.
   - While the status bar is away, its message and Undo show over the top of the screen, and a dot
-    on the rail says a message is waiting.
+    on the button says a message is waiting.
 - **Settings** (the gear) has six pages: General, Machine, Display, Controls, Chat and About.
   - On a phone it is a list of pages. From 720 dp wide, the list is beside the page.
   - Each page says where its settings act: at once, at Save, or at Apply and Restart.
@@ -193,8 +195,9 @@ emulator -avd <name> -gpu host
 ```
 
 Any shape will do. The machine is 64 × 16 characters, so a phone is best on its side, where the
-toolbar and the status bar fold away from the rail. The drawn keyboard covers the bottom of the
-screen rather than shrinking it; the **Keys** button on the toolbar hides it.
+toolbar and the status bar fold away with the button in the screen's top-left corner. The drawn
+keyboard covers the bottom of the screen rather than shrinking it; the **Keys** button on the
+toolbar hides it.
 
 ### Testing
 

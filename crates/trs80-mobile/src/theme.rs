@@ -19,8 +19,8 @@ pub const ROLES: [(&str, u32, u32); 4] = [
     ("lamp_live", 0xFF0A_7A33, 0xFF66_FF88),
     // A lamp asking to be looked at.
     ("lamp_attention", 0xFF7A_1200, 0xFFFF_9048),
-    // Around the picture: the screen box and the rail beside it. The tube is black whatever the
-    // game draws, and in a black surround a black screen had no edge to see.
+    // Around the picture, filling the screen box to the phone's edges. The tube is black whatever
+    // the game draws, and in a black surround a black screen had no edge to see.
     ("surround", 0xFF8E_8E93, 0xFF5C_5C60),
 ];
 

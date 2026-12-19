@@ -39,15 +39,16 @@ class FullViewTest {
         assertEquals(Waiting.FAILURE, fullViewDot(barsHidden = true, waiting = true, failed = true))
     }
 
-    // The window's safe insets on a phone on its side: a cutout on the left, the status bar on
-    // top, the navigation bar on the right, and a gesture strip along the bottom.
+    // The window's safe insets on a phone on its side: a cutout at each side, deeper on the right,
+    // the status bar on top, and a gesture navigation strip along the bottom.
     private val safe = Edges(left = 32f, top = 24f, right = 48f, bottom = 16f)
 
     @Test
     fun `with the bars out, each bar clears its own edge and the screen only the sides`() {
         val c = clearances(safe, barsHidden = false, inspectorBeside = false)
         assertEquals(Edges(32f, 24f, 48f, 0f), c.toolbar)
-        assertEquals(Edges(32f, 0f, 48f, 16f), c.status)
+        assertEquals("the status bar does its own bottom (see statusBottom)", Edges(32f, 0f, 48f, 0f), c.status)
+        assertEquals("the inspector still clears the whole strip", 16f, c.inspector.bottom)
         assertEquals("the bars hold the top and the bottom", Edges(32f, 0f, 48f, 0f), c.overlays)
         assertEquals(Edges(32f, 0f, 48f, 0f), c.keys)
     }
@@ -68,5 +69,17 @@ class FullViewTest {
         assertEquals(0f, c.keys.right)
         assertEquals(Edges(0f, 24f, 48f, 16f), c.inspector)
         assertEquals("the left is still the screen's", 32f, c.keys.left)
+    }
+
+    @Test
+    fun `a one-line status bar reaches into a gesture strip, but never under what can be tapped`() {
+        assertEquals("on the edge, beside the gesture handle", 0f, statusBottom(oneLine = true, safeBottom = 16f, hardBottom = 0f))
+        assertEquals("above three-button navigation", 48f, statusBottom(oneLine = true, safeBottom = 48f, hardBottom = 48f))
+        assertEquals("never more than the whole inset", 16f, statusBottom(oneLine = true, safeBottom = 16f, hardBottom = 24f))
+    }
+
+    @Test
+    fun `a two-line status bar keeps the whole strip, so the handle never sits on its lamps`() {
+        assertEquals(16f, statusBottom(oneLine = false, safeBottom = 16f, hardBottom = 0f))
     }
 }

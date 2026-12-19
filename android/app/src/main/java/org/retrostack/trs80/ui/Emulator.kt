@@ -379,7 +379,8 @@ internal fun Emulator(
     // its own, so the grey and the keyboard's case reach the edges (see `clearances`).
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val besideScreen = wideScreen
-        val clear = clearances(safeEdges(chrome.barsHidden), chrome.barsHidden, inspectorBeside = besideScreen && inspector != null)
+        val safe = safeEdges(chrome.barsHidden)
+        val clear = clearances(safe, chrome.barsHidden, inspectorBeside = besideScreen && inspector != null)
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (!chrome.barsHidden) Toolbar(
@@ -583,8 +584,11 @@ internal fun Emulator(
                         sheet = Sheet.SETTINGS
                     }
                 },
-                // Its colour under the navigation bar and beside a cutout, its lamps clear of them.
+                // Its colour beside a cutout and under a gesture strip, its lamps clear of what they
+                // must be: on one line it sits on the bottom edge beside a gesture handle.
                 modifier = Modifier.background(MaterialTheme.colorScheme.surface).clear(clear.status),
+                safeBottom = safe.bottom,
+                hardBottom = hardBottom(),
             )
         }
         // Beside the screen when there is room, so the machine stays in sight and in reach.

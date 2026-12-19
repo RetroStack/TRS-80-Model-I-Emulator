@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.R
+import kotlin.math.min
 
 /**
  * What the app keeps about its own chrome: whether it is in full view, the toolbar and the status
@@ -101,16 +103,17 @@ internal data class Clearances(
  * of the cutout and the system bars.
  *
  * One padding around everything, as 0.3.1 had, left the window's own background showing as strips
- * beside the cutout and under the keyboard. Each bar clears its own edge and the sides. The
- * overlays clear the sides, and the top and bottom too in full view, where the bars that held them
- * are gone. The keys clear only the sides: the keyboard reaches the bottom edge. With the
- * inspector beside the screen, the right-hand edge is the inspector's.
+ * beside the cutout and under the keyboard. The toolbar clears the top and the sides; the status
+ * bar clears the sides and does its own bottom, which depends on whether it is on one line (see
+ * [statusBottom]). The overlays clear the sides, and the top and bottom too in full view, where
+ * the bars that held them are gone. The keys clear only the sides: the keyboard reaches the bottom
+ * edge. With the inspector beside the screen, the right-hand edge is the inspector's.
  */
 internal fun clearances(safe: Edges, barsHidden: Boolean, inspectorBeside: Boolean): Clearances {
     val right = if (inspectorBeside) 0f else safe.right
     return Clearances(
         toolbar = Edges(safe.left, safe.top, right, 0f),
-        status = Edges(safe.left, 0f, right, safe.bottom),
+        status = Edges(safe.left, 0f, right, 0f),
         overlays = Edges(safe.left, if (barsHidden) safe.top else 0f, right, if (barsHidden) safe.bottom else 0f),
         keys = Edges(safe.left, 0f, right, 0f),
         inspector = Edges(0f, safe.top, safe.right, safe.bottom),
@@ -136,6 +139,30 @@ internal fun safeEdges(barsHidden: Boolean): Edges {
             bottom = insets.getBottom(density).toDp().value,
         )
     }
+}
+
+/**
+ * How far the status bar's content keeps above the bottom edge, in dp.
+ *
+ * On one line, only what can be tapped or hides it: three-button navigation along the bottom, a
+ * cutout, the on-screen keyboard. A gesture handle is none of those, so the bar sits on the edge
+ * beside it; clearing the whole strip made the bar twice as tall as its 32 dp of content, all in its
+ * top half. On two lines the lamps take the bottom line, where the handle would sit on them, so the
+ * whole inset is kept, as before.
+ */
+internal fun statusBottom(oneLine: Boolean, safeBottom: Float, hardBottom: Float): Float =
+    if (oneLine) min(hardBottom, safeBottom) else safeBottom
+
+/**
+ * The bottom inset of what must stay clear even of a one-line status bar, in dp: tappable system
+ * elements (three-button navigation, a taskbar), a cutout and the on-screen keyboard. With gesture
+ * navigation the handle is not tappable, and this is 0.
+ */
+@Composable
+internal fun hardBottom(): Float {
+    val density = LocalDensity.current
+    val insets = WindowInsets.tappableElement.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+    return with(density) { insets.getBottom(density).toDp().value }
 }
 
 /** Padding by [edges], left and right as the screen has them. */

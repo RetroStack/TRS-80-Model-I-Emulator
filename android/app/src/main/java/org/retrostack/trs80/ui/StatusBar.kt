@@ -76,6 +76,9 @@ fun StatusBar(
     undo: String? = null,
     onUndo: () -> Unit = {},
     onMessage: () -> Unit = {},
+    /** The window's bottom inset, and the part of it a one-line bar must still clear (see [statusBottom]). */
+    safeBottom: Float = 0f,
+    hardBottom: Float = 0f,
 ) {
     val colors = MaterialTheme.colorScheme
     // One line of 12 sp text and lamps drawn at 20, so the bar is as tall as a lamp's box and no
@@ -84,7 +87,10 @@ fun StatusBar(
     // their own under the readouts rather than running off the edge.
     BoxWithConstraints(modifier.fillMaxWidth().background(colors.surface)) {
         val oneLine = statusOnOneLine(maxWidth.value)
-        Column(Modifier.padding(horizontal = BAR_EDGE.dp, vertical = 2.dp)) {
+        // On one line it sits on the bottom edge beside a gesture handle; the background fills
+        // whatever it does keep clear of.
+        val bottom = statusBottom(oneLine, safeBottom, hardBottom)
+        Column(Modifier.padding(horizontal = BAR_EDGE.dp, vertical = 2.dp).padding(bottom = bottom.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Readouts(status, message, failed, undo, onUndo, onMessage)
                 if (oneLine) LampRow(lamps, onLamp)

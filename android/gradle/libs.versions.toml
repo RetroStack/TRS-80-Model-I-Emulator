@@ -4,10 +4,10 @@
 # the one thing a store release cannot have: a crash report names a version, and the
 # version has to name a build.
 [versions]
-agp = "8.7.3"
-kotlin = "2.1.0"
-composeBom = "2024.12.01"
-coreKtx = "1.15.0"
+agp = "9.5.3"
+kotlin = "2.5.0"
+composeBom = "2026.12.00"
+coreKtx = "1.20.0"
 lifecycle = "2.8.7"
 activityCompose = "1.9.3"
 junit = "4.13.2"

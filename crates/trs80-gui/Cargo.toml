@@ -37,13 +37,13 @@ trs80-audio = { workspace = true, optional = true }
 # Pinned to the 0.32 series: 0.35 removed the docked SidePanel/TopBottomPanel
 # containers and reshaped the App trait, and the control panel and status bar here
 # are built on them.
-eframe = { version = "=0.32.3", default-features = false, features = [
+eframe = { version = "=0.37.0", default-features = false, features = [
     "default_fonts",
     "glow",
     "wayland",
     "x11",
 ] }
-egui = "=0.32.3"
+egui = "=0.37.0"
 # On a Mac the window draws in the system's fonts, read when it opens. Each file is checked with
 # this before egui is handed it, because egui panics on a font it cannot read. The version egui's
 # own epaint already takes, so it adds nothing to the build.
@@ -56,14 +56,14 @@ arboard = { version = "3.6.1", default-features = false }
 # dependency of the kind the workspace warns about for cpal. It only ever builds with the
 # window, which is already outside `default-members`. Where no portal is running the
 # dialog returns nothing, which is why every path field stays typeable.
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 
 # The macOS menu bar: the menus the command table describes, in the system's own bar at the top of
 # the screen. Windows and Linux have none, and draw the same menus as a band in the window.
 [target.'cfg(target_os = "macos")'.dependencies]
 # 0.19 is the newest release that builds on the workspace's rust-version 1.85. Without its
 # defaults, which are Linux's GTK and xdo: it is only built for macOS here.
-muda = { version = "0.19.3", default-features = false }
+muda = { version = "0.22.2", default-features = false }
 # The process named TRS-80, which the menu bar shows in bold where a bundle would give its name.
 # The versions eframe's own winit already takes.
 objc2 = "0.6.4"
@@ -96,14 +96,14 @@ trs80-tape = { workspace = true }
 # Renders the setup window's tabs in a test and reports what each one holds. Without its
 # `wgpu` feature it needs no GPU — it reads the accessibility tree instead of comparing
 # pictures, which is what lets the tab test run on a headless runner.
-egui_kittest = { version = "=0.32.3", default-features = false }
+egui_kittest = { version = "=0.37.0", default-features = false }
 # `accesskit` is one of eframe's own defaults, off here because this crate takes none of
 # them. `egui_kittest` turns on `egui/accesskit`, and `egui-winit` then fails to compile
 # unless its matching feature is on too — so it is named here, in `dev-dependencies`,
 # where resolver 2 keeps it out of the shipped binary. The window itself is built exactly
 # as before; turning it on there would buy screen-reader support at the cost of the
 # AccessKit platform adapters, which is a decision of its own and not this test's to make.
-eframe = { version = "=0.32.3", default-features = false, features = ["accesskit"] }
+eframe = { version = "=0.37.0", default-features = false, features = ["accesskit"] }
 
 [lints]
 workspace = true

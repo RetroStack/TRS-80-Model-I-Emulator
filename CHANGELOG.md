@@ -5,6 +5,32 @@ One entry per piece of planned work, newest first, headed
 minor version for a change that breaks something a script or an agent relies on, the major
 version for a rewrite.
 
+## 0.3.3 - 19 December 2026 - A one-line status bar on the bottom edge
+
+On the Android and iOS apps, with the bars out, a status bar on one line now sits on the phone's
+bottom edge. It used to keep clear of the home indicator's strip, or Android's gesture handle, and
+fill the strip with its background, so it looked twice as tall as its 32 points of content. The
+desktop window, the browser view and the command line are unchanged.
+
+The version is 0.3.3: a change to the phone apps' layout, and nothing a script or an agent relies on
+changes. The workspace, both bridge crates and both apps say 0.3.3.
+
+### The status bar
+- **On one line, it reaches the bottom edge,** as on a phone on its side without the inspector.
+  The screen above it gains the strip.
+- **On two lines, it keeps the strip as before,** so the indicator never sits on the lamps. The bar
+  takes two lines with the inspector beside the screen on an iPhone, and in narrow iPad or split
+  screen windows.
+- **On Android, it still keeps clear of what can be tapped:** three-button navigation along the
+  bottom, a cutout, and the on-screen keyboard. Only a gesture handle is sat beside.
+- **Full view is unchanged.**
+
+### Known limits
+- **The indicator or the handle crosses the bar:**
+  - a message's text can pass under it;
+  - on small iPhones it can touch the floppy lamp.
+- **A swipe up that starts on the bar goes home.** Taps on the bar work as before.
+
 ## 0.3.2 - 12 December 2026 - One button for full view
 
 On the Android and iOS apps, one button in the screen's top-left corner now puts the toolbar and

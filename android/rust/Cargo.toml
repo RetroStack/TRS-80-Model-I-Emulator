@@ -34,7 +34,7 @@ serde_json = "1"
 # clippy` typecheck the whole bridge without an NDK — which is the difference between
 # finding a wrong signature now and finding it in a Gradle build log. The symbols it
 # exports are inert anywhere but a JVM.
-jni = "0.21"
+jni = "0.22"
 
 [dev-dependencies]
 # The drawing the launcher icon is written from, for the test that writes and checks it.
@@ -43,7 +43,7 @@ trs80-icon = { path = "../../crates/trs80-icon" }
 [target.'cfg(target_os = "android")'.dependencies]
 # Only these two are genuinely Android: the log bridge that puts a Rust panic's thread, place
 # and message into logcat, where a bug report can find it.
-android_logger = "0.14"
+android_logger = "0.15"
 log = "0.4"
 
 # The root workspace's two development profiles, word for word. A crate outside that

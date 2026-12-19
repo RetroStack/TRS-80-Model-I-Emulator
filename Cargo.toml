@@ -81,7 +81,7 @@ flate2 = "1"
 ctrlc = { version = "3.5", features = ["termination"] }
 # The browser view mints a token per run, which an upload and every request from off
 # loopback must carry. Correlated hashes would not do; this is the OS source.
-getrandom = "0.3"
+getrandom = "0.4"
 
 [profile.release]
 lto = "thin"

@@ -9,7 +9,7 @@ description = "Live audio output for the TRS-80 emulator, over cpal"
 
 [dependencies]
 trs80-host = { workspace = true }
-cpal = "0.15"
+cpal = "0.18"
 
 [lints]
 workspace = true

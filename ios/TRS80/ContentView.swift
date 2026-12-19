@@ -301,6 +301,9 @@ struct ContentView: View {
             if !barsHidden { BarRule(); statusBar }
         }
         .ignoresSafeArea(.keyboard)
+        // A one-line status bar sits on the bottom edge beside the home indicator; the screen box
+        // above it gains the strip. Its width is the column's, so the bar's own rule decides.
+        .ignoresSafeArea(.container, edges: columnReach(barsHidden: barsHidden, barOnOneLine: statusOnOneLine(width: columnWidth)))
         // In full view the home indicator fades, and the first upward swipe from the bottom edge
         // goes to the keyboard, as in a game: SPACE sits on that edge. Not while the editor is
         // over the machine, which defers the top edge for its own reasons.

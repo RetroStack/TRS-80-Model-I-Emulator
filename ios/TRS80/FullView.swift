@@ -23,11 +23,20 @@ struct FullViewPlan: Equatable {
 
 /// Which safe-area edges the screen and the drawn keyboard reach past: the sides always, so the
 /// grey and the keyboard's case meet the phone's edges beside the Dynamic Island, and the bottom
-/// too in full view, where no status bar holds it. What is touched stays inside: the keys are kept
-/// in from the sides (`KeyboardView`'s `sides`), and the pad, the chips and the button never leave
-/// the safe area.
+/// too in full view, where no status bar holds it. The keys are kept in from the sides
+/// (`KeyboardView`'s `sides`), and the pad, the chips and the button never leave the safe area.
+/// The one exception to what is touched staying inside is a one-line status bar (`columnReach`).
 func screenReach(barsHidden: Bool) -> Edge.Set {
     barsHidden ? [.horizontal, .bottom] : .horizontal
+}
+
+/// Which safe-area edges the whole machine column reaches past: the bottom with the bars out and the
+/// status bar on one line, so the bar sits on the edge beside the home indicator. Keeping clear of
+/// the indicator's strip made the bar twice as tall as its 32 pt of content. A two-line bar keeps
+/// the strip, so the indicator never sits on its lamps; in full view the screen and the keyboard
+/// reach the bottom themselves (`screenReach`).
+func columnReach(barsHidden: Bool, barOnOneLine: Bool) -> Edge.Set {
+    !barsHidden && barOnOneLine ? .bottom : []
 }
 
 /// What is waiting while the status bar is away: a message, or a failure.

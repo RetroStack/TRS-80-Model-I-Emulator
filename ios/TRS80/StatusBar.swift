@@ -150,8 +150,10 @@ enum StatusMetrics {
     /// A lamp's box: a little wider than tall, since the bar has width to spare and not height.
     static let lampWidth = 44.0
     static let lampHeight = 28.0
-    /// How far below its box a lamp still takes a tap: into the bar's padding and the home
-    /// indicator's strip, never upward, where the drawn keyboard's bottom row lies.
+    /// How far below its box a lamp still takes a tap, never upward, where the drawn keyboard's
+    /// bottom row lies: into the bar's padding and, on a two-line bar, the home indicator's strip.
+    /// A one-line bar sits on the bottom edge (`columnReach`), so there it reaches only the 2 pt of
+    /// padding.
     static let lampReach = 14.0
     /// The three readouts' widths, each held so that nothing moves as the numbers change.
     static let mhz = 64.0

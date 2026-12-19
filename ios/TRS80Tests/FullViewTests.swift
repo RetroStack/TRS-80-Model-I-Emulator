@@ -29,4 +29,25 @@ struct FullViewTests {
         #expect(screenReach(barsHidden: false) == .horizontal)
         #expect(screenReach(barsHidden: true) == [.horizontal, .bottom])
     }
+
+    @Test func theColumnReachesTheBottomOnlyWithTheBarsOutOnOneLine() {
+        // A one-line bar sits on the edge beside the home indicator. A two-line bar keeps the
+        // indicator's strip, so the indicator never sits on its lamps.
+        #expect(columnReach(barsHidden: false, barOnOneLine: true) == .bottom)
+        #expect(columnReach(barsHidden: false, barOnOneLine: false) == [])
+        // In full view the screen and the keyboard reach the bottom themselves.
+        #expect(columnReach(barsHidden: true, barOnOneLine: true) == [])
+        #expect(columnReach(barsHidden: true, barOnOneLine: false) == [])
+    }
+
+    @Test func onlyOneOfTheColumnAndTheScreenHoldsTheBottomEdge() {
+        for barsHidden in [false, true] {
+            for oneLine in [false, true] {
+                let column = columnReach(barsHidden: barsHidden, barOnOneLine: oneLine)
+                let screen = screenReach(barsHidden: barsHidden)
+                #expect(!(column.contains(.bottom) && screen.contains(.bottom)), "bars hidden \(barsHidden), one line \(oneLine)")
+            }
+        }
+        #expect(screenReach(barsHidden: true).contains(.bottom), "in full view the keyboard is on the edge")
+    }
 }
